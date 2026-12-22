@@ -3,6 +3,7 @@ import type {
   Action, CellId, ClientMsg, EmoteId, GameEvent, GameView, LobbyClientMsg, LobbyServerMsg, MeResponse, ModeId, PlayerRef, RoomView, ServerMsg,
 } from '@shared';
 import { inflateView, MODES } from '@shared';
+import type { ColorWish, TimeId } from '@shared/classic/net';
 import { sound } from '../audio';
 import * as api from './api';
 import { called, clearNews, compare, lookAgain } from './arrivals';
@@ -62,6 +63,7 @@ const NO_LINE = 'Bağlantı yok. Gelince yeniden dene.';
 
 export const lobby = signal<LobbyState | null>(null);
 let onCreated: ((code: string) => void) | null = null;
+let onCreatedClassic: ((code: string) => void) | null = null;
 
 export const lobbyLink = new Link<LobbyServerMsg, LobbyClientMsg>({
   onMessage(msg) {
@@ -74,7 +76,12 @@ export const lobbyLink = new Link<LobbyServerMsg, LobbyClientMsg>({
         onCreated?.(msg.code);
         onCreated = null;
         break;
+      case 'createdClassic':
+        onCreatedClassic?.(msg.code);
+        onCreatedClassic = null;
+        break;
       case 'invite':
+      case 'inviteClassic':
         called(msg);
         sound.tile();
         break;
@@ -86,7 +93,7 @@ export const lobbyLink = new Link<LobbyServerMsg, LobbyClientMsg>({
     }
   },
   onOpen: lookAgain,
-  onLost() { onCreated = null; },
+  onLost() { onCreated = onCreatedClassic = null; },
 });
 
 /** Open in the lobby and in waiting rooms; nobody is disturbed during a game. */
@@ -110,6 +117,12 @@ export function callFriend(playerId: string): void {
 export function createRoom(mode: ModeId, done: (code: string) => void): void {
   onCreated = done;
   if (!lobbyLink.send({ t: 'create', mode })) say(NO_LINE);
+}
+
+/** A game of Klasik against a friend; `done` gets its code. */
+export function createClassic(time: TimeId, color: ColorWish, done: (code: string) => void): void {
+  onCreatedClassic = done;
+  if (!lobbyLink.send({ t: 'createClassic', time, color })) say(NO_LINE);
 }
 
 // ---- room ----
@@ -136,6 +149,13 @@ export function onGame(cb: Feed): () => void {
   feeds.add(cb);
   return () => feeds.delete(cb);
 }
+
+/** Once after entering a table, when its state is there. */
+let entering = false;
+const arrivals = new Set<() => void>();
+export const onRoomOpen = (cb: () => void) => { arrivals.add(cb); };
+const sipFeeds = new Set<(seat: number) => void>();
+export const onSip = (cb: (seat: number) => void) => { sipFeeds.add(cb); };
 
 let lastSeq = -1;
 let nextId = 1;
@@ -169,6 +189,7 @@ export const roomLink = new Link<ServerMsg, ClientMsg>({
       case 'room':
         room.value = msg.room;
         if (msg.room.status === 'waiting') view.value = null;
+        if (entering) { entering = false; for (const cb of arrivals) cb(); }
         break;
       case 'game': {
         if (!msg.full && msg.seq <= lastSeq) return;
@@ -192,6 +213,9 @@ export const roomLink = new Link<ServerMsg, ClientMsg>({
         setTimeout(() => { emotes.value = emotes.value.filter((x) => x !== one); }, 2600);
         break;
       }
+      case 'sip':
+        for (const cb of sipFeeds) cb(msg.seat);
+        break;
       case 'pong':
         pong(msg.c, msg.now);
         break;
@@ -225,6 +249,7 @@ function settle(events: GameEvent[], v: GameView, full: boolean): void {
 
 export function enterRoom(code: string): void {
   forgetRoom();
+  entering = true;
   roomLink.start(`/api/ws/room/${encodeURIComponent(code)}`);
 }
 

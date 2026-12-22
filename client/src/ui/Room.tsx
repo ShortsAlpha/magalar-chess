@@ -4,6 +4,8 @@ import { go } from '../net/route';
 import { amHost, me, room, roomLink, tell } from '../net/store';
 import { Crown, Icon, SEAT_NAMES } from './art';
 import { Button, cx, MuteButton, NameTile, RoundButton } from './bits';
+import { Drink, DrinkChoice } from './Drink';
+import { drinkOf, myDrink, pickDrink } from './drinks';
 import { andList } from './ek';
 import { CallOver, InviteButton } from './Invite';
 import { ModeRack } from './ModeRack';
@@ -25,7 +27,7 @@ export function Room() {
   return (
     <main class="oda">
       <header class="ust-serit">
-        <RoundButton icon="geri" label="Masalara dön" onClick={() => go('/')} />
+        <RoundButton icon="geri" label="Masalara dön" onClick={() => go('/arcade')} />
         <h1 class="kucuk-tabela"><span class="masa-soz">Masa </span>{r.code}</h1>
         <InviteButton />
         <MuteButton />
@@ -42,6 +44,10 @@ export function Room() {
             {seated && <button type="button" class="metin-dugme" onClick={() => tell({ t: 'stand' })}>Koltuktan kalk</button>}
           </p>
           {r.spectators.length > 0 && <p class="izleyenler"><Icon name="goz" /> İzleyen: {andList(r.spectators.map((s) => s.name))}</p>}
+          <div class="ne-icersin" role="group" aria-labelledby="ne-icersin">
+            <span id="ne-icersin">Ne içersin?</span>
+            <DrinkChoice value={myDrink.value} onPick={pickDrink} />
+          </div>
           <CallOver />
         </section>
 
@@ -100,6 +106,7 @@ function SeatTable({ r, host }: { r: RoomView; host: boolean }) {
                     {s.playerId === r.hostId && <Crown />}
                     {s.bot && <Icon name="bot" />}
                   </NameTile>
+                  <Drink kind={drinkOf(s.seat)} />
                   {!s.bot && !s.online && <span class="koltuk-not">bağlantısı yok</span>}
                   {s.bot && host && (
                     <button type="button" class="kaldir" aria-label={`${s.seat + 1}. koltuktaki botu kaldır`} onClick={() => tell({ t: 'bot', seat: s.seat, on: false })}><Icon name="kapat" /></button>

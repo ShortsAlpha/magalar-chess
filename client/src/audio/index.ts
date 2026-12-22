@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import type { GameEvent } from '@shared';
+import type { DrinkKind, GameEvent } from '@shared';
 
 /** Every sound is made here from oscillators and noise; there are no audio files. */
 
@@ -21,6 +21,8 @@ const LEVEL = 0.55;
 const MAX_VOICES = 14;
 let out: { ctx: AudioContext; master: GainNode; noise: AudioBuffer } | null = null;
 let voices = 0;
+/** Share of the usual volume for whatever starts now, see `quietly`. */
+let loudness = 1;
 
 function unlock(): void {
   if (!out) {
@@ -49,7 +51,7 @@ function voice(source: AudioScheduledSourceNode, through: AudioNode[], at: numbe
   const start = ctx.currentTime + at;
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), start + 0.002);
+  gain.gain.exponentialRampToValueAtTime(Math.max(peak * loudness, 0.0002), start + 0.002);
   gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
   [source, ...through, gain, master].reduce((a, b) => (a.connect(b), b));
   voices++;
@@ -113,6 +115,12 @@ function glass(at: number, volume: number): void {
   hiss('highpass', 6000, 0.7, 0.08 * volume, 0.012, at);
 }
 
+/** Plays the same sounds softer: Klasik is the quiet table. */
+export function quietly(share: number, play: () => void): void {
+  loudness = share;
+  try { play(); } finally { loudness = 1; }
+}
+
 export const sound = {
   /** Teaspoon on the rim: it is your turn. */
   spoon(): void { glass(0, 1); glass(0.13, 0.75); },
@@ -126,6 +134,16 @@ export const sound = {
   no(): void { tone('triangle', 190, 0.25, 0.06); tone('triangle', 160, 0.2, 0.07, 0.075); },
   page(): void { hiss('bandpass', 1500, 0.8, 0.16, 0.26, 0, 5200); },
   pop(): void { tone('sine', 420, 0.2, 0.09, 0, 780); },
+  /** A quiet sip, then the glass or the cup back on its saucer. Timed like the picture in ui/Drink.tsx. */
+  sip(kind: DrinkKind, volume: number): void {
+    hiss('bandpass', vary(1100), 2.6, 0.16 * volume, 0.26, 0.56, 2700);
+    if (kind === 'cay') { glass(1.3, 0.34 * volume); return; }
+    const base = vary(1720, 0.02);
+    tone('sine', base, 0.13 * volume, 0.16, 1.3);
+    tone('triangle', base * 1.74, 0.05 * volume, 0.09, 1.3);
+    hiss('bandpass', 3400, 1.4, 0.1 * volume, 0.014, 1.3);
+    tone('sine', base * 0.985, 0.05 * volume, 0.1, 1.36);
+  },
   /** My king is attacked: two hard knocks and a clash of notes. Nothing else sounds like it. */
   check(): void {
     for (const at of [0, 0.19]) {

@@ -2,7 +2,9 @@ import { HAND, MODES, SECRET, TILES, type GameView, type SeatInfo } from '@share
 import { sound } from '../../audio';
 import { act, pending } from '../../net/store';
 import { Icon, PieceIcon, PIECE_NAMES, Symbol, TileArt } from '../art';
-import { Button, cx, fit, secondsLeft, TeaGlass } from '../bits';
+import { Button, cx, fit, secondsLeft } from '../bits';
+import { MyDrink } from '../Drink';
+import { myDrink, pickDrink, sips, takeSip } from '../drinks';
 import { reading, stance, tileBlocked, turnTotal, using, useTile } from './control';
 import { Bubble } from './Bubble';
 
@@ -17,8 +19,12 @@ export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
   return (
     <div class={cx('istaka', 'benim-istakam', mode === 'istaka' && 'gucler')}>
       <div class="bardagim">
-        <TeaGlass deadline={running ? deadline : null} total={turnTotal(v)} out={!me.alive} idle={now === 'planned' || now === 'coopDone' ? 'empty' : 'full'} />
-        {seconds !== null && <b class={cx('saniye', seconds <= 5 && 'az')} aria-label={`${seconds} saniye kaldı`}>{seconds}</b>}
+        <MyDrink
+          kind={myDrink.value} sips={sips.value[me.seat]} onSip={takeSip} onPick={pickDrink}
+          deadline={running ? deadline : null} total={turnTotal(v)} out={!me.alive} idle={now === 'planned' || now === 'coopDone' ? 'empty' : 'full'}
+        >
+          {seconds !== null && <b class={cx('saniye', seconds <= 5 && 'az')} aria-label={`${seconds} saniye kaldı`}>{seconds}</b>}
+        </MyDrink>
         <Bubble playerId={me.playerId} />
       </div>
       {mode === 'istaka' ? <Hand v={v} me={me} /> : (

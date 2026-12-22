@@ -11,7 +11,7 @@ import { MAX_MESSAGE, parseMessage } from './messages';
 
 const SECOND = 1_000;
 /** Raise it when the shape of GameState changes: a running game of another version is given up on. */
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 /** A reload should cost nobody the host role, a longer absence should not hold up a running game. */
 const HOST_GRACE_MS = 10 * SECOND;
 const OFFLINE_MS = 30 * SECOND;

@@ -60,7 +60,7 @@ button.isim-tasi.buyuk.secili { transform: translateY(-13px); }
 
 /* ---- 2. lobby ---- */
 .lobi { max-width: 1240px; margin: 0 auto; padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
-.lobi-izgara { display: grid; gap: 30px; padding: 10px var(--kenar) 0; }
+.lobi-izgara { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; padding: 10px var(--kenar) 0; }
 .lobi h2 { font-size: 1.3rem; }
 .ben .oyuk { background: radial-gradient(circle at 40% 30%, #ffe3a0, var(--pirinc) 60%, #9a6a1c); }
 /* Not here: the tile lies on its back in front of the rack. */
@@ -179,6 +179,9 @@ button.takim { text-decoration: underline; text-underline-offset: 2px; }
 .oda-durum { margin-top: 14px; text-align: center; font-weight: 600; text-shadow: 0 1px 4px rgb(0 0 0 / 0.7); }
 .oda-durum .metin-dugme { margin-left: 8px; }
 .izleyenler { display: flex; justify-content: center; align-items: center; gap: 7px; margin-top: 4px; font-size: 0.93rem; }
+.ne-icersin { margin-top: 12px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 10px; font-weight: 700; text-shadow: 0 1px 4px rgb(0 0 0 / 0.7); }
+.ne-icersin .tas { text-shadow: none; }
+.oturan > .bardak { position: absolute; z-index: 2; right: -12px; top: 24px; width: 22px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.5)); }
 .cagri-yeri { margin-top: 14px; display: grid; justify-items: center; gap: 9px; }
 .cagri-yeri h2 { font-size: 1rem; text-shadow: 0 1px 4px rgb(0 0 0 / 0.7); }
 .cagri-yeri ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 10px; }

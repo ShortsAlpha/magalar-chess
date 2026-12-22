@@ -1,17 +1,18 @@
 /**
  * Development only: the whole server in the browser, so every screen opens by URL.
  *
- *   ?mock=giris | lobi | lobi-bos | masa | oyun | sonuc | kopuk | yok | bitti | kapali
+ *   ?mock=giris | kapilar (the two doors) | lobi | lobi-bos | masa | oyun | sonuc | kopuk | yok | bitti | kapali
  *   &mod=istaka  &n=5  &takim=2v2  &uzun (long names)  &adlar (names for pictures)  &duz (flat table)
  *   &misafir (not the host)  &izle (spectator)  &tek (nobody moves but me; with &saat the clock still runs)  &sure=5000 (turn length)
  *   &ileri=5 (bots play up to that round, or wave in Çaydanlık, before you see anything)
  *   &durum=bekle | sah | mat (I am mated after 5 s) | rakip-sah | elendi | botlar (only bots left) | uzakta | dalga | taht | catlak | hazir | tepki
+ *   &kahve=0,2 (these seats drink coffee)  &fal=x (another game id, so other fortunes)
  *   &haber (a friend comes in, opens a table, calls me); #davet=ornek-davet opens the door, any other invite is too old
  *   &son=kazandim | borclu | ikili | takim | coop | coopkayip   (with mock=sonuc)
  */
 import {
   applyAction, attackersOf, boardFor, botAction, createGame, deflateView, finishNow, legalMoves, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  type ClientMsg, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
+  type ClientMsg, type DrinkKind, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
   type RoomView, type ServerMsg, type TeamMode,
 } from '@shared';
 import { context, refreshChecks } from '@shared/rules';
@@ -48,6 +49,10 @@ class MockWire implements Wire {
 
 export function install(): void {
   let inside = state !== 'giris';
+  if (location.pathname === '/' && ['lobi', 'lobi-bos'].includes(state)) {
+    history.replaceState(null, '', `/arcade${location.search}`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }
   if (!location.pathname.startsWith('/masa/') && ['masa', 'oyun', 'sonuc', 'kopuk', 'yok'].includes(state)) {
     history.replaceState(null, '', `/masa/ÇAY7K${location.search}`.replace('Ç', 'C'));
     dispatchEvent(new PopStateEvent('popstate'));
@@ -131,10 +136,10 @@ function freshRoom(m: ModeId, n: number): RoomView {
     const taken = state !== 'masa' || seat < Math.min(3, n - 1);
     const bot = state === 'masa' && seat === 2;
     const spare = (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
-    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : bot || spare ? 'Bot Cezve' : names[seat]!, bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa' };
+    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : bot || spare ? 'Bot Cezve' : names[seat]!, bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind };
   });
   return {
-    code: 'CAY7K', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
+    code: 'CAY7K', gameId: q.get('fal') ?? 'ornek', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
     config: { mode: m, board: boardFor(m, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n },
     seats, spectators: q.has('izle') ? [{ playerId: 'p6', name: names[5]! }] : [],
   };
@@ -159,6 +164,8 @@ function roomHears(msg: ClientMsg, wire: MockWire): void {
   switch (msg.t) {
     case 'ping': wire.tell({ t: 'pong', c: msg.c, now: Date.now() }); return;
     case 'emote': wire.tell({ t: 'emote', playerId: mine, id: msg.id }); return;
+    case 'drink': for (const s of room.seats) if (s.playerId === mine) s.drink = msg.kind; return tellRoom();
+    case 'sip': wire.tell({ t: 'sip', seat: room.seats.find((s) => s.playerId === mine)!.seat }); return;
     case 'sit':
       for (const s of room.seats) if (s.playerId === mine) Object.assign(s, { playerId: null, name: null });
       Object.assign(room.seats[msg.seat]!, { playerId: mine, name: names[0]!, bot: false, online: true });
@@ -177,7 +184,7 @@ function roomHears(msg: ClientMsg, wire: MockWire): void {
       }
       room.config = c;
       room.seats = Array.from({ length: c.seatCount }, (_, seat) => ({
-        ...(room.seats[seat] ?? { seat, playerId: null, name: null, bot: false, online: false }), team: teamOf(c.mode, c.teams, seat),
+        ...(room.seats[seat] ?? { seat, playerId: null, name: null, bot: false, online: false, drink: 'cay' as const }), team: teamOf(c.mode, c.teams, seat),
       }));
       return tellRoom();
     }

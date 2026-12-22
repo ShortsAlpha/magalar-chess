@@ -1,17 +1,27 @@
 import { signal } from '@preact/signals';
-import type { CellId, GameEvent, GameView, Seat } from '@shared';
+import type { CellId, DrinkKind, GameEvent, GameView, Seat } from '@shared';
 import { playBeat } from '../audio';
 import { offset } from '../net/clock';
 import type { Insets, Selection, TableScene } from '../scene/types';
+
+/** The drinks on the table (section 10). */
+interface Drinks {
+  setDrinks?(drinks: Record<Seat, DrinkKind>): void;
+  sip?(seat: Seat): void;
+  turnCups?(seats: Seat[]): void;
+  onDrinkTap?(cb: () => void): void;
+}
 
 /** Owns the one 3D table that stays behind every screen. */
 
 export const tableState = signal<'loading' | 'ready' | 'missing'>('loading');
 export const camera = signal<'seat' | 'top'>('seat');
-let scene: TableScene | null = null;
+let scene: (TableScene & Drinks) | null = null;
 let tapped: ((cell: CellId | null) => void) | null = null;
 /** What the scene should show once it has loaded. */
 let wanted: { view: GameView; seat: Seat | null } | null = null;
+let drinks: Record<Seat, DrinkKind> = {};
+let drinkTapped: (() => void) | null = null;
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -41,6 +51,8 @@ export async function openTable(el: HTMLElement): Promise<void> {
   offset.subscribe((ms) => scene?.setServerOffset(ms));
   scene.onTap((cell) => tapped?.(cell));
   scene.onBeat((beat) => { playBeat(beat.e, beat.strength); beatSeen?.(beat.e); });
+  scene.onDrinkTap?.(() => drinkTapped?.());
+  scene.setDrinks?.(drinks);
   tableState.value = 'ready';
   if (wanted) scene.load(wanted.view, wanted.seat);
   else scene.idle();
@@ -63,6 +75,13 @@ export function playEvents(events: GameEvent[], view: GameView): void {
   if (wanted) wanted.view = view;
   scene?.play(events, view);
 }
+export function setDrinks(next: Record<Seat, DrinkKind>): void {
+  drinks = next;
+  scene?.setDrinks?.(next);
+}
+export const showSip = (seat: Seat) => scene?.sip?.(seat);
+export const turnCups = (seats: Seat[]) => scene?.turnCups?.(seats);
+export const onDrinkTap = (cb: typeof drinkTapped) => { drinkTapped = cb; };
 export const showSelection = (sel: Selection | null) => scene?.select(sel);
 export const cellOnScreen = (cell: CellId) => scene?.toScreen(cell) ?? null;
 export function setCamera(mode: 'seat' | 'top'): void {

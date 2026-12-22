@@ -24,7 +24,8 @@ export function dropInvite(): void {
   invite.value = null;
 }
 
-const path = signal(location.pathname);
+/** Where we are; Klasik reads its places from it. */
+export const path = signal(location.pathname);
 // Also fires when a link to the same page, with only another fragment, is opened in this tab.
 addEventListener('popstate', () => { takeInvite(); path.value = location.pathname; });
 
@@ -34,7 +35,7 @@ export function go(to: string): void {
   path.value = to;
 }
 
-/** The table code in `/masa/KODU`, or null on the lobby. */
+/** The table code in `/masa/KODU`, or null anywhere else. */
 export const roomCode = computed(() => /^\/masa\/([\w-]{1,24})\/?$/.exec(path.value)?.[1]?.toUpperCase() ?? null);
 export const inviteUrl = (code: string | null, token: string) =>
   `${location.origin}${code ? `/masa/${code}` : '/'}#davet=${token}`;

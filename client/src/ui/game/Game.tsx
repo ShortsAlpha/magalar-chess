@@ -1,15 +1,18 @@
 import { useSignal } from '@preact/signals';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { humansOut, MODES, kingCells, pieceAt, REALTIME, type CellId, type GameView, type SeatInfo } from '@shared';
 import { sound } from '../../audio';
 import { serverNow } from '../../net/clock';
 import { go } from '../../net/route';
 import { act, mySeat, notice, onGame, roomLink, room, takeBack, tell, view } from '../../net/store';
 import { EmoteArt, EMOTES, Icon, PieceIcon, Symbol, PIECE_NAMES, SEAT_NAMES } from '../art';
-import { Button, cx, Dialog, fit, MuteButton, RoundButton, secondsLeft, Stop, TeaGlass } from '../bits';
+import { Button, cx, Dialog, fit, MuteButton, RoundButton, secondsLeft, Stop } from '../bits';
+import { Drink } from '../Drink';
+import { drinkOf, serveTable, sips } from '../drinks';
 import { locative } from '../ek';
-import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, showGame, tableBusy, tableState } from '../table';
+import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, showGame, tableBusy, tableState, turnCups } from '../table';
 import { advice, attackers, myCheck } from './check';
+import { alarmAfter, QUIET } from './alarm';
 import { cancel, canMove, picked, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
 import { clearNews, news, remember, report } from './news';
 import { Bubble } from './Bubble';
@@ -39,6 +42,8 @@ export function Game() {
     return () => { off(); onTableTap(null); clearNews(); cancel(); };
   }, []);
 
+  useEffect(serveTable, []);
+
   // The HUD says how much room it takes; the scene fits the board into the rest.
   useLayoutEffect(() => {
     const measure = () => {
@@ -63,9 +68,12 @@ export function Game() {
     return whenSettled(1200, () => { sound.spoon(); if (now === 'mine' && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(25); });
   }, [now, now === 'mine' || now === 'plan' || now === 'coop' ? v.round : 0]);
 
-  // Sounds again when one more piece joins the attack.
   const check = myCheck.value;
-  const threat = check ? check.by.join() : '';
+  // From the view itself: planning a way out and taking it back is not a new check.
+  const attack = v.phase === 'over' ? [] : v.checks.find((c) => c.seat === seat)?.by ?? [];
+  const alarm = useRef(QUIET);
+  alarm.current = alarmAfter(alarm.current, attack);
+  const threat = attack.length ? alarm.current.n : 0;
   useEffect(() => {
     if (!threat) return;
     return whenSettled(700, () => { sound.check(); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 60]); });
@@ -79,6 +87,7 @@ export function Game() {
     const timer = setTimeout(() => {
       settled = whenSettled(5000, () => {
         showResult.value = true;
+        turnCups(v.seats.map((s) => s.seat).filter((s) => drinkOf(s) === 'kahve'));
         const lost = v.result!.coop ? !v.result!.coop.won : seat !== null && v.result!.tea.includes(seat);
         if (lost) sound.lose(); else sound.win();
       });
@@ -96,7 +105,7 @@ export function Game() {
     return (
       <Stop icon="kopuk" title="Tahta çizilemiyor" text="Tarayıcın 3B çizimi (WebGL) açamadı. Tarayıcı ayarlarından donanım hızlandırmayı aç ya da başka bir tarayıcıyla gir. Koltuğun duruyor.">
         <Button onClick={() => location.reload()}>Yeniden dene</Button>
-        <Button kind="ikincil" onClick={() => go('/')}>Masalara dön</Button>
+        <Button kind="ikincil" onClick={() => go('/arcade')}>Masalara dön</Button>
       </Stop>
     );
   }
@@ -116,7 +125,7 @@ export function Game() {
 
       <div class="oyun-orta">
         <News />
-        {threat && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
+        {threat > 0 && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
         {check?.until != null && <Countdown until={check.until} />}
         {tableState.value === 'ready' && seat !== null && <Cursor v={v} />}
       </div>
@@ -168,7 +177,7 @@ export function Game() {
         <h2>Masadan kalkıyor musun?</h2>
         <p>{me?.alive && !over ? 'Yerine bot oynar. Masa açık kaldıkça geri dönebilirsin.' : 'Masa açık kaldıkça geri dönebilirsin.'}</p>
         <div class="dugmeler">
-          <Button onClick={() => go('/')}>Masalara dön</Button>
+          <Button onClick={() => go('/arcade')}>Masalara dön</Button>
           {me?.alive && !over && v.config.mode !== 'caydanlik' && (
             <Button kind="ikincil" onClick={() => { act({ type: 'resign' }); leaving.value = false; }}>Pes et</Button>
           )}
@@ -201,7 +210,7 @@ function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
   const gone = !s.bot && live !== undefined && !live.online;
   return (
     <li class={cx('oyuncu', active && 'sirasi', !s.alive && 'elendi')} aria-current={active ? 'true' : undefined}>
-      <TeaGlass deadline={thinking ? s.deadline ?? (active ? v.deadline : null) : null} total={turnTotal(v)} out={!s.alive} idle={s.ready ? 'empty' : 'full'} />
+      <Drink kind={drinkOf(s.seat)} sips={sips.value[s.seat]} deadline={thinking ? s.deadline ?? (active ? v.deadline : null) : null} total={turnTotal(v)} out={!s.alive} idle={s.ready ? 'empty' : 'full'} />
       <span class="tas isim-tasi" style={{ '--yazi': `var(--yazi-${s.seat})` }}>
         <Symbol seat={s.seat} />
         <span class={cx('isim', fit(s.name))} title={s.name}>{s.name}</span>
@@ -256,16 +265,22 @@ function News() {
   );
 }
 
-/** Realtime only: this long to get out of check, big beside the board. */
+/**
+ * Realtime only: this long to get out of check, big beside the board. `until` moves later while a rescuing piece
+ * is in the air; the ring then glides back, and only seconds that go down are heard.
+ */
 function Countdown({ until }: { until: number }) {
-  const left = secondsLeft(until) ?? 0;
-  useEffect(() => { if (left > 0) sound.second(left); }, [left]);
-  const run = useMemo(() => ({ '--sure': `${REALTIME.checkMs}ms`, '--gecen': `${until - serverNow() - REALTIME.checkMs}ms` }), [until]);
+  // Clocks differ by a few ms; that must not show one second too many.
+  const left = Math.min(REALTIME.checkMs / 1000, secondsLeft(until) ?? 0);
+  const was = useRef(Infinity);
+  useEffect(() => { if (left > 0 && left < was.current) sound.second(left); was.current = left; }, [left]);
+  // One tick ahead, because the transition takes that long to get there.
+  const gone = 1 - Math.min(1, Math.max(0, until - serverNow() - 250) / REALTIME.checkMs);
   return (
     <div class={cx('sah-sayac', left <= 2 && 'son')} role="timer" aria-label={`Şahtan çıkmak için ${left} saniye`}>
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle cx="50" cy="50" r="43" />
-        <circle key={until} class="kalan" cx="50" cy="50" r="43" pathLength="1" style={run} />
+        <circle class="kalan" cx="50" cy="50" r="43" pathLength="1" style={{ strokeDashoffset: gone }} />
       </svg>
       <b key={left}>{left}</b>
     </div>

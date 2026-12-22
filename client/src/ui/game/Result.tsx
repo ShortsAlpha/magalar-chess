@@ -4,8 +4,12 @@ import type { GameResult, GameView } from '@shared';
 import { go } from '../../net/route';
 import { amHost, mySeat, room, tell } from '../../net/store';
 import { Symbol } from '../art';
-import { Button, cx, fit, NameTile, TeaGlass } from '../bits';
+import { Button, cx, fit, NameTile } from '../bits';
+import { Drink } from '../Drink';
+import { drinkOf } from '../drinks';
 import { andList, teaLine } from '../ek';
+import { Fortunes } from '../Fortunes';
+import { fateOf } from './fate';
 
 const STEPS = [2, 1, 3];
 
@@ -33,6 +37,8 @@ export function Result({ v, result }: { v: GameView; result: GameResult }) {
   // A won coop round has nobody to pay: the house pours one for everyone.
   const glasses = coop ? v.seats.map((s) => s.seat) : tea;
 
+  const readers = v.seats.filter((s) => drinkOf(s.seat) === 'kahve').map((s) => ({ seat: s.seat, name: s.name, fate: fateOf(result, v.seats, s.seat) }));
+
   return (
     <section class="sonuc" aria-labelledby="sonuc">
       <div class="sonuc-ic">
@@ -43,15 +49,16 @@ export function Result({ v, result }: { v: GameView; result: GameResult }) {
         {!coop && <Podium v={v} result={result} />}
         <div class="cay-satiri">
           {glasses.length > 0 && (
-            <div class="cay-tepsisi" aria-hidden="true">{glasses.map((g) => <TeaGlass key={g} idle="full" />)}</div>
+            <div class="cay-tepsisi" aria-hidden="true">{glasses.map((g) => <Drink key={g} kind="cay" />)}</div>
           )}
           <p class="caylar">{line}</p>
           {!coop && seat !== null && tea.includes(seat) && humans > 1 && <p>Veresiye defterine yazıldı.</p>}
           {!coop && !tea.length && <p>Botlarla oynanan el deftere yazılmaz.</p>}
         </div>
+        <Fortunes gameId={room.value?.gameId ?? ''} readers={readers} mine={seat} />
         <div class="dugmeler">
           {host ? <Button onClick={() => tell({ t: 'again' })}>Bir el daha</Button> : <p class="bekleyis">Yeni eli {hostName} açar.</p>}
-          <Button kind="ikincil" onClick={() => go('/')}>Masalara dön</Button>
+          <Button kind="ikincil" onClick={() => go('/arcade')}>Masalara dön</Button>
           <Button kind="sade" onClick={() => { hidden.value = true; }}>Tahtaya bak</Button>
         </div>
       </div>
