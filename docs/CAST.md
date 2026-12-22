@@ -32,7 +32,9 @@ The owner wants more bots, drawn portraits and Turkish voices. All bots come fro
 
 ## 3. Portraits
 
-One style for all, so that they look like one book: warm gouache illustration with visible brush texture, half length, three-quarter view towards the viewer, soft lamp light from above left, plain dark green background (`#0E4B3A`), friendly caricature with real character in the face, no text, no logos, nobody famous. Square, master 1024 px, delivered as WebP 512 and 128 px in `client/public/kadro/<id>.webp` and `<id>-kucuk.webp`. A second picture `<id>-yenildi.webp` (just lost, in character, taking it well) for the result screen.
+One style for all, the owner's choice: a polished modern 2D cartoon, like the opponents on chess.com. Clean bold shapes, big expressive eyes, large head on small shoulders, flat colours with one soft shadow, one or two unmistakable attributes, readable at 64 px. Plain deep green background (`#0E4B3A`) with a lighter circle behind the head. No text, no logos, nobody famous, no existing cartoon character. Square, master 1024 px, delivered as WebP 512 and 128 px in `client/public/kadro/<id>.webp` and `<id>-kucuk.webp`. A second picture `<id>-yenildi.webp` (just lost, in character, taking it well) for the result screen.
+
+**In the arcade the pictures are part of the table,** not only of a menu: on the name tile in the rail and in the waiting room, on the speech bubble, on the result, and at the table itself as a small round brass-framed picture next to the drink of that seat, in 3D and on the light table, facing the viewer, never over the board.
 
 ## 4. Voices
 
@@ -47,3 +49,13 @@ One style for all, so that they look like one book: warm gouache illustration wi
 ## 5. Files
 
 `shared/cast.ts` holds the cast and all lines (id, moment, text) as the single source for bubbles, voices and tests. `scripts/voices.mjs` makes the recordings from it: it reads the key from the environment, records only what is missing or changed, and writes a manifest with text, voice and duration.
+
+## 6. The players have a face too
+
+The owner's wish: he and his friends each choose a character of their own, and that character stands for them everywhere.
+
+- **Twelve to choose from,** made only for people, in the same cartoon style, but on a brass-coloured background (`#D9A441`), so that one sees at a glance who is human: `astronot`, `korsan`, `dedektif`, `ninja`, `sovalye`, `buyucu`, `robot`, `rockci`, `asci`, `kaptan`, `baykus`, `panda`. They have no names of their own and no voice; they carry the player's name.
+- **Where:** everywhere a bot's portrait appears: name tiles on login, doors, lobby and rack, waiting room, player rail, bubbles and chat, at the table beside the drink, result and tea debt notebook, next to the clock and in the lists of Klasik.
+- **Choosing:** the first time after login, as a friendly question that can be skipped, and at any time by tapping one's own tile. A character belongs to one person at a time; those already taken show whose they are. Without a choice, the initial on a disc in the player's colour, as today.
+- **Stored** on the server with the player, so that it is the same on every device and everybody sees changes at once: lobby message `{ t: 'face', id | null }`, `face` in the player entries of lobby, room and classic views, `GET /api/me`. The names stay out of it: a face is an id from the list, nothing can be uploaded.
+- Files like the cast: `client/public/kadro/oyuncu-<id>.webp` and `-kucuk.webp`.
