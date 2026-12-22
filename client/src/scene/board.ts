@@ -8,9 +8,9 @@ import type { Board, CellId } from '@shared';
 import { cellMaterial, feltMaterial, woodMaterial } from './materials';
 import type { Uniforms } from './materials';
 import { BRASS, SHADES } from './palette';
-import { blunt, MAX_CORNERS, offset, rimOf, Shapes } from './shape';
+import { frameOf, MAX_CORNERS, offset, pieceSizeOf, rimOf, Shapes, tableRadiusOf } from './shape';
 import type { Pt } from './shape';
-import { rng } from './textures';
+import { rng } from './rng';
 
 /** Felt lies this far below the playing surface. */
 export const FELT_Y = -0.3;
@@ -164,8 +164,7 @@ export class BoardModel {
     this.near = board.cells.map((c) => neighbours(board, c.id));
     this.around = board.cells.map((c) => around(board, c.id));
     this.shapes = new Shapes(board);
-    const widths = [...this.shapes.inner].sort((a, b) => a - b);
-    this.pieceSize = Math.min(1, (widths[0]! - 0.02) / 0.4, (widths[Math.floor(n * 0.12)]! - 0.01) / 0.44);
+    this.pieceSize = pieceSizeOf(this.shapes);
 
     const rand = rng(board.size * 31 + n);
     const tint = new Float32Array(n * 3);
@@ -199,14 +198,8 @@ export class BoardModel {
     this.group.add(this.cells);
 
     this.outline = rimOf(board);
-    this.frame = board.kind === 'hex'
-      ? Array.from({ length: 6 }, (_, i) => {
-        const a = Math.PI / 2 + (i * Math.PI) / 3;
-        const r = board.size + 1.28;
-        return [Math.cos(a) * r, Math.sin(a) * r] as Pt;
-      })
-      : blunt(this.outline, 0.5, 0.6);
-    this.tableRadius = Math.max(...this.frame.map((p) => Math.hypot(p[0], p[1]))) + (board.kind === 'hex' ? 1.9 : 1.5);
+    this.frame = frameOf(board, this.outline);
+    this.tableRadius = tableRadiusOf(board, this.frame);
 
     this.buildTable(uniforms);
     this.seams = this.buildSeams();

@@ -158,6 +158,7 @@ const ICONS = {
   goz: 'M2.5 12c3-5 6-7 9.5-7s6.5 2 9.5 7c-3 5-6 7-9.5 7s-6.5-2-9.5-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
   geri: 'M10 6 4 12l6 6M4 12h16',
   ev: 'M3 9h18M6 9v10M18 9v10M9 13h6v6H9Z',
+  liste: 'M9 6h11M9 12h11M9 18h11M4.5 6h.5m-.5 6h.5m-.5 6h.5',
   kopuk: 'M4 9c5-4.5 11-4.5 16 0M7 12.5c3-2.7 7-2.7 10 0M12 17v.5M4 20 20 4',
 } as const;
 export type IconName = keyof typeof ICONS;

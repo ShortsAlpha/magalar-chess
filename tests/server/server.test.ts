@@ -224,14 +224,14 @@ describe('a table', () => {
     const junk = [
       'x', '', '[]', 'null', '1', '{}', '{"t":"act"}', '{"t":"act","id":1,"action":{"type":"move","piece":-1,"to":"a"}}',
       '{"t":"config","patch":{"mode":"__proto__"}}', '{"t":"config","patch":{"turnMs":1}}', '{"t":"config","patch":{"seatCount":1e9}}',
-      '{"t":"sit","seat":99}', '{"t":"team","seat":0,"team":7}', '{"t":"emote","id":"<b>"}', `{"t":"ping","c":"${'9'.repeat(50_000)}"}`,
+      '{"t":"config","patch":{"botPace":"toString"}}', '{"t":"config","patch":{"turnMs":10000}}', '{"t":"sit","seat":99}', '{"t":"team","seat":0,"team":7}', '{"t":"emote","id":"<b>"}', `{"t":"ping","c":"${'9'.repeat(50_000)}"}`,
     ];
     for (const x of junk) p.ws.send(x);
     p.ws.send(new Uint8Array([1, 2, 3]));
     p.send({ t: 'ping', c: 42 });
     await p.until((m) => m.t === 'pong' && m.c === 42);
     expect(p.got.filter((m) => m.t === 'error').length).toBeGreaterThanOrEqual(junk.length);
-    expect(p.room!.config).toMatchObject({ mode: 'meydan', seatCount: 4 });
+    expect(p.room!.config).toMatchObject({ mode: 'meydan', seatCount: 4, turnMs: 30_000, botPace: 'sakin' });
     for (let i = 0; i < 400; i++) p.send({ t: 'ping', c: i });
     expect(await p.gone()).toBe(1008);
     const again = enter('p1', code);
@@ -250,7 +250,7 @@ describe('games', () => {
   };
 
   it('plays a turn game to the end, with a reload in the middle, and writes the ledger once', async () => {
-    const [a, b] = await table('cokus', ['p1', 'p2'], { seatCount: 3, turnMs: 10_000 }, [2]) as [Player, Player];
+    const [a, b] = await table('cokus', ['p1', 'p2'], { seatCount: 3, turnMs: 20_000, botPace: 'hizli' }, [2]) as [Player, Player];
     expect(a.view!.seats.map((s) => s.bot)).toEqual([false, false, true]);
     let old = b;
     let swapped = false;
@@ -287,7 +287,7 @@ describe('games', () => {
   }, 400_000);
 
   it('plays a realtime game to the end', async () => {
-    const [a, b] = await table('simsek', ['p1', 'p2'], { seatCount: 3 }, [2]) as [Player, Player];
+    const [a, b] = await table('simsek', ['p1', 'p2'], { seatCount: 3, botPace: 'hizli' }, [2]) as [Player, Player];
     await Promise.all([play(a), play(b)]);
     expect(a.events.some((e) => e.e === 'launch')).toBe(true);
     expect(a.events.some((e) => e.e === 'land')).toBe(true);
@@ -329,10 +329,10 @@ describe('games', () => {
   });
 
   it('plays for someone who misses two turns, until they do something', async () => {
-    const [a, b] = await table('cokus', ['p1', 'p2'], { seatCount: 2, turnMs: 10_000 }) as [Player, Player];
+    const [a, b] = await table('cokus', ['p1', 'p2'], { seatCount: 2, turnMs: 20_000 }) as [Player, Player];
     let done = false;
     const others = play(b, () => done);
-    await b.when(() => b.view!.seats[0]!.auto, 45_000);
+    await b.when(() => b.view!.seats[0]!.auto, 65_000);
     await b.when(() => b.events.some((e) => e.e === 'turn' && e.seat === 1 && b.view!.round >= 3), 15_000); // the bot moved
     a.act({ type: 'ready' }); // not a legal action here, but a sign of life
     await b.when(() => !b.view!.seats[0]!.auto);
@@ -345,7 +345,32 @@ describe('games', () => {
     games++;
     a.close();
     b.close();
-  }, 100_000);
+  }, 150_000);
+
+  it('lets the bots of Çaydanlık wait for the humans', async () => {
+    const [a, b] = await table('caydanlik', ['p1', 'p2'], { seatCount: 4 }, [2, 3]) as [Player, Player];
+    const moved = () => a.events.flatMap((e) => (e.e === 'move' ? [a.view!.recent.at(-1)?.seat] : []));
+    a.act({ type: 'ready' });
+    await sleep(6_000);
+    expect(moved()).toEqual([]);
+    expect(a.view!.round).toBe(1);
+    b.act({ type: 'ready' });
+    const from = Date.now();
+    await a.when(() => a.view!.recent.length > 0);
+    expect(a.view!.recent[0]!.seat).toBe(2);
+    expect(Date.now() - from).toBeGreaterThan(1_300);
+    await a.when(() => a.view!.round === 2, 20_000);
+    // Whoever reloads still sees what happened.
+    const again = enter('p1', a.code);
+    await again.when(() => again.view !== null);
+    expect(again.view!.recent).toEqual(a.view!.recent);
+    for (const p of [a, b]) p.act({ type: 'resign' });
+    await b.when(() => b.view!.seats.every((x) => x.alive === x.bot));
+    b.send({ t: 'finish' });
+    await b.when(() => b.view!.phase === 'over');
+    games++;
+    for (const p of [a, b, again]) p.close();
+  }, 60_000);
 
   it('plays for someone who is away, and gives the seat back on return', async () => {
     const [a, b] = await table('caydanlik', ['p1', 'p2'], { seatCount: 2 }) as [Player, Player];

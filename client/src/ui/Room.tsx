@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
-import { MODES, teamModesFor, TURN_MS_CHOICES, type RoomConfig, type RoomView, type TeamMode } from '@shared';
+import { MODES, teamModesFor, TURN_MS_CHOICES, type BotPace, type RoomConfig, type RoomView, type TeamMode } from '@shared';
+import { KLASIK } from '../net/doors';
 import { go } from '../net/route';
 import { amHost, me, room, roomLink, tell } from '../net/store';
 import { Crown, Icon, SEAT_NAMES } from './art';
@@ -7,11 +8,13 @@ import { Button, cx, MuteButton, NameTile, RoundButton } from './bits';
 import { Drink, DrinkChoice } from './Drink';
 import { drinkOf, myDrink, pickDrink } from './drinks';
 import { andList } from './ek';
+import { LookButton } from './Look';
 import { CallOver, InviteButton } from './Invite';
 import { ModeRack } from './ModeRack';
 import { BoardPicture, ShapeMark, shapeOf } from './shape';
 
 const TEAM_NAMES: Record<TeamMode, string> = { ffa: 'Herkes tek', '2v2': '2’ye 2', '3v3': '3’e 3', '2v2v2': '2’li 3 takım' };
+const PACES: Record<BotPace, string> = { sakin: 'Sakin', normal: 'Normal', hizli: 'Hızlı' };
 const TEAM_SEATS: Record<TeamMode, number> = { ffa: 0, '2v2': 4, '3v3': 6, '2v2v2': 6 };
 
 export function Room() {
@@ -30,6 +33,7 @@ export function Room() {
         <RoundButton icon="geri" label="Masalara dön" onClick={() => go('/arcade')} />
         <h1 class="kucuk-tabela"><span class="masa-soz">Masa </span>{r.code}</h1>
         <InviteButton />
+        <LookButton down />
         <MuteButton />
       </header>
       {!online && <p class="kagit serit-not" role="status">Bağlantı koptu, yeniden bağlanıyor…</p>}
@@ -138,7 +142,7 @@ function Options({ config, host, onPatch }: { config: RoomConfig; host: boolean;
   const teams = teamModesFor(config.mode, n);
   return (
     <div class="ayarlar">
-      <Row label="Kişi" host={host} shapes note={info.minSeats === 3 && '2 kişiyle bu normal satranç: Klasik’te oyna.'} options={Array.from({ length: 6 }, (_, i) => i + 1).filter((x) => x > 1 || info.minSeats === 1).map((x) => ({
+      <Row label="Kişi" host={host} shapes note={info.minSeats === 3 && (KLASIK ? '2 kişiyle bu normal satranç: Klasik’te oyna.' : 'Meydan en az 3 kişiyle oynanır.')} options={Array.from({ length: 6 }, (_, i) => i + 1).filter((x) => x > 1 || info.minSeats === 1).map((x) => ({
         key: String(x), text: `${x} kişi`, face: <ShapeMark mode={config.mode} count={x} />, on: x === n, off: x < info.minSeats, pick: () => onPatch({ seatCount: x }),
       }))} />
       {!coop && <Row label="Takım" host={host} options={info.teams.map((t) => ({
@@ -147,6 +151,9 @@ function Options({ config, host, onPatch }: { config: RoomConfig; host: boolean;
       {info.tempo === 'turn' && <Row label="Hamle süresi" host={host} options={TURN_MS_CHOICES.map((ms) => ({
         key: String(ms), text: `${ms / 1000} sn`, on: ms === config.turnMs, pick: () => onPatch({ turnMs: ms }),
       }))} />}
+      <Row label="Bot hızı" host={host} options={(Object.keys(PACES) as BotPace[]).map((pace) => ({
+        key: pace, text: PACES[pace], on: pace === config.botPace, pick: () => onPatch({ botPace: pace }),
+      }))} />
     </div>
   );
 }

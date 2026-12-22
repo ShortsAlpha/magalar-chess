@@ -1,4 +1,10 @@
-import type { CameraRig } from './camera';
+/** What a drag, a pinch or the wheel moves. `zoom` below 1 means closer. */
+export interface Rig {
+  readonly zoom: number;
+  pan(x0: number, y0: number, x1: number, y1: number): void;
+  orbit(dx: number, dy: number): void;
+  zoomBy(factor: number, x: number, y: number): void;
+}
 
 export interface InputHandlers {
   tap(x: number, y: number, touch: boolean): void;
@@ -13,7 +19,7 @@ const SLIP = 2;
 const QUICK_MS = 260;
 
 /** Tells taps from drags: one finger or button turns (or, zoomed in, shifts) the table, two fingers pinch, the wheel zooms. */
-export function listen(el: HTMLElement, rig: CameraRig, on: InputHandlers): () => void {
+export function listen(el: HTMLElement, rig: Rig, on: InputHandlers): () => void {
   const down = new Map<number, { x: number; y: number }>();
   let start = { x: 0, y: 0 };
   let dragging = false;

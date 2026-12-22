@@ -11,7 +11,7 @@ import {
 } from './materials';
 import type { Inside, Uniforms } from './materials';
 import { merge, tagged } from './pieces';
-import { clearance, reachOf } from './shape';
+import { clearance, drinkSpots } from './shape';
 import { PAINT_PLAIN, porcelainPainting } from './textures';
 import { ease } from './timeline';
 
@@ -44,7 +44,6 @@ const SIP = { lift: 340, tilt: 600, hold: 850, back: 1080, down: 1300, end: 1400
 const TURN = { flip: 330, over: 760, down: 960, end: 1080, stagger: 130 };
 const POUR_MS = 420;
 const MAX_SEATS = 6;
-const SIDES = { square: 4, tri: 3, cross: 4, penta: 5 } as const;
 const LOKUM = ['#D9707F', '#A3C46C', '#E3B04B', '#D9707F', '#C98BB4', '#A3C46C'].map((c) => new Color(c));
 
 const span = (t: number, from: number, to: number) => Math.min(1, Math.max(0, (t - from) / (to - from)));
@@ -162,33 +161,12 @@ export class Drinks {
     this.forCoffee = [this.dish, this.cup, this.coffee, this.water, this.tumbler, this.lokum];
   }
 
-  /** Beside each seat: in the notch between two arms, along the edge of the hexagon, else next to the side. */
   place(board: BoardModel, angles: readonly number[], upright: boolean, viewer: number): void {
     const { frame, tableRadius } = board;
     this.viewer = viewer;
+    const spots = drinkSpots(board.board, frame, tableRadius, angles, upright);
     angles.forEach((a, i) => {
-      const { kind, size } = board.board;
-      if (kind !== 'hex' && !board.board.cut) {
-        // Along the next side, near the own corner. A phone held upright only has room in front of the own side.
-        const side = upright ? a : a - (2 * Math.PI) / SIDES[kind];
-        const out = reachOf(frame, side) + 0.95;
-        const near = size * Math.tan(Math.PI / SIDES[kind]) * (upright ? -0.6 : 0.35);
-        this.x[i] = Math.cos(side) * out - Math.sin(side) * near;
-        this.z[i] = Math.sin(side) * out + Math.cos(side) * near;
-      } else if (kind !== 'hex') {
-        const notch = a - Math.PI / SIDES[kind];
-        let r = reachOf(frame, notch);
-        while (r < tableRadius - 0.75 && clearance(frame, Math.cos(notch) * r, Math.sin(notch) * r) < 0.85) r += 0.05;
-        this.x[i] = Math.cos(notch) * r;
-        this.z[i] = Math.sin(notch) * r;
-      } else {
-        const r = size + 1.28;
-        const b = a - Math.PI / 3;
-        const n = a - Math.PI / 6;
-        const t = 0.19;
-        this.x[i] = (Math.cos(a) * (1 - t) + Math.cos(b) * t) * r + Math.cos(n) * 0.8;
-        this.z[i] = (Math.sin(a) * (1 - t) + Math.sin(b) * t) * r + Math.sin(n) * 0.8;
-      }
+      [this.x[i], this.z[i]] = spots[i]!;
       this.angle[i] = a;
 
       // The water goes where there is room, rather beside the cup than in front of it or behind.

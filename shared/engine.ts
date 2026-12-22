@@ -31,7 +31,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
 
   const s: GameState = {
     config, board, holes: [], cracked: [], crackFallsAt: null,
-    hill: mode === 'taht' ? board.cells.filter((c) => c.ring <= HILL.ring).map((c) => c.id) : [],
+    hill: mode === 'taht' ? board.cells.filter((c) => c.ring <= (board.kind === 'hex' ? HILL.hexRing : HILL.ring)).map((c) => c.id) : [],
     potCells: coop ? board.cells.filter((c) => c.ring === 0).map((c) => c.id) : [],
     seats, pieces: [], bombs: [], checks: [],
     phase: tempo === 'secret' ? 'plan' : coop ? 'players' : 'play',
@@ -42,7 +42,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
     movesLeft: 1, tileUsed: false, movedThisTurn: [], hand: [], plans: [],
     wave: coop ? 1 : 0, waves: coop ? COOP.waves : 0,
     potHp: coop ? COOP.potHp : 0, potMaxHp: coop ? COOP.potHp : 0,
-    startedAt: now, endsAt: mode === 'taht' ? now + HILL.limitMs : null, result: null,
+    recent: [], startedAt: now, endsAt: mode === 'taht' ? now + HILL.limitMs : null, result: null,
     hidden: {
       rng: config.seed | 0, nextId: 1, hands: each(() => []), planned: each(() => []),
       seatMoves: each(() => COOP.movesPerSeat), turnsTaken: each(() => 0), missed: each(() => 0),
@@ -57,7 +57,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
   if (mode === 'cokus') hidden.crackAt = COLLAPSE.firstCrackRound;
   else if (mode === 'simsek') hidden.crackAt = now + SUDDEN_DEATH.realtimeMs;
   else if (tempo === 'secret') hidden.crackAt = SUDDEN_DEATH.secretRound;
-  else if (tempo === 'turn') hidden.crackAt = SUDDEN_DEATH.turnRound[seats.length]!;
+  else if (tempo === 'turn') hidden.crackAt = SUDDEN_DEATH[mode === 'istaka' ? 'tileRound' : 'turnRound'][seats.length]!;
   if (tempo === 'turn') hidden.turnsTaken[0] = 1;
 
   for (const { seat } of seats) {

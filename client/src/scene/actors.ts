@@ -9,7 +9,7 @@ import type { Uniforms } from './materials';
 import { paintOf } from './palette';
 import { BASE_RADIUS, hordeGeometry, PIECE_HEIGHT, pieceGeometry, symbolGeometry } from './pieces';
 import { iceGeometry, iceMaterial, shieldMaterial, unitQuad } from './props';
-import { GLYPH_ORDER } from './textures';
+import { GLYPH_ORDER } from './glyphs';
 
 export const BOSS_SCALE = 1.32;
 

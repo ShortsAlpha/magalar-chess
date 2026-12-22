@@ -12,12 +12,10 @@ const boards: [string, Board, number][] = [
   ['full cross', createBoard('cross', 7, 3), 160],
   ['full pentagon', createBoard('penta', 7, 3), 200],
   ['full hexagon', createBoard('hex', 9), 271],
-  ['compact triangle', createBoard('tri', 6, 3), 81],
-  ['compact cross', createBoard('cross', 6, 3), 108],
-  ['compact pentagon', createBoard('penta', 6, 3), 135],
-  ['compact hexagon', createBoard('hex', 7), 169],
-  ['whole triangle', createBoard('tri', 6), 108],
-  ['whole pentagon', createBoard('penta', 6), 180],
+  ['small triangle', createBoard('tri', 6, 3), 81],
+  ['whole square', createBoard('square', 7), 196],
+  ['whole triangle', createBoard('tri', 7), 147],
+  ['whole pentagon', createBoard('penta', 7), 245],
 ];
 const sorted = (list: readonly CellId[]) => [...list].sort((a, b) => a - b);
 const flat = (lines: readonly (readonly CellId[])[]) => sorted([...new Set(lines.flat())]);
@@ -216,6 +214,15 @@ describe.each(starts)('start of $mode with $n', ({ mode, n }) => {
       }
       if (mode === 'caydanlik') expect(v.board.cells[cell]!.ring).toBeGreaterThan(ring);
       else if (v.board.kind !== 'hex') expect(steps).toBe(v.board.kind === 'square' ? 6 : v.board.size - 1);
+    }
+  });
+
+  it('gives everyone the army of ordinary chess', () => {
+    const counts = { K: mode === 'caydanlik' ? 0 : 1, Q: 1, R: 2, B: 2, N: 2, P: 8 };
+    for (const { seat } of v.seats) {
+      const own = army(seat);
+      expect(own).toHaveLength(mode === 'caydanlik' ? 15 : 16);
+      for (const [type, count] of Object.entries(counts)) expect(own.filter((p) => p.type === type), type).toHaveLength(count);
     }
   });
 

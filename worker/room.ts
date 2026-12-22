@@ -1,17 +1,16 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyAction, boardFor, boardOf, botAction, createGame, deflateView, DEFAULT_TURN_MS, finishNow,
-  humansOut, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
+  applyAction, boardFor, createGame, deflateView, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, finishNow,
+  humansOut, MODES, nextWakeAt, Pacer, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
   type Action, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
   type RoomView, type Seat, type ServerMsg,
 } from '@shared';
 import { hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
 import type { GameReport } from './lobby';
 import { MAX_MESSAGE, parseMessage } from './messages';
+import { reviveConfig, reviveGame, saveGame, type SavedGame } from './saved';
 
 const SECOND = 1_000;
-/** Raise it when the shape of GameState changes: a running game of another version is given up on. */
-const STATE_VERSION = 3;
 /** A reload should cost nobody the host role, a longer absence should not hold up a running game. */
 const HOST_GRACE_MS = 10 * SECOND;
 const OFFLINE_MS = 30 * SECOND;
@@ -55,14 +54,13 @@ interface RoomState {
   drinks?: Record<string, DrinkKind>;
 }
 interface Conn { tokens: number; at: number; heard: number; emoteAt: number }
-interface BotPlan { at: number; action: Action | null; moment: string }
 
 /** One table: seats, settings, and the authoritative game. */
 export class Room extends DurableObject<Env> {
   private room: RoomState | null;
   private game: GameState | null = null;
   private readonly conns = new Map<WebSocket, Conn>();
-  private readonly bots = new Map<Seat, BotPlan>();
+  private readonly bots = new Pacer();
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Set while nobody is connected (or right after a restart): game time stands still. */
   private pausedAt: number | null = null;
@@ -79,10 +77,11 @@ export class Room extends DurableObject<Env> {
     this.scale = Number(env.WAIT_SCALE ?? 1);
     this.room = ctx.storage.kv.get<RoomState>('room') ?? null;
     if (!this.room) return;
-    const saved = ctx.storage.kv.get<{ version: number; at: number; state: GameState }>('game');
-    if (saved?.version === STATE_VERSION) {
-      this.game = { ...saved.state, board: boardOf(saved.state.board) };
-      if (this.playing) this.pausedAt = saved.at;
+    this.room.config = reviveConfig(this.room.config);
+    const saved = ctx.storage.kv.get<SavedGame>('game');
+    this.game = reviveGame(saved);
+    if (this.game) {
+      if (this.playing) this.pausedAt = saved!.at;
     } else {
       this.room.status = 'waiting';
       this.setBoard();
@@ -120,7 +119,7 @@ export class Room extends DurableObject<Env> {
     this.room = {
       code, hostId, status: 'waiting', seats: [], people: [{ id: hostId, since: now, offAt: now }], seq: 0, emptySince: now, gameId: '',
       report: null,
-      config: { mode, seatCount: 4, board: boardFor(mode, 4).kind, teams: 'ffa', turnMs: DEFAULT_TURN_MS },
+      config: { mode, seatCount: 4, board: boardFor(mode, 4).kind, teams: 'ffa', turnMs: DEFAULT_TURN_MS, botPace: DEFAULT_BOT_PACE },
     };
     this.fitSeats();
     this.room.seats[0]!.playerId = hostId;
@@ -387,7 +386,7 @@ export class Room extends DurableObject<Env> {
     }, now);
     room.status = 'playing';
     room.gameId = crypto.randomUUID();
-    this.bots.clear();
+    this.bots.reset();
     this.actedAt.clear();
     for (const p of room.people) this.actedAt.set(p.id, now);
     this.pausedAt = null;
@@ -411,7 +410,6 @@ export class Room extends DurableObject<Env> {
     this.actedAt.set(id, now);
     // Any sign of life takes the seat back from the bot.
     const back = setAuto(game, seat, false);
-    if (back.length) this.bots.delete(seat);
     const readyBefore = game.seats.map((s) => s.ready).join();
     const done = applyAction(game, seat, action, now);
     if (!done.ok) {
@@ -443,15 +441,14 @@ export class Room extends DurableObject<Env> {
     for (let i = 0; i < 50 && this.playing && this.pausedAt === null; i++) {
       const game = this.game!;
       const wake = nextWakeAt(game);
-      this.planBots(now);
-      const bot = [...this.bots].filter(([, x]) => x.at <= now).sort((a, b) => a[1].at - b[1].at)[0];
-      if (wake !== null && wake <= now && (!bot || wake <= bot[1].at)) {
+      const { botPace } = this.room!.config;
+      const botAt = this.bots.next(game, now, botPace);
+      if (wake !== null && wake <= now && (botAt === null || wake <= botAt)) {
         const events = tick(game, now);
         // An empty hill is worth nothing, not even a message.
         if (events.length) this.publish(events, now);
-      } else if (bot) {
-        const [seat, { action }] = bot;
-        this.bots.delete(seat);
+      } else if (botAt !== null && botAt <= now) {
+        const { seat, action } = this.bots.take(game, now, botPace)!;
         if (!action) continue;
         const readyBefore = game.seats.map((s) => s.ready).join();
         const done = applyAction(game, seat, action, now);
@@ -462,29 +459,12 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  private planBots(now: number): void {
-    const game = this.game!;
-    const realtime = game.phase === 'play' && game.turn === null;
-    const moment = `${game.round}:${game.turn}:${game.phase}`;
-    for (const { seat, bot, auto, alive } of game.seats) {
-      const plan = this.bots.get(seat);
-      if (!alive || !(bot || auto)) {
-        this.bots.delete(seat);
-        continue;
-      }
-      if (plan && plan.moment === moment) continue;
-      const idea = botAction(game, seat, now);
-      if (idea) this.bots.set(seat, { at: now + idea.delayMs, action: idea.action, moment });
-      else if (realtime) this.bots.set(seat, { at: now + SECOND, action: null, moment });
-      else this.bots.delete(seat);
-    }
-  }
-
   /** Sends the state after a step to everyone, each with their own view; `only` limits it to one player. */
   private publish(events: GameEvent[], now: number, full = false, only?: string): void {
     const room = this.room!;
     const game = this.game!;
     room.seq++;
+    this.bots.saw(events, now);
     const texts = new Map<Seat | null, string>();
     for (const ws of this.sockets()) {
       const id = ws.deserializeAttachment() as string;
@@ -507,7 +487,7 @@ export class Room extends DurableObject<Env> {
     const { seats, result } = this.game!;
     if (room.status !== 'playing' || !result) return;
     room.status = 'over';
-    this.bots.clear();
+    this.bots.reset();
     const human = (seat: Seat) => (seats[seat]!.bot ? null : seats[seat]!.playerId);
     const ids = (list: Seat[]) => list.map(human).filter((x) => x !== null);
     room.report = {
@@ -603,7 +583,7 @@ export class Room extends DurableObject<Env> {
     if (this.pausedAt === null) return;
     shiftClock(this.game!, Math.max(0, now - this.pausedAt));
     this.pausedAt = null;
-    this.bots.clear();
+    this.bots.reset();
     // Everyone gets their full grace period from here.
     for (const p of this.room!.people) if (p.offAt !== null) p.offAt = now;
     for (const id of this.actedAt.keys()) this.actedAt.set(id, now);
@@ -633,7 +613,8 @@ export class Room extends DurableObject<Env> {
     if (running) {
       const wake = nextWakeAt(this.game!);
       if (wake !== null) due.push(wake);
-      for (const { at } of this.bots.values()) due.push(at);
+      const botAt = this.bots.next(this.game!, now, room.config.botPace);
+      if (botAt !== null) due.push(botAt);
       this.timer = setTimeout(() => this.onTimer(), Math.max(0, Math.min(...due, now + HEARTBEAT_MS) - now));
       if (this.alarmAt === null || this.alarmAt < now + HEARTBEAT_MS / 2) this.setAlarm(now + HEARTBEAT_MS);
       return;
@@ -709,9 +690,7 @@ export class Room extends DurableObject<Env> {
   private save(now: number): void {
     this.saveRoom();
     if (!this.game) return;
-    // The cells follow from the shape, and they are a third of the state.
-    const state = { ...this.game, board: { ...this.game.board, cells: [] } };
-    this.ctx.storage.kv.put('game', { version: STATE_VERSION, at: now, state });
+    this.ctx.storage.kv.put('game', saveGame(this.game, now));
     this.savedAt = now;
   }
 

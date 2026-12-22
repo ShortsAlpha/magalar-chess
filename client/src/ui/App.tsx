@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Doors } from '../classic/play/Doors';
 import { placeOf, type Place } from '../classic/play/paths';
 import { inGame } from '../classic/play/quiet';
+import { whereIs } from '../net/doors';
 import { dropInvite, go, path, roomCode } from '../net/route';
 import { boot, bootFailed, enterRoom, leaveRoom, lobby, lobbyOpen, me, room, roomLink, view } from '../net/store';
 import { Button, Notice, Stop } from './bits';
 import { Game } from './game/Game';
+import { SlowNote } from './SlowNote';
 import { Visitors } from './Invite';
 import { Lobby } from './Lobby';
 import { Login } from './Login';
@@ -18,14 +20,15 @@ export function App() {
 
   const code = roomCode.value;
   const who = me.value?.id;
-  const place = placeOf(path.value);
+  const where = whereIs(path.value);
+  const place = where === 'klasik' ? placeOf(path.value) : null;
   // The 3D table stands in the arcade and behind the login. Elsewhere it is not even fetched, and rests if it is there.
-  const arcade = !who || !!code || atArcade();
+  const arcade = !who || !!code || where === 'arcade';
   const opened = useRef(false);
   useEffect(() => {
     if (!arcade || opened.current || !table.current || me.value === undefined) return;
     opened.current = true;
-    void openTable(table.current);
+    openTable(table.current);
   }, [arcade, me.value]);
   useEffect(() => {
     if (!who) return;
@@ -51,6 +54,7 @@ export function App() {
       <div ref={table} hidden={!arcade} class={playing ? 'masa-3b oyunda' : 'masa-3b'} data-durum={tableState.value} />
       {!playing && arcade && <div class={who ? 'los koyu' : 'los'} />}
       <Screen />
+      {who && !playing && <SlowNote />}
       {who && !playing && !busy && <Visitors />}
       <Notice />
     </>
@@ -63,15 +67,14 @@ let klasik: Klasik | null = null;
 function Behind({ place }: { place: Place }) {
   const [state, setState] = useState<'coming' | 'here' | 'failed'>(klasik ? 'here' : 'coming');
   useEffect(() => {
-    if (!klasik) import('../classic/play').then((m) => { klasik = m.Klasik; setState('here'); }, () => setState('failed'));
+    // The variable stands here in full: a build without Klasik then drops the import.
+    if (import.meta.env.VITE_KLASIK !== 'kapali' && !klasik) import('../classic/play').then((m) => { klasik = m.Klasik; setState('here'); }, () => setState('failed'));
   }, []);
   if (state === 'here' && klasik) { const Klasik = klasik; return <Klasik place={place} games={lobby.value?.classic ?? []} />; }
   return state === 'failed' ? (
     <Stop icon="kopuk" title="Klasik açılamadı" text="İnternetini kontrol et, sonra yeniden dene."><Button onClick={() => location.reload()}>Yeniden dene</Button></Stop>
   ) : <main class="durak"><p class="bekleme" role="status">Tahta hazırlanıyor…</p></main>;
 }
-
-const atArcade = () => /^\/arcade\/?$/.test(path.value);
 
 function Screen() {
   if (me.value === undefined) {
@@ -82,9 +85,12 @@ function Screen() {
     ) : <main class="durak"><p class="bekleme">Lamba yakılıyor…</p></main>;
   }
   if (!me.value) return <Login />;
-  const place = placeOf(path.value);
-  if (place) return <Behind place={place} />;
-  if (!roomCode.value) return atArcade() ? <Lobby /> : <Doors classic={lobby.value?.classic ?? []} />;
+  const where = whereIs(path.value);
+  if (where === 'arcade') return <Lobby />;
+  if (import.meta.env.VITE_KLASIK !== 'kapali' && where !== 'table') {
+    const place = placeOf(path.value);
+    return where === 'klasik' && place ? <Behind place={place} /> : <Doors classic={lobby.value?.classic ?? []} />;
+  }
 
   const link = roomLink.state.value;
   if (link === 'missing') {

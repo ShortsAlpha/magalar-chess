@@ -30,6 +30,6 @@ export function idleView(): GameView {
       angle: Math.PI / 2 + (seat * Math.PI) / 3, deadline: null,
     })),
     pieces, bombs: [], checks: [], phase: 'play', round: 1, turn: null, deadline: null, movesLeft: 0, tileUsed: false, movedThisTurn: [], hand: [], plans: [],
-    wave: 0, waves: 0, potHp: 0, potMaxHp: 0, startedAt: 0, endsAt: null, result: null,
+    wave: 0, waves: 0, potHp: 0, potMaxHp: 0, startedAt: 0, endsAt: null, result: null, recent: [],
   };
 }

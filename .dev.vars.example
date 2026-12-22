@@ -6,3 +6,5 @@ SESSION_SECRET='a-long-random-string'
 # Not for this file: the site's address for link previews (og:image, og:url), read by the build.
 # Put it into .env.production.local, which is git-ignored too. Without it the preview picture has a relative address.
 # VITE_PUBLIC_URL=https://chess.example.com
+# Also for the build: leaves the door to Klasik out, the site is then the arcade alone.
+# VITE_KLASIK=kapali

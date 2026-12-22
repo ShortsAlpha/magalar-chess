@@ -1,4 +1,4 @@
-import { MODES, TURN_MS_CHOICES, type Action, type ClientMsg, type EmoteId, type RoomConfig } from '@shared';
+import { BOT_PACE, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type EmoteId, type RoomConfig } from '@shared';
 
 export const MAX_MESSAGE = 2_000;
 const EMOTES: readonly EmoteId[] = ['cay', 'eyvah', 'helal', 'hadi', 'kahkaha', 'nazar'];
@@ -81,6 +81,10 @@ function parsePatch(p: Raw): Partial<Omit<RoomConfig, 'board'>> | null {
     const turnMs = TURN_MS_CHOICES.find((x) => x === p.turnMs);
     if (!turnMs) return null;
     out.turnMs = turnMs;
+  }
+  if (p.botPace !== undefined) {
+    if (typeof p.botPace !== 'string' || !Object.hasOwn(BOT_PACE, p.botPace)) return null;
+    out.botPace = p.botPace as BotPace;
   }
   if (p.seatCount !== undefined) {
     if (!isInt(p.seatCount) || p.seatCount < 1 || p.seatCount > 6) return null;

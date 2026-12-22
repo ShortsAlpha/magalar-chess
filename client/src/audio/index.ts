@@ -124,6 +124,23 @@ export function quietly(share: number, play: () => void): void {
 export const sound = {
   /** Teaspoon on the rim: it is your turn. */
   spoon(): void { glass(0, 1); glass(0.13, 0.75); },
+  /** It is your turn, and nothing else: two clear strokes of the spoon, louder than anything on the board. */
+  turn(): void {
+    for (const [f, at] of [[1174.7, 0], [1760, 0.2]] as const) {
+      tone('sine', f, 0.62, 0.95, at);
+      tone('triangle', f / 2, 0.2, 0.5, at);
+      tone('sine', f * 2.76, 0.16, 0.5, at);
+      tone('sine', f * 5.4, 0.06, 0.2, at);
+      hiss('highpass', 6000, 0.7, 0.16, 0.012, at);
+    }
+  },
+  /** Half of the time is gone: one soft stroke. */
+  reminder(): void { tone('sine', 1174.7, 0.17, 0.7); tone('sine', 1174.7 * 2.76, 0.04, 0.3); },
+  /** The last seconds of a turn. */
+  tock(left: number): void {
+    tone('triangle', left % 2 ? 1050 : 880, 0.24, 0.04);
+    hiss('bandpass', 2600, 2, 0.12, 0.012);
+  },
   /** An okey tile clicking into the rack. */
   tile(): void {
     tone('triangle', vary(1500), 0.22, 0.028, 0, 900);

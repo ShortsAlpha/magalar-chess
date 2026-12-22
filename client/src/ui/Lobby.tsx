@@ -1,6 +1,7 @@
 import { useSignal } from '@preact/signals';
 import { MODES, type ModeId, type RoomSummary } from '@shared';
 import { sound } from '../audio';
+import { KLASIK } from '../net/doors';
 import { go } from '../net/route';
 import { createRoom, leaveSession, lobby, lobbyLink, me } from '../net/store';
 import { ModeArt, Tally } from './art';
@@ -15,8 +16,8 @@ export function Lobby() {
   return (
     <main class="lobi">
       <header class="ust-serit">
-        <RoundButton icon="ev" label="Kahvehaneye dön" onClick={() => go('/')} />
-        <h1 class="kucuk-tabela">Arcade</h1>
+        {KLASIK && <RoundButton icon="ev" label="Kahvehaneye dön" onClick={() => go('/')} />}
+        <h1 class="kucuk-tabela">{KLASIK ? 'Arcade' : 'Magalar Chess'}</h1>
         <InviteButton />
         <MuteButton />
         <RoundButton icon="cik" label="Çıkış yap" onClick={() => void leaveSession()} />

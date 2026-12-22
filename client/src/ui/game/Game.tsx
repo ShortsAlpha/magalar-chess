@@ -9,11 +9,14 @@ import { EmoteArt, EMOTES, Icon, PieceIcon, Symbol, PIECE_NAMES, SEAT_NAMES } fr
 import { Button, cx, Dialog, fit, MuteButton, RoundButton, secondsLeft, Stop } from '../bits';
 import { Drink } from '../Drink';
 import { drinkOf, serveTable, sips } from '../drinks';
+import { LookButton } from '../Look';
 import { locative } from '../ek';
-import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, showGame, tableBusy, tableState, turnCups } from '../table';
+import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, showGame, tableKind, tableState, turnCups } from '../table';
 import { advice, attackers, myCheck } from './check';
 import { alarmAfter, QUIET } from './alarm';
 import { cancel, canMove, picked, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
+import { nextUp } from './moves';
+import { LastMoves, myMove, MyTurn, whenSettled } from './MyTurn';
 import { clearNews, news, remember, report } from './news';
 import { Bubble } from './Bubble';
 import { Rail } from './Rail';
@@ -61,13 +64,6 @@ export function Game() {
     return () => { watch.disconnect(); removeEventListener('resize', measure); };
   }, [tableState.value]);
 
-  // The spoon rings when the board has settled and it is really your move.
-  const now = stance.value;
-  useEffect(() => {
-    if (now !== 'mine' && now !== 'plan' && now !== 'coop') return;
-    return whenSettled(1200, () => { sound.spoon(); if (now === 'mine' && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(25); });
-  }, [now, now === 'mine' || now === 'plan' || now === 'coop' ? v.round : 0]);
-
   const check = myCheck.value;
   // From the view itself: planning a way out and taking it back is not a new check.
   const attack = v.phase === 'over' ? [] : v.checks.find((c) => c.seat === seat)?.by ?? [];
@@ -76,7 +72,8 @@ export function Game() {
   const threat = attack.length ? alarm.current.n : 0;
   useEffect(() => {
     if (!threat) return;
-    return whenSettled(700, () => { sound.check(); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 60]); });
+    // Often my turn has just begun as well: its chime goes first.
+    return whenSettled(1100, () => { sound.check(); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 60]); });
   }, [threat]);
 
   const over = v.phase === 'over' && !!v.result;
@@ -103,7 +100,7 @@ export function Game() {
 
   if (tableState.value === 'missing') {
     return (
-      <Stop icon="kopuk" title="Tahta çizilemiyor" text="Tarayıcın 3B çizimi (WebGL) açamadı. Tarayıcı ayarlarından donanım hızlandırmayı aç ya da başka bir tarayıcıyla gir. Koltuğun duruyor.">
+      <Stop icon="kopuk" title="Tahta çizilemiyor" text="Masa yüklenemedi. İnternetini kontrol edip yeniden dene. Koltuğun duruyor.">
         <Button onClick={() => location.reload()}>Yeniden dene</Button>
         <Button kind="ikincil" onClick={() => go('/arcade')}>Masalara dön</Button>
       </Stop>
@@ -114,17 +111,19 @@ export function Game() {
   const me = seat === null ? null : v.seats[seat]!;
   const online = roomLink.state.value === 'open';
   return (
-    <div class={cx('oyun', `mod-${v.config.mode}`, now === 'mine' && 'sira-bende')}>
+    <div class={cx('oyun', `mod-${v.config.mode}`, myMove() && 'sira-bende')} style={seat === null ? undefined : { '--isik': `var(--isik-${seat})`, '--koltuk': `var(--koltuk-${seat})` }}>
       <h1 class="gizli-yazi">{MODES[v.config.mode].name}, masa {room.value?.code}</h1>
       <div ref={top} class="oyun-ust">
         <ol class={cx('istaka', 'oyuncular', `n${others.length}`)}>
           {others.map((s) => <Player key={s.seat} v={v} s={s} ally={me !== null && v.config.teams !== 'ffa' && s.team === me.team} />)}
         </ol>
         <Strip v={v} />
+        <LastMoves v={v} />
       </div>
 
       <div class="oyun-orta">
         <News />
+        <MyTurn v={v} />
         {threat > 0 && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
         {check?.until != null && <Countdown until={check.until} />}
         {tableState.value === 'ready' && seat !== null && <Cursor v={v} />}
@@ -134,7 +133,8 @@ export function Game() {
         <div class="araclar">
           <RoundButton icon="cik" label="Masadan kalk" onClick={() => { leaving.value = true; }} />
           <MuteButton />
-          <RoundButton icon={camera.value === 'top' ? 'egik' : 'ust'} label={camera.value === 'top' ? 'Koltuğundan bak' : 'Tepeden bak'} onClick={() => setCamera(camera.value === 'top' ? 'seat' : 'top')} />
+          <LookButton />
+          {tableKind.value !== 'light' && <RoundButton icon={camera.value === 'top' ? 'egik' : 'ust'} label={camera.value === 'top' ? 'Koltuğundan bak' : 'Tepeden bak'} onClick={() => setCamera(camera.value === 'top' ? 'seat' : 'top')} />}
           <div class="soz-yeri">
             <RoundButton icon="soz" label="Laf at" expanded={talking.value} onClick={() => { talking.value = !talking.value; }} />
             {talking.value && (
@@ -188,18 +188,6 @@ export function Game() {
   );
 }
 
-/** Runs once the table has stopped moving, or after `max` ms. Returns a canceller. */
-function whenSettled(max: number, run: () => void): () => void {
-  const start = performance.now();
-  let timer: ReturnType<typeof setTimeout>;
-  const look = () => {
-    if (tableBusy() && performance.now() - start < max) timer = setTimeout(look, 80);
-    else run();
-  };
-  timer = setTimeout(look, 60);
-  return () => clearTimeout(timer);
-}
-
 function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
   const tempo = MODES[v.config.mode].tempo;
   const active = v.phase !== 'over' && v.turn === s.seat;
@@ -243,12 +231,13 @@ function Prompt({ v }: { v: GameView }) {
     const timer = setTimeout(() => { if (notice.value === hint) notice.value = null; }, 2400);
     return () => clearTimeout(timer);
   }, [hint]);
-  const waiting = stance.value === 'wait' && v.turn !== null ? `Sıra ${locative(v.seats[v.turn]!.name)}` : null;
+  const next = mySeat.value !== null && nextUp(v, mySeat.value);
+  const waiting = stance.value === 'wait' && v.turn !== null ? `Sıra ${locative(v.seats[v.turn]!.name)}${next ? '. Sıradaki sensin' : ''}` : null;
   const check = myCheck.value;
   const alarm = check && !using.value && !picked.value && `${attackers(v, check.by)} şahını tehdit ediyor. ${advice(v, check, canMove(stance.value))}`;
   const text = hint?.text ?? (alarm || (waiting && !selected.value ? waiting : line.text));
   return (
-    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : line.strong && 'guclu')}>
+    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : line.strong && 'guclu', next && 'siradaki')}>
       {check && <b role="alert">Şah!</b>}
       <p key={hint?.n ?? 0} class={cx(hint && 'silkin')} role="status" aria-live="polite">{text}</p>
       {(using.value || selected.value !== null) && <button type="button" class="vazgec" onClick={cancel}><Icon name="kapat" />Vazgeç</button>}

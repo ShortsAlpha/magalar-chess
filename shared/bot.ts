@@ -3,16 +3,14 @@ import { attackersOn, hasMove, movesOn, sameSide, strikes, terrainOf, type Terra
 import { random } from './rng';
 import { isOver, tempoOf } from './rules';
 import { tileError, tilePickCount, tileRescue, tileTargets } from './tiles';
-import { POT_DAMAGE, SECRET } from './tuning';
+import { BOT_MS, POT_DAMAGE, SECRET } from './tuning';
 import type { Action, CellId, GameState, HandTile, Piece, PieceType, Seat } from './types';
 
 const VALUE: Record<PieceType, number> = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 60 };
 const MATE = 100;
 
-/** Think times in ms, so a bot feels like someone at the table. */
-const THINK = { turn: [900, 2_300], secret: [900, 2_600], realtime: [900, 2_800], check: [500, 1_400], coop: [800, 2_000] } as const;
-
-interface Scored { p: Piece; to: CellId; score: number }
+/** `loud`: it takes something or gives check. */
+interface Scored { p: Piece; to: CellId; score: number; loud: boolean }
 
 /** Everything a bot looks at, worked out once per decision. */
 interface Mind {
@@ -35,6 +33,8 @@ interface Mind {
   preyExits: number;
   hunt: number;
   cracked: Set<CellId>;
+  /** Çaydanlık: what a human has just aimed at; not ours to take. */
+  reserved: Set<CellId>;
   /** The rim falls or soon will: time to move in. */
   falling: boolean;
   /** 0..1: how close the cracked ring is to falling. */
@@ -74,11 +74,24 @@ function think(s: GameState, seat: Seat, now: number): Mind {
     preyExits: prey ? movesOn(t, open, prey, Infinity).length : 0,
     hunt: prey ? Math.max(0, Math.min(1, (strength - guard(prey)) / (4 + guard(prey)))) : 0,
     cracked: new Set(s.cracked),
+    reserved: tempoOf(s) === 'coop' ? aimedAt(s, t) : new Set(),
     falling: s.config.mode === 'cokus' || s.cracked.length > 0 || s.hidden.finalAt !== null ||
       (s.hidden.crackAt !== null && s.hidden.crackAt - (tempoOf(s) === 'realtime' ? now : s.round) <= (tempoOf(s) === 'realtime' ? 30_000 : 6)),
     urgency: soon === Infinity ? 0 : Math.min(1, 1 / Math.max(1, soon)),
     rng: { rng: (s.hidden.rng ^ Math.imul(now | 0, 31) ^ (s.round << 12) ^ (seat << 4) ^ s.pieces.length) | 0 },
   };
+}
+
+/** The horde pieces attacked by whatever a human has moved this round. Next to the pot it is now or never, unless that human can still act. */
+function aimedAt(s: GameState, t: Terrain): Set<CellId> {
+  const out = new Set<CellId>();
+  for (const { seat, piece, round } of s.recent) {
+    const info = s.seats[seat]!;
+    const p = s.pieces.find((x) => x.id === piece);
+    if (round !== s.round || info.bot || info.auto || !p || p.cell === null) continue;
+    for (const c of strikes(t, p)) if (t.at[c]?.owner === -2 && (!info.ready || s.board.cells[c]!.ring > 1)) out.add(c);
+  }
+  return out;
 }
 
 function valueOf(m: Mind, p: Piece): number {
@@ -131,12 +144,14 @@ function hasExit(m: Mind, king: Piece): boolean {
 }
 
 /** What a move does to the enemy kings, looked at with the move already made on the board. */
-function pressure(m: Mind, p: Piece): number {
+function pressure(m: Mind, p: Piece): { score: number; check: boolean } {
   const { s, t, seat } = m;
   const tempo = tempoOf(s);
   let out = 0;
+  let checks = false;
   for (const k of m.enemyKings) {
     const check = attackersOn(t, s, k.cell!, k.owner).some((x) => sameSide(s, x.owner, seat));
+    checks ||= check;
     const exits = check || k === m.prey ? movesOn(t, m.open, k, Infinity).length : 0;
     if (tempo === 'realtime') {
       if (check) out += s.hidden.immuneUntil[k.owner]! > m.now ? 0 : 1.5 + (exits === 0 ? 4 : 1.5 / exits);
@@ -145,7 +160,7 @@ function pressure(m: Mind, p: Piece): number {
     else if (exits === 0 && m.hunt > 0.5 && !hasMove(t, m.open, k.owner, m.now)) out -= 2;
     if (k === m.prey) out += (m.preyExits - exits) * 0.25 * m.hunt;
   }
-  return m.threat[p.cell!]! < Infinity && out < MATE / 2 ? out * 0.5 : out;
+  return { score: m.threat[p.cell!]! < Infinity && out < MATE / 2 ? out * 0.5 : out, check: checks };
 }
 
 /** Scores every legal move by trying it out. */
@@ -160,6 +175,8 @@ function rankMoves(m: Mind): Scored[] {
     const reach = new Set(strikes(t, p));
     for (const to of movesOn(t, s, p, m.now)) {
       const target = t.at[to];
+      if (m.reserved.has(to)) continue;
+      let loud = target !== undefined;
       const gain = target ? prize(m, target) * (tempo === 'secret' ? 0.7 : 1) : 0;
       const bounced = target !== undefined && (target.shield || target.hp > 1);
       let score = bounced ? gain * 0.5 : gain;
@@ -177,7 +194,9 @@ function rankMoves(m: Mind): Scored[] {
         // Only realtime allows this at all; there it means losing in a few seconds.
         if (tempo === 'realtime' && king && attackersOn(t, s, king.cell!, seat).length) score -= MATE;
         if (walledIn && p !== king && hasExit(m, king)) score += 8;
-        score += pressure(m, p);
+        const press = pressure(m, p);
+        score += press.score;
+        loud ||= press.check;
         if (m.threat[to] === Infinity) {
           let best = 0;
           for (const c of strikes(t, p)) {
@@ -192,7 +211,7 @@ function rankMoves(m: Mind): Scored[] {
         t.at[from] = p;
         t.at[to] = target;
       }
-      out.push({ p, to, score: score + random(m.rng) * 0.5 });
+      out.push({ p, to, score: score + random(m.rng) * 0.5, loud });
     }
   }
   return out.sort((a, b) => b.score - a.score);
@@ -272,8 +291,16 @@ function chooseTile(m: Mind, moves: Scored[]): Action | null {
   return best?.action ?? null;
 }
 
+/** 0..1: how much there is to think about. */
+function trouble(m: Mind, moves: Scored[]): number {
+  const [best, second] = moves;
+  const close = moves.length > 5 && best!.score - second!.score < 0.4 && best!.score < MATE / 2;
+  return (m.s.checks.some((x) => x.seat === m.seat) ? 0.3 : 0) + (best?.loud ? 0.3 : 0) + (close ? 0.2 : 0);
+}
+
 /**
- * What a bot would do for this seat, and after how long. Changes nothing. Null when there is nothing
+ * What a bot would do for this seat, and how long a calm one thinks about it; `Pacer` turns that into a time.
+ * Changes nothing. Null when there is nothing
  * to do right now; in realtime ask again after the next event, or a second later.
  */
 export function botAction(s: GameState, seat: Seat, now: number): { action: Action; delayMs: number } | null {
@@ -283,12 +310,17 @@ export function botAction(s: GameState, seat: Seat, now: number): { action: Acti
 
   const m = think(s, seat, now);
   const hurry = tempo === 'realtime' && s.checks.some((x) => x.seat === seat);
-  const [min, max] = THINK[hurry ? 'check' : tempo];
-  const answer = (action: Action) => ({ action, delayMs: Math.round(min + random(m.rng) * (max - min)) });
+  let hard = 0;
+  const answer = (action: Action) => {
+    if (tempo === 'coop') return { action, delayMs: BOT_MS.coopPause };
+    const [min, max] = BOT_MS[hurry ? 'check' : tempo];
+    return { action, delayMs: Math.round(min + Math.min(1, hard + random(m.rng) * (tempo === 'turn' ? 0.5 : 1)) * (max - min)) };
+  };
   const planned = s.hidden.planned[seat]!;
   if (tempo === 'secret' && planned.length >= SECRET.movesPerRound) return answer({ type: 'ready' });
 
   const moves = rankMoves(m).filter(({ p, to }) => !planned.some((x) => x.piece === p.id || x.to === to));
+  if (tempo === 'turn') hard = trouble(m, moves);
   if (s.config.mode === 'istaka' && !s.tileUsed && s.movedThisTurn.length === 0) {
     const tile = chooseTile(m, moves);
     if (tile) return answer(tile);

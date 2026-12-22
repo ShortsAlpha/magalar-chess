@@ -1,4 +1,4 @@
-import type { ClassicSummary, ColorWish, TimeId } from './classic/net';
+import type { ClassicClientMsg, ClassicSummary, ColorWish, TimeId } from './classic/net';
 
 export type Seat = number;                       // 0..5, also the colour index
 export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
@@ -46,6 +46,13 @@ export type MoveProblem = 'pinned' | 'inCheck' | 'kingAttacked';
 export interface HandTile { uid: number; tile: TileId }
 export interface Bomb { id: number; cell: CellId; seat: Seat; turnsLeft: number }
 export interface Plan { piece: number; to: CellId }
+/** A move of a player that reached its cell. `type`: what the piece was when it set off. */
+export interface RecentMove {
+  n: number;                                           // counts up through the game
+  seat: Seat; piece: number; type: PieceType; from: CellId; to: CellId;
+  took: { type: PieceType; owner: Owner } | null;
+  round: number;
+}
 
 export interface GameConfig {
   mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seed: number;
@@ -67,6 +74,7 @@ export interface GameView {
   movedThisTurn: number[];                             // Çift Hamle: these may not move again
   hand: HandTile[];                                    // own tiles only
   plans: Plan[];                                       // own plans only
+  recent: RecentMove[];                                // the last 12 moves of the players, oldest first; without the horde
   wave: number; waves: number; potHp: number; potMaxHp: number;
   startedAt: number; endsAt: number | null;
   result: GameResult | null;
@@ -158,7 +166,9 @@ export type ServerMsg =
   | { t: 'pong'; c: number; now: number }
   | { t: 'error'; error: string };
 /** `board` follows from mode and seatCount, see boardFor(). */
-export interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number }
+export interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number; botPace: BotPace }
+/** How fast bots play: calm, normal, fast. */
+export type BotPace = 'sakin' | 'normal' | 'hizli';
 export interface RoomView {
   code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
   gameId: string;                                      // of the running or last game; the fortunes follow from it
@@ -182,7 +192,8 @@ export interface ApiError { error: string }
 
 export type LobbyClientMsg =
   | { t: 'create'; mode: ModeId }
-  | { t: 'createClassic'; time: TimeId; color: ColorWish }        // answered with `createdClassic`
+  // answered with `createdClassic`; `friend`: only this player may take the other seat
+  | { t: 'createClassic'; time: TimeId; color: ColorWish; friend?: string }
   // calls a friend to the table the sender is at; path: `/masa/KODU` or `/klasik/oyun/KODU`. Refusals come back as `error`.
   | { t: 'invite'; playerId: string; path: string };
 export type LobbyServerMsg =
@@ -190,8 +201,8 @@ export type LobbyServerMsg =
       t: 'lobby'; me: PlayerRef;
       players: (PlayerRef & { online: boolean; room: string | null })[];
       rooms: RoomSummary[];
-      /** Always sent. */
-      classic?: ClassicSummary[];
+      /** Always sent. A game that waits for one certain friend is shown only to its host and that friend. */
+      classic?: (ClassicSummary & ClassicReserved)[];
       ledger: LedgerRow[]; coopBest: CoopBest | null;
     }
   | { t: 'created'; code: string }
@@ -199,12 +210,18 @@ export type LobbyServerMsg =
   | { t: 'invite'; from: PlayerRef; path: string; mode: ModeId }
   | { t: 'inviteClassic'; from: PlayerRef; path: string; time: TimeId }
   | { t: 'error'; error: string };
+/** Klasik: for whom the free seat is kept, in the lobby and in the room view; always sent, null when anyone may join. */
+export interface ClassicReserved { reserved?: PlayerRef | null }
+/** What the classic socket takes; `open`: the host lets anyone take the seat. */
+export type ClassicRoomMsg = ClassicClientMsg | { t: 'open' };
+
 /** Best Çaydanlık run so far. */
 export interface CoopBest { wave: number; won: boolean; names: string[] }
 
 // ---- static descriptions and the server-side state ----
 
-export type ArmyId = 'full' | 'compact' | 'special';
+/** `guard`: Çaydanlık, the full army without its king. */
+export type ArmyId = 'full' | 'guard';
 
 export interface ModeInfo {
   id: ModeId; name: string; tagline: string;

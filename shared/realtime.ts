@@ -106,7 +106,7 @@ function land(c: Ctx, p: Flying): void {
   }
   if (there) capture(c, there, p);
   p.cell = to;
-  noteMove(s, p, from);
+  noteMove(s, p, from, there);
   promote(c, p);
 }
 

@@ -29,10 +29,10 @@ export function coopAction(c: Ctx, seat: Seat, action: Action): string | null {
   return null;
 }
 
-/** Runs the horde as soon as everyone is done, or straight away when nothing is left to fight. */
+/** Runs the horde as soon as everyone is done. */
 export function hordeIfReady(c: Ctx): void {
   const { s } = c;
-  if (horde(s).length === 0 || aliveSeats(s).every((x) => s.seats[x]!.ready)) hordePhase(c);
+  if (aliveSeats(s).every((x) => s.seats[x]!.ready)) hordePhase(c);
 }
 
 export function playersTimeout(c: Ctx): void {

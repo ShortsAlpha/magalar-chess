@@ -7,6 +7,7 @@ import { dropInvite, invite, roomCode } from '../net/route';
 import { loggedIn, sessionExpired } from '../net/store';
 import { Icon } from './art';
 import { Button, cx, fit, MuteButton } from './bits';
+import { SlowNote } from './SlowNote';
 
 const why = (e: unknown) => (e instanceof Refused ? e.message : 'Sunucuya ulaşamadık. İnternetini kontrol edip yeniden dene.');
 
@@ -89,6 +90,7 @@ export function Login() {
         <h1>Magalar Chess</h1>
         <p><span>Aynı masada altı kişi, yedi oyun.</span> <span>Kaybeden çayları öder.</span></p>
       </header>
+      <SlowNote />
 
       {!names.value && invited ? (
         <section class="kapi" aria-live="polite">

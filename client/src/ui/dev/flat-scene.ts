@@ -1,11 +1,11 @@
 import { boardOutline, cellPolygon, cellToWorld, type CellId, type GameEvent, type GameView, type Seat } from '@shared';
-import type { Beat, Insets, Selection, TableScene } from '../../scene/types';
+import type { Beat, Insets, SceneOptions, Selection, TableScene } from '../../scene/types';
 import { pieceShape } from '../art';
 
 /** Development only: the table as a flat drawing, for working on the HUD without the 3D scene (`?duz`). */
 const SEATS = ['#d62839', '#2563eb', '#f5b700', '#23262d', '#f472b6', '#14b8a6'];
 
-export function createScene(): TableScene {
+export function createScene(_options?: SceneOptions): TableScene {
   const canvas = document.createElement('canvas');
   const g = canvas.getContext('2d')!;
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';

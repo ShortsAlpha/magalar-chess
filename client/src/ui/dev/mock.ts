@@ -140,7 +140,7 @@ function freshRoom(m: ModeId, n: number): RoomView {
   });
   return {
     code: 'CAY7K', gameId: q.get('fal') ?? 'ornek', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
-    config: { mode: m, board: boardFor(m, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n },
+    config: { mode: m, board: boardFor(m, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n, botPace: 'sakin' },
     seats, spectators: q.has('izle') ? [{ playerId: 'p6', name: names[5]! }] : [],
   };
 }

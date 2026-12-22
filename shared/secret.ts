@@ -1,7 +1,7 @@
 import { botAction } from './bot';
 import { hasMove, kingOf, kingSafe, movesOn, refusal, terrainOf } from './moves';
 import {
-  aliveSeats, capture, collapse, freeCellNear, lose, mate, noteMove, promote, refreshChecks, settle, type Ctx,
+  aliveSeats, capture, collapse, freeCellNear, isHuman, lose, mate, noteMove, promote, refreshChecks, settle, type Ctx,
 } from './rules';
 import { canMove, countMiss } from './turn';
 import { SECRET } from './tuning';
@@ -45,8 +45,18 @@ export function secretAction(c: Ctx, seat: Seat, action: Action): string | null 
   return null;
 }
 
+/** Once every human is ready it goes on; bots that are not finished choose at once, so nobody waits for them. */
 export function revealIfReady(c: Ctx): void {
-  if (aliveSeats(c.s).every((x) => c.s.seats[x]!.ready)) reveal(c);
+  const { s } = c;
+  const alive = aliveSeats(s);
+  const humans = alive.filter((x) => isHuman(s, x) && !s.seats[x]!.auto);
+  if (!(humans.length ? humans : alive).every((x) => s.seats[x]!.ready)) return;
+  for (const seat of alive) while (!s.seats[seat]!.ready) {
+    const action = botAction(s, seat, c.now)?.action;
+    if (action?.type !== 'move') break;
+    s.hidden.planned[seat]!.push({ piece: action.piece, to: action.to });
+  }
+  reveal(c);
 }
 
 export function planTimeout(c: Ctx): void {
@@ -89,23 +99,23 @@ function reveal(c: Ctx): void {
     // One king keeps the cell and lands like any other piece; two both go back.
     landings.set(cell, kings.length === 1 ? kings : []);
   }
-  const landed: Piece[] = [];
+  const landed = new Map<Piece, Piece | undefined>();
   for (const [cell, [p, ...more]] of landings) {
     if (!p || more.length) continue;
     const stayed = s.pieces.find((x) => x.cell === cell);
     if (stayed) capture(c, stayed, p);
     p.cell = cell;
     p.moved = true;
-    landed.push(p);
+    landed.set(p, stayed);
   }
   for (const { p, from, to } of flights) {
-    if (landed.includes(p)) noteMove(s, p, from);
+    if (landed.has(p)) noteMove(s, p, from, landed.get(p));
     else if (p.type === 'K') {
       p.cell = freeCellNear(s, from)!;
       ev.push({ e: 'bounce', piece: p.id, at: to, back: p.cell });
     }
   }
-  for (const p of landed) promote(c, p);
+  for (const p of landed.keys()) promote(c, p);
   if (settle(c)) return;
 
   s.round++;

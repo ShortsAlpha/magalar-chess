@@ -12,6 +12,9 @@ export interface Ctx {
   fallen: { seat: Seat; by: Seat | null }[];
 }
 
+/** How many moves `recent` holds. */
+const RECENT = 12;
+
 export const context = (s: GameState, now: number): Ctx => ({ s, now, ev: [], fallen: [] });
 
 export const isOver = (s: GameState): boolean => s.phase === 'over';
@@ -23,12 +26,17 @@ export function removePiece(s: GameState, id: number): void {
   s.pieces = s.pieces.filter((p) => p.id !== id);
 }
 
-/** Remembers who moved, for the credit of a mate and for the bots. */
-export function noteMove(s: GameState, p: Piece, from: CellId): void {
+/** Remembers a move to `p.cell`, for the players, for the credit of a mate and for the bots. */
+export function noteMove(s: GameState, p: Piece, from: CellId, taken?: Piece): void {
   const { hidden } = s;
   hidden.moveOrder = hidden.moveOrder.filter((id) => id !== p.id);
   hidden.moveOrder.push(p.id);
-  if (p.owner >= 0) hidden.trail[p.owner] = [...hidden.trail[p.owner]!.slice(-7), { piece: p.id, from }];
+  if (p.owner < 0) return;
+  hidden.trail[p.owner] = [...hidden.trail[p.owner]!.slice(-7), { piece: p.id, from }];
+  s.recent = [...s.recent.slice(1 - RECENT), {
+    n: (s.recent.at(-1)?.n ?? 0) + 1, seat: p.owner, piece: p.id, type: p.type, from, to: p.cell!,
+    took: taken ? { type: taken.type, owner: taken.owner } : null, round: s.round,
+  }];
 }
 
 /** Takes a piece off the board and notes what follows from it. Emits nothing. */
@@ -78,7 +86,7 @@ export function movePiece(c: Ctx, p: Piece, to: CellId): void {
   if (target) capture(c, target, p);
   p.cell = to;
   p.moved = true;
-  noteMove(c.s, p, from);
+  noteMove(c.s, p, from, target);
   promote(c, p);
 }
 
@@ -309,7 +317,7 @@ export function collapse(c: Ctx, clock: number): void {
   const { s } = c;
   const { hidden } = s;
   const realtime = tempoOf(s) === 'realtime';
-  const normal = s.config.mode === 'cokus' ? COLLAPSE.crackRounds : SUDDEN_DEATH.crackRounds;
+  const normal = s.config.mode === 'cokus' ? COLLAPSE.crackRounds[s.seats.length]! : SUDDEN_DEATH.crackRounds;
   const step = realtime ? SUDDEN_DEATH.crackMs : normal;
 
   if (s.crackFallsAt !== null && clock >= s.crackFallsAt) {

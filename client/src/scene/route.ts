@@ -1,13 +1,15 @@
 import { bishopLines, rookLines } from '@shared';
-import type { CellId, PieceType } from '@shared';
-import type { BoardModel } from './board';
+import type { Board, CellId, PieceType } from '@shared';
 import type { Pt } from './shape';
+
+/** Where the cells of a board are. */
+export interface Plan { readonly board: Board; readonly x: ArrayLike<number>; readonly z: ArrayLike<number> }
 
 /**
  * The way a piece takes from cell to cell, as the corner points of a line on the table. Straight on most boards, but on
  * an arm board the rows bend at the seams, and a rook that cut the corner would run over cells it never passes.
  */
-export function routeOf(board: BoardModel, type: PieceType, from: CellId, to: CellId): Pt[] {
+export function routeOf(board: Plan, type: PieceType, from: CellId, to: CellId): Pt[] {
   const at = (c: CellId): Pt => [board.x[c]!, board.z[c]!];
   const lines = [
     ...(type === 'R' || type === 'Q' ? rookLines(board.board, from) : []),

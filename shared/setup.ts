@@ -5,23 +5,20 @@ import type { ArmyId, Board, BoardKind, BoardShape, CellId, ModeId, PieceType } 
 
 export interface Placement { type: PieceType; cell: CellId; forward: number }
 
-/** Rows from the rim inwards. */
-const ARM_ARMY = {
-  full: ['RNBQKBNR', 'PPPPPPPP'],
-  compact: ['RBQKNR', 'PPPPPP'],
-};
-/** Rows from the corner inwards; row d has 2d + 1 cells. */
-const HEX_ARMY = {
-  // Bishops and queens leap over a row diagonally, so they only start two rows behind the front. The king
-  // needs a place that they do not reach on their first moves: a king amid the third row was mated in round 1.
-  full: ['K', 'BQB', 'RNPNR', 'PPPPPPP'],
-  compact: ['Q', 'NNR', 'KPPPP'],
-};
-/** Çaydanlık, from the pot outwards: the two middle files of the own arm, pawns outermost. */
-const ARM_GUARD = ['QR', 'BN', 'PP'];
+/** Every army is that of ordinary chess. Rows from the rim inwards. */
+const ARM_ARMY = ['RNBQKBNR', 'PPPPPPPP'];
+/**
+ * Rows from the corner inwards; row d has 2d + 1 cells. Bishops and queens leap over a row diagonally, so they
+ * only start two rows behind the front. The king needs a place that they do not reach on their first moves: a
+ * king amid the third row was mated in round 1.
+ */
+const HEX_ARMY = ['K', 'BQB', 'RNPNR', 'PPPPPPP'];
+/** Çaydanlık: the same without the king, from the pot outwards beginning at ring 2; dots stay empty. */
+const ARM_GUARD = ['RQ.R', 'NB..BN', 'PPPPPPPP'];
 /** The same on hex: [ring, steps along the ring, piece], for every sector. */
 const HEX_GUARD: [number, number, PieceType][] = [
-  [2, 0, 'Q'], [2, 1, 'R'], [3, -1, 'B'], [3, 1, 'N'], [4, 0, 'P'], [4, 1, 'P'],
+  [2, 0, 'Q'], [2, 1, 'R'], [3, -1, 'B'], [3, 0, 'R'], [3, 1, 'B'], [4, -1, 'N'], [4, 1, 'N'],
+  [5, -2, 'P'], [5, -1, 'P'], [5, 0, 'P'], [5, 1, 'P'], [5, 2, 'P'], [6, -2, 'P'], [6, 0, 'P'], [6, 2, 'P'],
 ];
 
 const KINDS: BoardKind[] = ['square', 'square', 'square', 'tri', 'cross', 'penta', 'hex'];
@@ -32,11 +29,9 @@ export const BOARD_NAMES: Record<BoardKind, string> = {
 /** The board follows from how many play; there is nothing to choose. */
 export function boardFor(mode: ModeId, seatCount: number): BoardShape {
   const kind = KINDS[seatCount]!;
-  const { army } = MODES[mode];
-  if (kind === 'hex') return { kind, size: army === 'full' ? 9 : 7, cut: 0 };
-  if (army === 'special') return { kind, size: COOP.size, cut: 0 };
-  if (kind === 'square') return { kind, size: 4, cut: 0 };
-  return { kind, size: army === 'full' ? 7 : 6, cut: 3 };
+  if (kind === 'hex') return { kind, size: 9, cut: 0 };
+  if (MODES[mode].army === 'guard') return { kind, size: COOP.size, cut: 0 };
+  return kind === 'square' ? { kind, size: 4, cut: 0 } : { kind, size: 7, cut: 3 };
 }
 
 export function boardOf({ kind, size, cut }: BoardShape): Board {
@@ -49,8 +44,9 @@ export function seatSides(kind: BoardKind, seatCount: number): number[] {
 }
 
 export function armyPlacements(board: Board, army: ArmyId, side: number): Placement[] {
-  if (board.kind === 'hex') return army === 'special' ? hexGuard(board, side) : hexArmy(board, HEX_ARMY[army], side);
-  return army === 'special' ? armArmy(board, ARM_GUARD, side, true) : armArmy(board, ARM_ARMY[army], side, false);
+  const guard = army === 'guard';
+  if (board.kind === 'hex') return guard ? hexGuard(board, side) : hexArmy(board, HEX_ARMY, side);
+  return armArmy(board, guard ? ARM_GUARD : ARM_ARMY, side, guard);
 }
 
 const SIDES = { square: 4, tri: 3, cross: 4, penta: 5 };
@@ -63,13 +59,14 @@ function armArmy(board: Board, rows: string[], side: number, guard: boolean): Pl
     const depth = guard ? size - 3 - i : i;
     // On the square the kings face each other, as in ordinary chess.
     const pieces = kind === 'square' && side === 2 ? [...row].reverse() : [...row];
-    return pieces.map((type, j): Placement => {
+    return pieces.flatMap((type, j): Placement[] => {
+      if (type === '.') return [];
       const file = size - row.length / 2 + j;
-      return {
+      return [{
         type: type as PieceType,
         cell: file < size ? cellAt(board, depth, file, side)! : cellAt(board, 2 * size - 1 - file, depth, (side + sides - 1) % sides)!,
         forward: guard ? side : (side + sides / 2) % sides,
-      };
+      }];
     });
   });
 }

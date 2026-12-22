@@ -82,8 +82,7 @@ export const lobbyLink = new Link<LobbyServerMsg, LobbyClientMsg>({
         break;
       case 'invite':
       case 'inviteClassic':
-        called(msg);
-        sound.tile();
+        if (called(msg)) sound.tile();
         break;
       case 'error':
         // Refusals carry no name; it is the last call that was just refused.

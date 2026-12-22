@@ -58,9 +58,8 @@ So every seat on a board is equivalent by rotation, and nobody sits next to an e
 
 **Arm boards** (3, 4 and 5 players) are one construction, the four-player chess board generalised. Take a regular N-gon, one player per side. Cut it into N kites (centre, middle of a side, corner, middle of the next side), divide each kite into k×k four-sided cells by straight interpolation, and remove the c×c cells at each corner. The square is the same construction with N = 4, k = 4 and c = 0. A cell is `(sector, i, j)`: i and j count from the two sides that meet at that sector's corner.
 
-- `full` boards: k = 7, c = 3, so 120 / 160 / 200 cells for N = 3 / 4 / 5. For N = 4 this is exactly the 14×14 cross.
-- `compact` boards: k = 6, c = 3 (81 / 108 / 135 cells).
-- Every player has a normal chess front: `full` is the standard 8+8 on the first two rows of the own arm, `compact` is `R B Q K N R` with 6 pawns (12 pieces).
+- k = 7, c = 3, so 120 / 160 / 200 cells for N = 3 / 4 / 5. For N = 4 this is exactly the 14×14 cross.
+- Every player has the normal chess army, 8+8 on the first two rows of the own arm.
 
 **Movement on arm boards is ordinary chess**, following lines through the cells:
 
@@ -71,22 +70,15 @@ So every seat on a board is equivalent by rotation, and nobody sits next to an e
 
 **Implementation:** precompute per board, for every cell, the rook rays, bishop rays, knight targets and king targets as plain lists of cells, and let all move generation, check detection and bots work on these tables. Square, cross, arm and hex boards then share one code path. Colouring: two shades alternate where possible; with N odd two equal shades meet at the seams, which may be drawn with a thin brass inlay.
 
-**Square** (2 players): 8×8, armies face to face; `full` is the normal chess position, pawns promote on the last row. Meydan starts at 3 players, because with 2 it is ordinary chess and that lives in Klasik.
+**Square** (2 players): 8×8, the normal chess position; pawns promote on the last row. Meydan starts at 3 players, because with 2 it is ordinary chess and that lives in Klasik.
 
-**Hexagon** (6 players): hex cells, one army per corner, three-colour shading. A corner of a hexagon opens at 120°, so the cells at distance d from the corner number 2d+1: 1, 3, 5, 7. That is exactly the army shape:
+**Hexagon** (6 players): hex cells, one army per corner, three-colour shading. A corner of a hexagon opens at 120°, so the cells at distance d from the corner number 2d+1: 1, 3, 5, 7. That is exactly the army shape: `K` / `B Q B` / `R N P N R` / 7 pawns, 16 pieces from the corner inwards. Radius 9.
 
-| Army | Rows from the corner | Pieces |
-|---|---|---|
-| `full` | `K` / `B Q B` / `R N P N R` / 7 pawns | 16 |
-| `compact` | `Q` / `N N R` / `K P P P P` | 9 |
-
-Radius: `full` → 9, `compact` → 7.
-
-**Çaydanlık** uses the same shapes: compact board for 3, 4 and 5 players without cutting the corners, a 12×12 square for 1 and 2, the hexagon for 6. The pot covers the centre: the centre cell on hex, the cells around the centre point elsewhere (`potCells`). The horde comes from the rim, the armies stand around the pot facing outward.
+**Çaydanlık** uses the same shapes without cutting the corners: 147 / 196 / 245 cells for 3 / 4 / 5 players, a 14×14 square for 1 and 2, the hexagon for 6. The pot covers the centre: the centre cell on hex, the cells around the centre point elsewhere (`potCells`). The horde comes from the rim, the armies stand around the pot facing outward: 15 pieces each, on rings 2-4 (hexagon 2-6), with a few gaps so that the pieces behind the pawns can move.
 
 **Start position guarantee:** in every board × army × player-count combination no piece can capture anything on the first move. If a layout above breaks this, rearrange inside the same shape until a test proves it, and note the change here.
 
-*Changed from the first draft:* a hex bishop or queen leaps diagonally past the row in front of it, so it is only a safe start at least two rows behind the front. With the king amid the third row two bishops mated it in round 1 or 2 in most bot games; `full` is now an ordinary chess set with the king in the corner, and `compact` has the king at the end of the front row (mates by round 5 fell from 21 to 8 of 40 games).
+*Changed from the first draft:* a hex bishop or queen leaps diagonally past the row in front of it, so it is only a safe start at least two rows behind the front. With the king amid the third row two bishops mated it in round 1 or 2 in most bot games, so it stands in the corner.
 
 ### Hex movement
 
@@ -119,28 +111,28 @@ Radius: `full` → 9, `compact` → 7.
 - Points: P 1, N 3, B 3, R 5, Q 9, mate 10. Points only break ties and feed the stats, unless the mode says otherwise.
 - Placement: later elimination is better, then points.
 - **Teams** (`ffa`, `2v2`, `3v3`, `2v2v2`): teammates cannot capture each other and share placement; a team is out when all its kings are gone. Teammates sit alternately around the table.
-- **Bots** can fill any seat. A seat whose human misses 2 turns in a row, or is disconnected for 30 s, is played by a bot (`auto: true`) until that human acts again.
-- **Sudden death** (all modes except Taht and Çaydanlık): if the game drags on, the board starts to collapse ring by ring (see Çöküş). It starts at round 28 / 24 / 18 / 14 / 14 for 2 / 3 / 4 / 5 / 6 seats (turn), round 25 (secret) or 5 min (realtime), and a ring falls every 2 rounds (12 s). The rings ≤ 1 never fall; 8 rounds (or 60 s) after only they remain the game ends on points. Every game therefore terminates.
+- **Bots** can fill any seat. A seat whose human misses 2 turns in a row, or is disconnected for 30 s, is played by a bot (`auto: true`) until that human acts again. How fast bots play is in section 11.
+- **Sudden death** (all modes except Taht and Çaydanlık): if the game drags on, the board starts to collapse ring by ring (see Çöküş). It starts at round 32 / 30 / 22 / 16 / 14 for 2 / 3 / 4 / 5 / 6 seats (turn; Istaka, whose turns take longer, 22 / 20 / 15 / 10 / 9), round 45 (secret) or 8 min (realtime), and a ring falls every 2 rounds (12 s). The rings ≤ 1 never fall; 8 rounds (or 60 s) after only they remain the game ends on points. Every game therefore terminates.
 
 ## 5. Modes
 
 | id | Name | Tempo | Army | Seats | One-line rule (shown in the UI) |
 |---|---|---|---|---|---|
 | `meydan` | Meydan | turn | full | 3-6 | Sırayla oyna, son kalan şah kazanır. |
-| `simsek` | Şimşek | realtime | compact | 2-6 | Sıra yok. Her taş oynadıktan sonra soğur. |
-| `cokus` | Çöküş | turn | compact | 2-6 | Tahta kenardan dökülüyor. Ortaya kaç. |
-| `istaka` | Istaka | turn | compact | 2-6 | Istakandaki güç taşlarını hamlenden önce oyna. |
-| `gizli` | Gizli Hamle | secret | compact | 2-6 | Herkes gizlice seçer, hamleler aynı anda açılır. |
-| `taht` | Taht | realtime | compact | 2-6 | Ortayı tut, puanı topla. Yenen taş geri gelir. |
-| `caydanlik` | Çaydanlık | coop | special | 1-6 | Hep birlikte çaydanlığı dalgalara karşı koruyun. |
+| `simsek` | Şimşek | realtime | full | 2-6 | Sıra yok. Her taş oynadıktan sonra soğur. |
+| `cokus` | Çöküş | turn | full | 2-6 | Tahta kenardan dökülüyor. Ortaya kaç. |
+| `istaka` | Istaka | turn | full | 2-6 | Istakandaki güç taşlarını hamlenden önce oyna. |
+| `gizli` | Gizli Hamle | secret | full | 2-6 | Herkes gizlice seçer, hamleler aynı anda açılır. |
+| `taht` | Taht | realtime | full | 2-6 | Ortayı tut, puanı topla. Yenen taş geri gelir. |
+| `caydanlik` | Çaydanlık | coop | guard | 1-6 | Hep birlikte çaydanlığı dalgalara karşı koruyun. |
 
 The board follows from the number of players (section 3). Meydan needs at least 3.
 
-**Turn tempo.** Clockwise. `turnMs` 10 / 20 / 40 s, default 20. Timeout = pass, unless in check (see Check and mate). A seat with no legal move passes automatically. A round = every living seat had a turn.
+**Turn tempo.** Clockwise. `turnMs` 20 / 30 / 60 s, default 30. Timeout = pass, unless in check (see Check and mate). A seat with no legal move passes automatically. A round = every living seat had a turn.
 
 **Şimşek.** Any time, any piece. A move launches the piece: it leaves its cell at once, is in the air for 650 ms and cannot be captured, then lands and captures whatever enemy is there at that moment (so the target can dodge). Path is checked at launch only. A seat cannot target a cell already targeted by its own team's flying piece. Two enemies landing on one cell: the later landing captures the earlier. After landing the piece cools down for 5 s. 300 ms minimum between launches of one seat.
 
-**Çöküş.** The outermost ring cracks (warning) at the start of round 4 and falls at the start of round 9; after that the next ring cracks as soon as one falls and falls 4 rounds later. Everything on a falling cell is lost, kings included. No points for falls.
+**Çöküş.** The outermost ring cracks (warning) at the start of round 4 and falls at the start of round 9; after that the next ring cracks as soon as one falls and falls 4 rounds later (10 with 2 seats, whose board has only four rings; 3 with 6). Everything on a falling cell is lost, kings included. No points for falls.
 
 **Istaka.** Start with 1 tile, draw 1 at the start of every second own turn, hold at most 4. At most one tile per turn, before the move. Opponents see how many tiles you hold, not which.
 
@@ -159,11 +151,11 @@ The board follows from the number of players (section 3). Meydan needs at least 
 
 A tile may be played while in check. A turn-ending tile must leave your king safe; any other tile must leave you at least one legal move. It is only mate if no tile in hand helps either. `takas` may include the king if it ends up safe; `cukur` cannot open under a piece.
 
-**Gizli Hamle.** Each round has a 15 s planning phase (ends when everyone is ready). Each seat plans up to 2 moves with different pieces and different targets, legal on the current board. Then all planned pieces lift off together and land together: two or more pieces landing on one cell **clash** and all of them are destroyed except a king, which keeps the cell (whatever stood on the cell survives); a single piece captures the enemy that stayed there; if the target left, it just moves in. Paths crossing do not matter. Plans are secret until the reveal; others only see "hazır".
+**Gizli Hamle.** Each round has a 30 s planning phase. It ends when every human is ready; bots that have not chosen by then choose at once. Each seat plans up to 2 moves with different pieces and different targets, legal on the current board. Then all planned pieces lift off together and land together: two or more pieces landing on one cell **clash** and all of them are destroyed except a king, which keeps the cell (whatever stood on the cell survives); a single piece captures the enemy that stayed there; if the target left, it just moves in. Paths crossing do not matter. Plans are secret until the reveal; others only see "hazır".
 
-**Taht.** Şimşek movement rules, no elimination. The hill is the cells with ring ≤ 1. Every second the side with strictly the most pieces on the hill gets 1 point; a mate gives 5, and the mated king returns to its home cell with 3 seconds of immunity from check. Captured pieces respawn after 10 s on their home cell, or the nearest free cell to it. First to 150 points, or most after 10 minutes.
+**Taht.** Şimşek movement rules, no elimination. The hill is the cells with ring ≤ 1 (hexagon ≤ 2). Every second the side with strictly the most pieces on the hill gets 1 point; a mate gives 5, and the mated king returns to its home cell with 3 seconds of immunity from check. Captured pieces respawn after 10 s on their home cell, or the nearest free cell to it. First to 240 points, or most after 15 minutes.
 
-**Çaydanlık.** The teapot stands in the centre with 10 HP. Each player has Q R B N P P (no king) in their sector on rings 2-4, pawns outermost and facing outward. Each round: a 12 s player phase where everyone acts at the same time in any order, 2 moves per seat, ending early when all are done or press "Hazır"; then the horde phase. Horde pieces (owner −2) spawn on the rim and head for the pot; a horde piece that reaches a cell next to the pot hits it next phase and shatters (pawn 1, N/B 2, R 3, Q 4 damage). Horde pawns step one cell in any edge direction towards the pot and capture where they step; the others move like their type, preferring pot distance, then captures. 8 waves, scaled by player count and arriving in three groups each, bosses in waves 4 and 8 (a queen that takes 3 hits). Between waves each seat gets back 2 lost pieces. Player pawns promote on the rim. Win: survive wave 8. If the pot breaks, **everyone** owes a tea.
+**Çaydanlık.** The teapot stands in the centre with 10 HP. Each player has the full army without the king, pawns outermost and facing outward. Each round: a 45 s player phase where everyone acts at the same time in any order, 2 moves per seat, ending early when all are done or press "Hazır" (also when no enemy is left); then the horde phase. Horde pieces (owner −2) spawn on the rim and head for the pot; a horde piece that reaches a cell next to the pot hits it next phase and shatters (pawn 1, N/B 2, R 3, Q 4 damage). Horde pawns step one cell in any edge direction towards the pot and capture where they step; the others move like their type, preferring pot distance, then captures. 8 waves, scaled by player count and arriving in two groups each, bosses in waves 4 and 8 (a queen that takes 3 hits). Between waves each seat gets back 2 lost pieces. Player pawns promote on the rim. Win: survive wave 8. If the pot breaks, **everyone** owes a tea.
 
 Numbers here are starting values; keep them in one `shared/tuning.ts` so they are easy to change.
 
@@ -232,6 +224,7 @@ export interface GameView {
   movedThisTurn: number[];                             // Çift Hamle: may not move again
   hand: HandTile[];                                    // own tiles only
   plans: Plan[];                                       // own plans only
+  recent: RecentMove[];                                // the last 12 moves of the players: { n, seat, piece, type, from, to, took, round }
   wave: number; waves: number; potHp: number; potMaxHp: number;
   startedAt: number; endsAt: number | null;
   result: GameResult | null;
@@ -299,6 +292,7 @@ setAuto(s: GameState, seat: Seat, on: boolean): GameEvent[];                  //
 shiftClock(s: GameState, ms: number): void;                                   // after a pause or a restart
 viewFor(s: GameState, seat: Seat | null): GameView;                           // redacted; null = spectator
 botAction(s: GameState, seat: Seat, now: number): { action: Action; delayMs: number } | null;
+class Pacer { next(s, now, pace); take(s, now, pace); saw(events, now); reset() }  // when bots act, see section 11
 
 // usable on a GameView too, so the client can show legal moves without asking the server
 legalMoves(v: GameView | GameState, pieceId: number, now: number): CellId[];
@@ -350,7 +344,7 @@ type ServerMsg =
   | { t: 'emote'; playerId: string; id: EmoteId }
   | { t: 'pong'; c: number; now: number }
   | { t: 'error'; error: string };
-interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number }
+interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number; botPace: 'sakin' | 'normal' | 'hizli' }
 interface RoomView {
   code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
   seats: { seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean }[];
@@ -364,7 +358,7 @@ interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; 
 Behaviour:
 
 - The room is authoritative: it runs the engine, schedules `nextWakeAt` and bot delays, sends every client its own `viewFor`.
-- A player who reloads or loses the connection gets the full state back on reconnect. A room survives Durable Object eviction or a redeploy mid-game (snapshot in storage). Snapshots are throttled in realtime modes to stay inside the free plan's write limits.
+- A player who reloads or loses the connection gets the full state back on reconnect. A room survives Durable Object eviction or a redeploy mid-game (snapshot in storage). A game saved by an older version goes on, on the board it was started on, if `worker/saved.ts` knows how to read it; otherwise the table goes back to waiting. Snapshots are throttled in realtime modes to stay inside the free plan's write limits.
 - The board follows from mode and seat count; a `board` in a patch is ignored. A seat count below the mode's minimum is refused with a reason.
 - The host is the creator; if they are away for 10 s during a game or 3 min before one, the longest-present human takes over. Before a game a seat is freed after 3 min as well.
 - Realtime games: a person counts as away after 15 s without a message (clients ping every 5 s), and a bot also takes over after 45 s without a move. A single action brings the human back.
@@ -443,3 +437,31 @@ Everyone at the table has a drink, and drinking it is part of being there. It ne
 - **Wire:** `RoomView.gameId`; `RoomView.seats[].drink: 'cay' | 'kahve'`; client `{ t: 'drink', kind }` and `{ t: 'sip' }`; server `{ t: 'sip', seat }`. The fortune index comes from the game id and seat, so all clients pick the same text without another message.
 - **Scene:** `setDrinks(d: Record<Seat, 'cay' | 'kahve'>)`, `sip(seat)`, `turnCups(seats)`, and `onDrinkTap(cb)` for a tap on your own drink.
 - The tea debt in the Veresiye Defteri stays tea.
+
+## 11. After the first evening (owner's feedback, 2026-12-22)
+
+These points come from real play and override earlier sections where they differ.
+
+### Full armies everywhere
+
+Every arcade mode uses the same army as ordinary chess: king, queen, 2 rooks, 2 bishops, 2 knights and 8 pawns, 16 pieces. The `compact` army is gone. Boards grow accordingly (arm boards k = 7, c = 3; 8×8 for two; hexagon radius 9). On the hexagon the army has 16 pieces with the same counts, also if its shape needs one more pawn place found. Çaydanlık has no kings: 15 pieces per player, which fit around the pot at every player count, with the horde scaled to match. Collapse, sudden death, hill and wave numbers are tuned again for the larger boards.
+
+### The table moves at the pace of its people
+
+Bots must never make a human feel rushed or lose the thread.
+
+- **Turn modes:** a bot takes 2.5 to 6 seconds, longer for captures, checks and difficult positions, and never starts before the previous move has been shown completely. Two bots in a row are clearly two separate moves.
+- **Realtime modes:** a bot launches a piece about every 4 to 8 seconds, never several at once, and starts slowly in the first 15 seconds.
+- **Gizli Hamle:** planning takes 30 seconds, ends when every human is ready, and is never shortened by bots.
+- **Çaydanlık:** the player phase takes 45 seconds and ends when every human has used their moves or pressed "Hazır". Bots move last: they wait until all humans are done, or until 10 seconds are left, then move one after the other with a pause of about 1.5 seconds. They leave a target alone that a human has just aimed at.
+- **Setting:** "Bot hızı: Sakin / Normal / Hızlı" in the waiting room, default Sakin (the values above); Normal is about 1.7 times and Hızlı about 3 times as fast.
+- Turn time choices are 20, 30 and 60 seconds, default 30.
+
+### Nobody misses their turn
+
+- **Sound:** a clear two-note chime of a spoon on glass, louder than all other sounds, only for "it is your turn". A soft reminder when half the time has passed without a move, ticking in the last 5 seconds.
+- **Picture:** a large "Sıra sende" tile drops into view near the board for about a second and a half, the edge of the screen glows in the seat colour as long as it is your turn, your movable pieces lift for a moment, and the bar at the bottom changes colour completely. It does not block a tap.
+- **Away from the tab:** the page title and icon change ("● Sıra sende"), phones vibrate, and after a one-time question a system notification appears when the tab is hidden.
+- **Next up:** "Sıradaki sensin" when the player before you is thinking.
+- **What did I miss?** When your turn starts, the last move of every opponent since your own last move is shown as a fading arrow in their colour, with captures marked, and a short list of the last moves stays available at the side ("Kalfa: atıyla filini yedi").
+- The same rules apply to phases: start of planning in Gizli Hamle, start of the player phase in Çaydanlık. In Klasik the chime, the title and the vibration work the same way.

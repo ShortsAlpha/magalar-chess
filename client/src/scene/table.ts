@@ -11,6 +11,7 @@ import { compile } from './director';
 import type { BombActor, ShownCheck, Stage } from './director';
 import { Drinks } from './drinks';
 import { Arrows, Chips, Mark, Marks, nearestCell, Particles, Sprite, Sprites } from './fx';
+import { Reminder } from './reminder';
 import { routeOf } from './route';
 import { idleView } from './idle';
 import { listen } from './input';
@@ -20,8 +21,9 @@ import { BRASS, IVORY, paintOf } from './palette';
 import { Bombs, lamp, OkeyTile, Steam, Teapot } from './props';
 import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures';
 import { Track } from './timeline';
-import type { Beat, Insets, SceneStats, Selection, TableScene } from './types';
+import type { Beat, Insets, Recalled, SceneOptions, SceneStats, Selection, TableScene } from './types';
 import { DepthMaterials, drawn, painted, pause, programsBuilt, programsRead } from './warmup';
+import { Judge, Pace } from './pace';
 
 const ROOM = '#04130F';
 const CAPTURE = new Color('#E5262B');
@@ -47,8 +49,15 @@ const QUALITY = [
   { ratio: 0.8, fancy: false, shadow: 0, steam: false, density: 0.25 },
 ] as const;
 
-/** While only steam and pulses move, this many ms between frames are enough. */
-const AMBIENT_MS = 31;
+/** Someone who asked for less motion gets a new picture this often while nothing happens. */
+const CALM_MS = 240;
+/** Without a graphics card every pixel is worked out by the processor. */
+const THRIFTY_MS = 2000;
+const THRIFTY_PIXELS = 800 * 500;
+/** The set table without a game is only ever a picture. */
+const ATTRACT_PIXELS = 1920 * 1080;
+/** From this mean time between pictures on, no step down can save it. */
+const HOPELESS_MS = 150;
 /** A batch that waits behind others is caught up within this time. */
 const CATCH_UP_MS = 600;
 const LONGEST_BATCH_MS = 4400;
@@ -133,24 +142,29 @@ export class Table implements TableScene, Stage {
   private readonly drinkCbs: (() => void)[] = [];
   private drinks: Partial<Record<Seat, DrinkKind>> = {};
 
+  private readonly rate = new Pace();
+  private readonly reminder = new Reminder();
+  private thrifty = false;
+  private resting = false;
+  private slowCb: (() => void) | null = null;
+  /** Pieces, cells or drinks changed their place or look: their instances have to be written again, and their shadows drawn. */
+  private solid = true;
   private last = 0;
   private lastDraw = 0;
-  private wasFull = false;
   private invalid = true;
   private flat = 0;
   private quality = 0;
   private locked = false;
   private stepping = false;
   private slowBefore = 0;
-  private samples = 0;
-  private sampleSum = 0;
-  private warmup = 25;
+  private readonly judge = new Judge();
   private fps = 0;
   private readonly seen = new Set<number>();
 
-  constructor() {
+  constructor({ thrifty = false }: SceneOptions = {}) {
+    this.thrifty = this.locked = thrifty;
     try {
-      this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      this.renderer = new WebGLRenderer({ antialias: !thrifty, powerPreference: 'high-performance' });
     } catch (cause) {
       throw new Error('Tarayıcın 3B masayı açamadı. Donanım hızlandırmayı aç ya da başka bir tarayıcı dene.', { cause });
     }
@@ -203,7 +217,7 @@ export class Table implements TableScene, Stage {
     }).catch(() => undefined);
 
     const small = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
-    this.setQuality(small ? 1 : 0);
+    this.setQuality(thrifty ? QUALITY.length - 1 : small ? 1 : 0);
   }
 
   // ---- lifecycle ----
@@ -346,7 +360,7 @@ export class Table implements TableScene, Stage {
 
     this.ready = true;
     this.last = this.lastDraw = performance.now();
-    this.warmup = 25;
+    this.judge.restart();
     this.invalid = true;
     r.shadowMap.needsUpdate = true;
     r.domElement.style.transition = this.calm ? '' : 'opacity .35s';
@@ -368,20 +382,40 @@ export class Table implements TableScene, Stage {
     }
     // Whatever was playing is old news by now.
     if (this.view && this.tracks.length) this.jump(this.view);
-    this.last = performance.now();
-    this.warmup = 10;
+    this.last = this.lastDraw = performance.now();
+    this.judge.restart();
     this.schedule();
   };
 
+  rest(on: boolean): void {
+    this.resting = on;
+    for (const el of [this.renderer.domElement, this.shade, this.siren]) if (el) el.style.visibility = on ? 'hidden' : '';
+    if (on) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      return;
+    }
+    this.last = this.lastDraw = performance.now();
+    this.invalid = true;
+    this.judge.restart();
+    this.schedule();
+  }
+
+  drawn(): boolean { return this.ready && this.renderer.domElement.style.opacity === '1'; }
+
+  onSlow(cb: () => void): void { this.slowCb = cb; }
+
   private schedule(): void {
-    if (this.ready && !this.raf && this.root && !document.hidden) this.raf = requestAnimationFrame(this.frame);
+    if (this.ready && !this.resting && !this.raf && this.root && !document.hidden) this.raf = requestAnimationFrame(this.frame);
   }
 
   private resize(): void {
     if (!this.root) return;
     const w = Math.max(1, this.root.clientWidth);
     const h = Math.max(1, this.root.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY[this.quality]!.ratio));
+    const pixels = this.thrifty ? THRIFTY_PIXELS : this.attract ? ATTRACT_PIXELS : Infinity;
+    const enough = Math.sqrt(pixels / (w * h));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY[this.quality]!.ratio, enough));
     this.renderer.setSize(w, h, false);
     this.rig.resize(w, h);
     this.layTable();
@@ -433,14 +467,14 @@ export class Table implements TableScene, Stage {
     this.particles.density = this.chips.density = q.density;
     this.steam.mesh.visible = q.steam && !this.calm;
     this.renderer.shadowMap.needsUpdate = true;
-    this.warmup = 20;
+    this.judge.restart();
     this.resize();
   }
 
   // ---- contract ----
 
   idle(): void {
-    this.attract = true;
+    this.setAttract(true);
     this.sel = null;
     this.mySeat = null;
     this.show(idleView());
@@ -452,9 +486,16 @@ export class Table implements TableScene, Stage {
     this.lamp.group.visible = true;
   }
 
+  private setAttract(on: boolean): void {
+    if (this.attract === on) return;
+    this.attract = on;
+    this.resize();
+  }
+
   load(view: GameView, mySeat: Seat | null): void {
     const fresh = this.attract || !this.view || this.mySeat !== mySeat || !sameBoard(this.view, view);
-    this.attract = false;
+    this.setAttract(false);
+    this.reminder.clear();
     this.lamp.group.visible = false;
     this.mySeat = mySeat;
     this.lastMove = null;
@@ -489,7 +530,19 @@ export class Table implements TableScene, Stage {
     this.schedule();
   }
 
+  recall(moves: readonly Recalled[]): void {
+    this.reminder.recall(moves);
+    this.invalid = true;
+  }
+
+  nudge(pieces: readonly number[]): void {
+    this.reminder.nudge(pieces);
+    this.invalid = true;
+  }
+
   select(sel: Selection | null): void {
+    // With a piece in hand its own moves count.
+    if (sel?.piece != null) this.reminder.recall([]);
     this.sel = sel;
     this.invalid = true;
   }
@@ -867,51 +920,55 @@ export class Table implements TableScene, Stage {
     const gap = Math.max(0, t - this.last);
     this.last = t;
     if (gap > 1500 && this.view && this.tracks.length) this.jump(this.view);
-    this.measure(gap);
 
     const moved = this.advance(Math.min(gap, 1500));
     const camera = this.rig.update(Math.min(gap, 100));
-    const full = moved || camera || this.invalid || this.flat !== (this.rig.shot === 'top' ? 1 : 0);
-    const ambient = this.calm ? 240 : AMBIENT_MS;
-    if (full || t - this.lastDraw >= ambient) {
-      const dt = Math.max(0, Math.min(t - this.lastDraw, 100));
+    const busy = moved || camera || this.invalid || this.flat !== (this.rig.shot === 'top' ? 1 : 0);
+    const due = this.rate.due(gap, busy);
+    const quiet = this.thrifty ? THRIFTY_MS : this.calm ? CALM_MS : 0;
+    if (quiet ? busy || t - this.lastDraw >= quiet : due) {
+      const since = t - this.lastDraw;
+      if (!quiet) this.measure(since);
+      const dt = Math.max(0, Math.min(since, 100));
       this.lastDraw = t;
-      this.invalid = false;
+      const solid = this.solid || this.invalid;
+      this.solid = this.invalid = false;
       if (camera && this.hoverX >= 0) this.updateHover();
-      this.draw(dt, moved);
+      this.draw(dt, solid);
     }
-    this.wasFull = moved || camera;
     this.schedule();
   };
 
   /** Steps down when frames stay slow; goes back when that did not help (a 30 Hz screen, for example). */
   private measure(gap: number): void {
-    if (!this.wasFull || gap > 250) {
-      return;
-    }
     this.fps += (1000 / Math.max(1, gap) - this.fps) * 0.06;
-    if (this.warmup > 0) {
-      this.warmup--;
+    if (this.stepping) return;
+    const verdict = this.judge.see(gap);
+    if (!verdict) return;
+    const { mean, awful } = verdict;
+    const last = QUALITY.length - 1;
+    if (awful && (this.quality === last || mean > HOPELESS_MS)) {
+      // Not only this quality: the whole way of drawing is too much for this computer.
+      this.thrifty = this.locked = true;
+      this.resize();
+      this.slowCb?.();
+    } else if (awful) {
+      void this.stepQuality(last);
+    } else if (this.locked) {
       return;
-    }
-    if (this.locked || this.stepping) return;
-    this.sampleSum += gap;
-    if (++this.samples < 50) return;
-    const mean = this.sampleSum / this.samples;
-    this.samples = this.sampleSum = 0;
-    if (this.slowBefore && mean > this.slowBefore * 0.88) {
+    } else if (this.slowBefore && mean > this.slowBefore * 0.88) {
       this.locked = true;
       void this.stepQuality(this.quality - 1);
-    } else if (mean > 22 && this.quality < QUALITY.length - 1) {
+    } else if (mean > 22 && this.quality < last) {
       this.slowBefore = mean;
       void this.stepQuality(this.quality + 1);
     } else this.slowBefore = 0;
   }
 
-  /** Moves everything on by `ms`. Returns whether pieces or cells moved. */
+  /** Moves everything on by `ms`. Returns whether something moves that wants every refresh; `solid` notes what has to be drawn anew. */
   private advance(ms: number): boolean {
     const { tracks } = this;
-    let active = tracks.length > 0;
+    let solid = tracks.length > 0;
     if (this.realtime) {
       for (let i = 0; i < tracks.length; i++) {
         const track = tracks[i]!;
@@ -943,21 +1000,21 @@ export class Table implements TableScene, Stage {
     }
 
     const now = this.now();
-    let flying = false;
     this.actors.forEach((a) => {
       if (a.flight) {
         this.fly(a, now);
-        flying = true;
+        solid = true;
       }
       const before = a.cool;
       if (a.busy === 0 || before > 0) a.cool = this.coolLeft(a, now);
       if (before > 0 && a.cool === 0) a.pop = 1;
       if (a.pop > 0) a.pop = Math.max(0, a.pop - ms / 260);
-      if (a.cool > 0 || a.pop > 0) active = true;
+      // The ring of a resting piece closes slowly: the steady rate does for it, and it casts no shadow.
+      if (a.pop > 0 || (before > 0 && a.cool === 0)) solid = true;
     });
-    if (this.board.moving || this.chips.active || this.particles.active || this.stamps.length || this.flashes.length) active = true;
-    if (this.pot.shake > 0 || this.pot.hurt > 0 || this.tea.moving) active = true;
-    return active || flying;
+    if (this.board.moving || this.pot.shake > 0 || this.pot.hurt > 0 || this.tea.moving || this.reminder.lifting) solid = true;
+    if (solid) this.solid = true;
+    return solid || this.chips.active || this.particles.active || this.stamps.length > 0 || this.flashes.length > 0 || this.reminder.fading;
   }
 
   /** Realtime flights follow the server's clock, not ours. */
@@ -978,16 +1035,16 @@ export class Table implements TableScene, Stage {
     a.visible = true;
   }
 
-  private draw(dt: number, moved: boolean): void {
-    this.compose(dt, moved);
+  private draw(dt: number, solid: boolean): void {
+    this.compose(dt, solid);
     this.renderer.render(this.scene, this.rig.camera);
     if (this.retired.length) for (const old of this.retired.splice(0)) old.dispose();
     const { style } = this.renderer.domElement;
     if (style.opacity !== '1') style.opacity = '1';
   }
 
-  /** Writes everything that is on the table into the instances. */
-  private compose(dt: number, moved: boolean): void {
+  /** Writes what is on the table into the instances; what stands still keeps its instances and its shadow. */
+  private compose(dt: number, solid: boolean): void {
     const view = this.view!;
     const { uniforms } = this;
     if (!this.calm) uniforms.uTime!.value = (uniforms.uTime!.value + dt / 1000) % 3600;
@@ -998,20 +1055,24 @@ export class Table implements TableScene, Stage {
     if (this.flat !== goal) {
       const step = this.calm ? 1 : dt / 300;
       this.flat = goal ? Math.min(1, this.flat + step) : Math.max(0, this.flat - step);
-      moved = true;
+      solid = true;
     }
-    this.pieces.flat = this.flat;
 
-    const cells = this.board.update(dt * this.pace, this.calm);
+    if (this.board.update(dt * this.pace, this.calm)) solid = true;
     const pot = this.pot.group.visible && this.pot.update(performance.now(), dt, this.calm);
     this.updateTea(view, dt);
 
     this.sprites.begin();
     this.marks!.begin();
-    this.pieces.begin();
-    this.actors.forEach(this.pushActor);
-    this.loose.forEach(this.pushActor);
-    this.pieces.end();
+    if (solid) {
+      this.pieces.flat = this.flat;
+      this.pieces.begin();
+      this.actors.forEach(this.pushActor);
+      this.loose.forEach(this.pushActor);
+      this.pieces.end();
+    }
+    this.actors.forEach(this.pushGround);
+    this.loose.forEach(this.pushGround);
 
     this.drawMarks(view, dt);
     this.drawBombs(view, time);
@@ -1029,14 +1090,19 @@ export class Table implements TableScene, Stage {
     this.key.color.setRGB(1, 0.85 - 0.4 * dark, 0.66 - 0.5 * dark);
     this.fill.intensity = 0.22 * (1 - 0.3 * dark);
 
-    if (moved || cells || pot) this.renderer.shadowMap.needsUpdate = true;
+    if (solid || pot) this.renderer.shadowMap.needsUpdate = true;
   }
 
   private readonly pushActor = (a: Actor): void => {
-    const lift = a.cell >= 0 && a.y === 0 ? this.board.height(a.cell) - this.board.drop[a.cell]! : 0;
+    const lift = a.cell >= 0 && a.y === 0
+      ? this.board.height(a.cell) - this.board.drop[a.cell]! + this.reminder.lift(a.id) * (this.calm ? 0.12 : 0.42) : 0;
     a.y += lift;
     this.pieces.push(a);
     a.y -= lift;
+  };
+
+  /** What lies on the board under a piece. */
+  private readonly pushGround = (a: Actor): void => {
     if (!a.visible) return;
     if (a.y > -0.2 && a.y < 2 && this.flat < 1) {
       const near = 1 - a.y / 2;
@@ -1140,6 +1206,8 @@ export class Table implements TableScene, Stage {
         }
       }
     }
+    const { moves, alpha } = this.reminder.arrows();
+    for (const r of moves) this.at(r.captured ? Mark.Capture : Mark.Last, r.to, r.captured ? CAPTURE : paintOf(r.seat).light, alpha, 0.025);
     if (this.hovered >= 0) this.at(Mark.Hover, this.hovered, HOVER, 0.85, 0.028);
 
     let n = 0;
@@ -1311,6 +1379,10 @@ export class Table implements TableScene, Stage {
     const b = this.board;
     r.begin();
     for (const a of this.arrows) this.arrow(a.from, a.to, a.color, a.alpha, a.k);
+    const { moves, alpha } = this.reminder.arrows();
+    if (!this.arrows.length) {
+      for (const m of moves) if (b.present[m.from] && b.present[m.to]) this.arrow(m.from, m.to, paintOf(m.seat).light, alpha, 1);
+    }
     if (!this.arrows.length && this.sel) {
       const mine = paintOf(this.mySeat ?? 0).light;
       for (const p of this.sel.plans) if (b.present[p.from] && b.present[p.to]) this.arrow(p.from, p.to, mine, 0.95, 1);

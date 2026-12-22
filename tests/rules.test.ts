@@ -25,7 +25,8 @@ function game(mode: ModeId, n: number, men: Man[], o: { board?: BoardKind; teams
   const { army } = MODES[mode];
   s.config.board = board;
   s.board = boardOf(board === 'hex'
-    ? { kind: board, size: { full: 8, compact: 6, special: 7 }[army], cut: 0 }
+    // Small boards, so that a position needs few pieces.
+    ? { kind: board, size: mode === 'meydan' ? 8 : army === 'guard' ? 7 : 6, cut: 0 }
     : { kind: board, size: 7, cut: 3 });
   s.hidden.outerRing = outerRing(s.board);
   if (s.hill.length) s.hill = s.board.cells.filter((c) => c.ring <= HILL.ring).map((c) => c.id);
@@ -34,7 +35,7 @@ function game(mode: ModeId, n: number, men: Man[], o: { board?: BoardKind; teams
   const half = dirCount(board) / 2;
   s.pieces = men.map(([owner, type, a, b, sector], i) => ({
     id: i + 1, type, owner, cell: at(s, a, b, sector), home: at(s, a, b, sector), moved: false,
-    forward: owner >= 0 ? (sides[owner]! + (army === 'special' ? 0 : half)) % (2 * half) : 0,
+    forward: owner >= 0 ? (sides[owner]! + (army === 'guard' ? 0 : half)) % (2 * half) : 0,
     hp: 1, shield: false, frozen: 0, readyAt: 0, flight: null, respawnAt: null,
   }));
   return s;

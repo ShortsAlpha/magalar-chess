@@ -243,7 +243,7 @@ export class CameraRig {
     }
   }
 
-  /** Returns true while the picture still changes. */
+  /** Returns true while the camera goes somewhere. The slow drift behind the login is not that: it never ends. */
   update(dt: number): boolean {
     this.time += dt / 1000;
     this.aim();
@@ -260,6 +260,10 @@ export class CameraRig {
     now.y += (goal.y - now.y) * k;
     now.z += (goal.z - now.z) * k;
     this.shakeAmount = Math.max(0, this.shakeAmount - dt / 420);
+    if (this.shot === 'idle') {
+      this.apply();
+      return false;
+    }
     const still = far < 0.0005 && this.shakeAmount === 0 && this.pushK === 0;
     if (still && !this.moving) return false;
     this.moving = !still;

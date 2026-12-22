@@ -129,3 +129,51 @@ export class Shapes {
     return d;
   }
 }
+
+/** The outside of the wooden frame. */
+export const frameOf = (board: Board, outline: Pt[]): Pt[] => (board.kind === 'hex'
+  ? Array.from({ length: 6 }, (_, i): Pt => {
+    const a = Math.PI / 2 + (i * Math.PI) / 3;
+    const r = board.size + 1.28;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  })
+  : blunt(outline, 0.5, 0.6));
+
+export const tableRadiusOf = (board: Board, frame: Pt[]): number =>
+  Math.max(...frame.map((p) => Math.hypot(p[0], p[1]))) + (board.kind === 'hex' ? 1.9 : 1.5);
+
+/** Size of the pieces on a board, 1 on the hexagon. Goes by the narrow cells, and is the same for all pieces. */
+export function pieceSizeOf(shapes: Shapes): number {
+  const widths = [...shapes.inner].sort((a, b) => a - b);
+  return Math.min(1, (widths[0]! - 0.02) / 0.4, (widths[Math.floor(shapes.count * 0.12)]! - 0.01) / 0.44);
+}
+
+const ARMS = { square: 4, tri: 3, cross: 4, penta: 5 } as const;
+
+/** Where each seat's drink stands: in the notch between two arms, along the edge of the hexagon, else next to the side. */
+export function drinkSpots(board: Board, frame: Pt[], tableRadius: number, angles: readonly number[], upright: boolean): Pt[] {
+  const { kind, size } = board;
+  return angles.map((a): Pt => {
+    if (kind === 'hex') {
+      const r = size + 1.28;
+      const b = a - Math.PI / 3;
+      const n = a - Math.PI / 6;
+      const t = 0.19;
+      return [
+        (Math.cos(a) * (1 - t) + Math.cos(b) * t) * r + Math.cos(n) * 0.8,
+        (Math.sin(a) * (1 - t) + Math.sin(b) * t) * r + Math.sin(n) * 0.8,
+      ];
+    }
+    if (board.cut) {
+      const notch = a - Math.PI / ARMS[kind];
+      let r = reachOf(frame, notch);
+      while (r < tableRadius - 0.75 && clearance(frame, Math.cos(notch) * r, Math.sin(notch) * r) < 0.85) r += 0.05;
+      return [Math.cos(notch) * r, Math.sin(notch) * r];
+    }
+    // Along the next side, near the own corner. A phone held upright only has room in front of the own side.
+    const side = upright ? a : a - (2 * Math.PI) / ARMS[kind];
+    const out = reachOf(frame, side) + 0.95;
+    const near = size * Math.tan(Math.PI / ARMS[kind]) * (upright ? -0.6 : 0.35);
+    return [Math.cos(side) * out - Math.sin(side) * near, Math.sin(side) * out + Math.cos(side) * near];
+  });
+}

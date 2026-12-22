@@ -1,4 +1,4 @@
-import type { CellId, DrinkKind, GameEvent, GameView, Seat } from '@shared';
+import type { CellId, DrinkKind, GameEvent, GameView, Owner, Seat } from '@shared';
 
 export interface Selection {
   /** The cell of the picked-up piece. */
@@ -11,13 +11,27 @@ export interface Beat { e: GameEvent['e']; cell?: CellId; strength: number }
 
 export interface Insets { top: number; right: number; bottom: number; left: number }
 
+/** Somebody's last move, for "what did I miss?". */
+export interface Recalled { seat: Owner; from: CellId; to: CellId; captured: boolean }
+
 export interface SceneStats { fps: number; drawCalls: number; triangles: number; quality: number; pixelRatio: number }
+
+export interface SceneOptions {
+  /** Without a graphics card: few pixels, no shadows, and a new picture only when something moves. */
+  thrifty?: boolean;
+}
 
 export interface TableScene {
   mount(el: HTMLElement): void;
   dispose(): void;
-  /** Attract scene behind login and lobby. */
+  /** A set table without a game, for pictures and for getting everything ready. */
   idle(): void;
+  /** Off the screen: hidden, and draws nothing at all until it is called back. */
+  rest?(on: boolean): void;
+  /** Whether the first picture is on the screen. Without it: right after `load`. */
+  drawn?(): boolean;
+  /** Once, when even the lowest quality is too slow. The scene is thrifty from then on. */
+  onSlow?(cb: () => void): void;
   /** Build board and pieces at once, no animation. */
   load(view: GameView, mySeat: Seat | null): void;
   /** Queue animations; always ends exactly at `view`. */
@@ -35,6 +49,12 @@ export interface TableScene {
   /** CSS pixels relative to the mounted element. */
   toScreen(cell: CellId): { x: number; y: number };
   setReducedMotion(on: boolean): void;
+
+  // The start of my turn (section 11). Optional, as below.
+  /** Shows moves as arrows in the colours of their seats; they fade by themselves after about 3 s. An empty list ends it at once. */
+  recall?(moves: readonly Recalled[]): void;
+  /** These pieces lift for a moment: they can move now. By piece id. */
+  nudge?(pieces: readonly number[]): void;
 
   // Drinks. Optional, because the flat stand-in for UI work has none.
   /** Who drinks what; seats that are not named drink tea. */

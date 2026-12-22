@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef } from 'preact/hooks';
 import type { DrinkKind } from '@shared';
 import { sound } from '../audio';
-import { serverNow } from '../net/clock';
+import { serverNow, tick } from '../net/clock';
 import { cx } from './bits';
 
 /**
@@ -51,15 +51,15 @@ export function Drink({ kind, deadline, total, level, idle, out, turned, sips = 
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) vessel.current?.animate(SIP, SIP_MS);
   }, [sips]);
 
-  const flow = useMemo(() => {
-    if (!deadline || !total) return undefined;
-    const left = Math.max(0, deadline - serverNow());
-    return { '--sure': `${total}ms`, '--gecen': `${Math.round(left - total)}ms` };
-  }, [deadline, total, kind]);
+  // Four small steps a second, about half a pixel each. An animation would have the page painted at every refresh.
+  if (deadline && total) {
+    void tick.value;
+    level ??= (deadline - serverNow()) / total;
+  }
   const id = useMemo(() => `c${Math.random().toString(36).slice(2, 8)}`, []);
   const coffee = kind === 'kahve';
-  const state = level !== undefined ? 'seviye' : flow ? 'akar' : out || idle === 'empty' ? 'bos' : 'dolu';
-  const style = level !== undefined ? { '--bos': String(1 - Math.min(1, Math.max(0, level))) } : flow;
+  const state = level !== undefined ? 'seviye' : out || idle === 'empty' ? 'bos' : 'dolu';
+  const style = level === undefined ? undefined : { '--bos': (1 - Math.min(1, Math.max(0, level))).toFixed(3) };
   return (
     <svg class={cx('bardak', coffee && 'fincan', turned && 'ters', out && 'bitti')} viewBox="0 0 40 56" aria-hidden="true">
       <ellipse cx="20" cy="50.5" rx="18" ry="4.2" class="tabak-golge" />
@@ -73,7 +73,7 @@ export function Drink({ kind, deadline, total, level, idle, out, turned, sips = 
           <g clip-path={`url(#${id})`}>
             {coffee && <rect x="6" y="20" width="28" height="22" class="fincan-ic" />}
             {coffee && <path d="M7 38c4-1.6 7 .6 11-.6s9-.8 15 .4v6H7Z" class="telve" />}
-            <g key={`${kind}${deadline ?? 'dur'}`} class={cx('dem', state)} style={style}>
+            <g class={cx('dem', state)} style={style}>
               {coffee
                 ? <><rect x="6" y="23" width="28" height="22" class="kahve-govde" /><ellipse cx="20" cy="23" rx="14" ry="2" class="kopuk-ust" /></>
                 : <><rect x="6" y="9" width="28" height="44" class="dem-govde" /><ellipse cx="20" cy="9" rx="12" ry="1.6" class="dem-ust" /></>}

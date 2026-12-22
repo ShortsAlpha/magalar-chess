@@ -20,7 +20,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
       'Havadaki taş yenmez, indiği yerdeki rakibi yer.',
       `Şahın tehdit altındaysa ${REALTIME.checkMs / 1_000} saniyen var, kurtaramazsan mat.`,
     ],
-    tempo: 'realtime', army: 'compact', minSeats: 2, maxSeats: 6, teams: TEAMS,
+    tempo: 'realtime', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },
   cokus: {
     id: 'cokus', name: 'Çöküş', tagline: 'Tahta kenardan dökülüyor. Ortaya kaç.',
@@ -29,7 +29,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
       'Düşen karede ne varsa gider, şah da dahil.',
       'Mat olan da elenir. Son kalan şah kazanır.',
     ],
-    tempo: 'turn', army: 'compact', minSeats: 2, maxSeats: 6, teams: TEAMS,
+    tempo: 'turn', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },
   istaka: {
     id: 'istaka', name: 'Istaka', tagline: 'Istakandaki güç taşlarını hamlenden önce oyna.',
@@ -38,7 +38,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
       'Turunda bir güç taşı oynayabilirsin, sonra hamleni yap.',
       'Rakiplerin kaç taşın olduğunu görür, hangileri olduğunu görmez.',
     ],
-    tempo: 'turn', army: 'compact', minSeats: 2, maxSeats: 6, teams: TEAMS,
+    tempo: 'turn', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },
   gizli: {
     id: 'gizli', name: 'Gizli Hamle', tagline: 'Herkes gizlice seçer, hamleler aynı anda açılır.',
@@ -47,7 +47,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
       'Aynı kareye inen taşlar kırılır, yalnız şah sağ kalır. Hedefin kaçtıysa boş kareye inersin.',
       'Şahın tehdit altındaysa ilk hamlen onu kurtarmalı. Kurtuluş yoksa mat.',
     ],
-    tempo: 'secret', army: 'compact', minSeats: 2, maxSeats: 6, teams: TEAMS,
+    tempo: 'secret', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },
   taht: {
     id: 'taht', name: 'Taht', tagline: 'Ortayı tut, puanı topla. Yenen taş geri gelir.',
@@ -56,7 +56,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
       `Bir şahı ${REALTIME.checkMs / 1_000} saniye tehdit altında tutan mat eder: ${HILL.kingPoints} puan, şah evine döner.`,
       `Kimse elenmez, yenen taş ${HILL.respawnMs / 1_000} saniyede geri gelir.`,
     ],
-    tempo: 'realtime', army: 'compact', minSeats: 2, maxSeats: 6, teams: TEAMS,
+    tempo: 'realtime', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },
   caydanlik: {
     id: 'caydanlik', name: 'Çaydanlık', tagline: 'Hep birlikte çaydanlığı dalgalara karşı koruyun.',
@@ -65,7 +65,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
       'Çaydanlığın yanına varan düşman bir sonraki tur ona vurur.',
       `${COOP.waves} dalgayı atlatın. Çaydanlık kırılırsa çaylar hepinizden.`,
     ],
-    tempo: 'coop', army: 'special', minSeats: 1, maxSeats: 6, teams: ['ffa'],
+    tempo: 'coop', army: 'guard', minSeats: 1, maxSeats: 6, teams: ['ffa'],
   },
 };
 

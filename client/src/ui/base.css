@@ -21,6 +21,14 @@
   --yazi-4: #ad2470;
   --yazi-5: #0a665b;
 
+  /* The seat colours as light: also the black army has to glow. */
+  --isik-0: #ff4557;
+  --isik-1: #4c8dff;
+  --isik-2: #ffc928;
+  --isik-3: #f5e3b5;
+  --isik-4: #ff86c4;
+  --isik-5: #2be0c8;
+
   --tabela: 'Alfa Slab One', 'Rockwell', serif;
   --metin: 'Albert Sans Variable', system-ui, sans-serif;
   --tak: cubic-bezier(0.3, 1.5, 0.5, 1);
@@ -60,6 +68,14 @@ svg { display: block; }
 
 /* ---- the 3D table behind everything ---- */
 .masa-3b { position: fixed; inset: 0; background: radial-gradient(70vmax 60vmax at 50% 42%, #17644e, var(--cuha) 45%, var(--cuha-koyu) 100%); touch-action: none; }
+/* The real table, photographed: behind login, lobby and waiting room nothing moves and nothing is worked out. */
+.masa-3b:not(.oyunda) { background: var(--cuha-koyu) url('./img/masa-genis.webp') 50% 50% / cover no-repeat; }
+@media (max-aspect-ratio: 4 / 5) { .masa-3b:not(.oyunda) { background-image: url('./img/masa-dar.webp'); } }
+/* On the login page it has a place of its own between title and form; later it lies on top until it is read. */
+.yavas-not { position: fixed; z-index: 29; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 480px; padding: 12px 16px 14px; display: grid; gap: 9px; animation: birak 0.26s var(--tak); }
+.giris .yavas-not { position: static; width: calc(100% - 2 * var(--kenar)); margin: 16px auto; }
+.yavas-not p { font-weight: 600; overflow-wrap: anywhere; }
+.yavas-not .dugme { min-height: 44px; padding-block: 6px; font-size: 0.95rem; }
 .los { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(90vmax 75vmax at 50% 30%, rgb(5 26 20 / 0.28), rgb(4 20 15 / 0.86) 85%); }
 .los.koyu { background: radial-gradient(90vmax 75vmax at 50% 20%, rgb(5 26 20 / 0.66), rgb(4 20 15 / 0.9) 85%); }
 main { position: relative; }
@@ -88,7 +104,7 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
 .sembol { width: 1em; height: 1em; flex: none; }
 .sembol path { stroke: #2a1a10; stroke-opacity: 0.55; }
 /* Off the ivory, a light rim keeps the black seat visible. */
-:is(.kalanlar, .yaris, .puan.kisa) .sembol path { stroke: #fff6e2; stroke-opacity: 0.95; stroke-width: 1.8; }
+:is(.kalanlar, .yaris, .puan.kisa, .son-hamleler) .sembol path { stroke: #fff6e2; stroke-opacity: 0.95; stroke-width: 1.8; }
 .isim { font-family: var(--tabela); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
 .isim.orta { font-size: 0.86em; }
 .isim.uzun { font-size: 0.7em; }
@@ -168,6 +184,15 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
 .yuvarlak:active { transform: translateY(2px); }
 @media (hover: hover) { .yuvarlak:hover { filter: brightness(1.08); } }
 
+/* ---- how the table looks ---- */
+.gorunum { position: relative; }
+.gorunum-menu { position: absolute; z-index: 9; right: 0; bottom: 56px; width: 246px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 9px; pointer-events: auto; animation: birak 0.2s var(--tak); }
+.asagi .gorunum-menu { bottom: auto; top: 56px; }
+.gorunum-menu .tas { min-height: 48px; padding: 6px 8px 9px; font-weight: 750; }
+.gorunum-menu .tas:not(.secili) { filter: brightness(0.88); }
+.gorunum-menu .secili::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--pirinc); }
+.gorunum-menu p { grid-column: 1 / -1; font-size: 0.88rem; font-weight: 600; line-height: 1.35; }
+
 /* ---- paper ---- */
 .kagit { color: var(--murekkep); background: var(--lif), linear-gradient(#f8f1e0, #f0e5cb); border-radius: 3px; box-shadow: 0 1px 0 #fffaf0 inset, 0 1px 1px rgb(0 0 0 / 0.3), 0 9px 20px rgb(0 0 0 / 0.36); }
 
@@ -182,9 +207,7 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
 .dem-govde { fill: #b3401c; }
 .dem-ust { fill: #e07a3c; }
 .dem.bos { transform: translateY(var(--yol)); }
-.dem.seviye { transform: translateY(calc(var(--yol) * var(--bos))); transition: transform 0.3s linear; }
-.dem.akar { animation: ic var(--sure, 20s) var(--gecen, 0s) linear both; }
-@keyframes ic { from { transform: none; } to { transform: translateY(var(--yol)); } }
+.dem.seviye { transform: translateY(calc(var(--yol) * var(--bos))); }
 /* The pivot of a sip: the foot of the glass. */
 .kap { transform-origin: 20px 40px; }
 .fincan { --yol: 16px; }
@@ -236,6 +259,6 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
-  /* The tea is information, not decoration: it still goes down. */
-  .dem.akar, .sah-sayac .kalan { animation-duration: var(--sure, 20s) !important; animation-delay: var(--gecen, 0s) !important; }
+  /* These say something: they still stand there for a moment, only without the movement. */
+  .sira-tasi, .sah-damga { animation: dursun 1.6s steps(1) both !important; }
 }

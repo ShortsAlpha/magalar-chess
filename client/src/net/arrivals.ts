@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import type { LobbyServerMsg, ModeId, PlayerRef } from '@shared';
 import type { TimeId } from '@shared/classic/net';
+import { KLASIK } from './doors';
 
 type LobbyState = Extract<LobbyServerMsg, { t: 'lobby' }>;
 
@@ -39,7 +40,7 @@ export function compare(next: LobbyState, now = Date.now()): boolean {
   // Those who just left count as seen until now.
   for (const p of next.players) if (p.online || was?.players.some((x) => x.id === p.id && x.online)) seen.set(p.id, now);
 
-  const games = next.classic ?? [];
+  const games = KLASIK ? next.classic ?? [] : [];
   const open = (code: string) => [...next.rooms, ...games].some((r) => r.code === code && r.status === 'waiting');
   const shown = news.value;
   if ((shown?.kind === 'table' || shown?.kind === 'classic') && !open(shown.code)) news.value = null;
@@ -70,10 +71,13 @@ function show(what: News, ms: number): void {
   newsTimer = setTimeout(() => { news.value = null; }, ms);
 }
 
-export function called(by: Call): void {
+/** Returns whether the call is for this site at all. */
+export function called(by: Call): boolean {
+  if (!KLASIK && !by.mode) return false;
   clearTimeout(callTimer);
   call.value = by;
   callTimer = setTimeout(() => { call.value = null; }, CALL_MS);
+  return true;
 }
 
 export function clearNews(): void {
