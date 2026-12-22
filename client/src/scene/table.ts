@@ -23,7 +23,7 @@ import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures'
 import { Track } from './timeline';
 import type { Beat, Insets, Recalled, SceneOptions, SceneStats, Selection, TableScene } from './types';
 import { DepthMaterials, drawn, painted, pause, programsBuilt, programsRead } from './warmup';
-import { Governor, Pace } from './pace';
+import { Detail, Governor, leastRatio, Pace } from './pace';
 
 const ROOM = '#04130F';
 const CAPTURE = new Color('#E5262B');
@@ -41,19 +41,20 @@ const ALARM_LATE = new Color('#FF5A2A');
 const COAL = new Color('#FF3A08');
 const TEA_GLOW = new Color('#FF7A2A');
 
-/** Pixel ratio cap, clearcoat, shadow map, steam, share of particles. */
+/** Pixel ratio cap (see `leastRatio` for how low it may go), clearcoat, shadow map, steam, share of particles. */
 const QUALITY = [
   { ratio: 2, fancy: true, shadow: 2048, steam: true, density: 1 },
   { ratio: 1.5, fancy: false, shadow: 1024, steam: true, density: 0.7 },
   { ratio: 1.1, fancy: false, shadow: 1024, steam: false, density: 0.45 },
-  { ratio: 0.8, fancy: false, shadow: 0, steam: false, density: 0.25 },
+  { ratio: 1, fancy: false, shadow: 0, steam: false, density: 0.25 },
 ] as const;
 
 /** Someone who asked for less motion gets a new picture this often while nothing happens. */
 const CALM_MS = 240;
-/** Without a graphics card every pixel is worked out by the processor. */
+/** Without a graphics card every pixel is worked out by the processor: few while things move, up to so many at rest. */
 const THRIFTY_MS = 2000;
 const THRIFTY_PIXELS = 800 * 500;
+const THRIFTY_SHARP = 1920 * 1080;
 /** The set table without a game is only ever a picture. */
 const ATTRACT_PIXELS = 1920 * 1080;
 /** A batch that waits behind others is caught up within this time. */
@@ -141,6 +142,7 @@ export class Table implements TableScene, Stage {
   private drinks: Partial<Record<Seat, DrinkKind>> = {};
 
   private readonly rate = new Pace();
+  private readonly detail = new Detail(THRIFTY_PIXELS, THRIFTY_SHARP);
   private readonly reminder = new Reminder();
   private thrifty = false;
   private resting = false;
@@ -410,13 +412,33 @@ export class Table implements TableScene, Stage {
     if (!this.root) return;
     const w = Math.max(1, this.root.clientWidth);
     const h = Math.max(1, this.root.clientHeight);
-    const pixels = this.thrifty ? THRIFTY_PIXELS : this.attract ? ATTRACT_PIXELS : Infinity;
-    const enough = Math.sqrt(pixels / (w * h));
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY[this.quality]!.ratio, enough));
+    this.renderer.setPixelRatio(this.ratio(w, h));
     this.renderer.setSize(w, h, false);
     this.rig.resize(w, h);
     this.layTable();
     this.invalid = true;
+  }
+
+  private ratio(w: number, h: number): number {
+    const screen = window.devicePixelRatio || 1;
+    const enough = (pixels: number) => Math.sqrt(pixels / (w * h));
+    if (this.thrifty) return Math.min(screen, 2, enough(this.detail.pixels));
+    const wanted = Math.min(screen, Math.max(QUALITY[this.quality]!.ratio, leastRatio(screen)));
+    return this.attract ? Math.min(wanted, enough(ATTRACT_PIXELS)) : wanted;
+  }
+
+  /** Only the number of pixels changes, nothing on the table moves. */
+  private refocus(): void {
+    if (!this.root) return;
+    this.renderer.setPixelRatio(this.ratio(Math.max(1, this.root.clientWidth), Math.max(1, this.root.clientHeight)));
+    this.invalid = true;
+  }
+
+  /** Takes the time of the sharp picture that was just asked for. A hidden page is no measure. */
+  private async weigh(): Promise<void> {
+    const from = performance.now();
+    await drawn(this.renderer, () => !this.disposed);
+    if (!this.disposed && !document.hidden) this.detail.took(performance.now() - from);
   }
 
   private layTable(): void {
@@ -920,7 +942,10 @@ export class Table implements TableScene, Stage {
 
     const moved = this.advance(Math.min(gap, 1500));
     const camera = this.rig.update(Math.min(gap, 100));
-    const busy = moved || camera || this.invalid || this.flat !== (this.rig.shot === 'top' ? 1 : 0);
+    const moving = moved || camera || this.flat !== (this.rig.shot === 'top' ? 1 : 0);
+    const refocused = this.thrifty && this.detail.see(gap, moving);
+    if (refocused) this.refocus();
+    const busy = moving || this.invalid;
     const due = this.rate.due(gap, busy);
     const quiet = this.thrifty ? THRIFTY_MS : this.calm ? CALM_MS : 0;
     if (quiet ? busy || t - this.lastDraw >= quiet : due) {
@@ -932,6 +957,7 @@ export class Table implements TableScene, Stage {
       this.solid = this.invalid = false;
       if (camera && this.hoverX >= 0) this.updateHover();
       this.draw(dt, solid);
+      if (refocused && this.detail.sharp) void this.weigh();
     }
     this.schedule();
   };

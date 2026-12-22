@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Governor, Pace } from './pace';
+import { Detail, Governor, leastRatio, Pace } from './pace';
 
 /** Gaps between drawn pictures on a screen of `hz`, after half a second to get to know it. */
 function drawn(hz: number, busy: (t: number) => boolean, late: (n: number) => boolean = () => false): number[] {
@@ -31,6 +31,51 @@ describe('pace', () => {
   it('is not misled by missed refreshes', () => {
     const gaps = drawn(144, () => false, (n) => n % 9 === 0);
     expect(Math.max(...gaps)).toBeLessThan(3.1 * (1000 / 144));
+  });
+});
+
+describe('detail without a graphics card', () => {
+  const [LEAST, MOST] = [800 * 500, 1920 * 1080];
+  const make = () => new Detail(LEAST, MOST);
+
+  it('shows the first picture sharp, as after changing from the light table', () => {
+    const d = make();
+    expect(d.see(16, false)).toBe(true);
+    expect(d.pixels).toBe(MOST);
+  });
+  it('is coarse only while something moves, and sharp again soon after, however often that happens', () => {
+    const d = make();
+    d.see(16, false);
+    for (let i = 0; i < 20; i++) {
+      expect(d.see(200, true)).toBe(true);
+      expect(d.pixels).toBe(LEAST);
+      expect(d.see(200, true)).toBe(false);
+      let ms = 0;
+      while (!d.see(50, false)) ms += 50;
+      expect(ms).toBeLessThan(500);
+      expect(d.pixels).toBe(MOST);
+    }
+  });
+  it('does not change back and forth between two moves in a row', () => {
+    const d = make();
+    d.see(16, true);
+    expect([d.see(150, false), d.see(150, true), d.see(150, false), d.see(150, true)]).toEqual([false, false, false, false]);
+  });
+  it('gives a slow processor fewer pixels, never fewer than while moving, and more again when it has time', () => {
+    const d = make();
+    d.see(16, false);
+    d.took(1000);
+    expect(d.pixels).toBe(MOST / 2);
+    d.took(60_000);
+    expect(d.pixels).toBe(LEAST);
+    for (let i = 0; i < 5; i++) d.took(100);
+    expect(d.pixels).toBe(MOST);
+  });
+});
+
+describe('least pixel ratio', () => {
+  it.each([[1, 1], [1.25, 1], [2, 1], [3, 1.5], [0.8, 0.8]])('a screen of %f never gets less than %f', (screen, least) => {
+    expect(leastRatio(screen)).toBe(least);
   });
 });
 
@@ -84,6 +129,18 @@ describe('governor', () => {
     expect(g.level).toBe(LAST);
     drive(g, { ms: 70_000, gap: 7 });
     expect(g.level).toBe(0);
+  });
+  it('is back at the best soon after a few bad seconds, as when the table was changed', () => {
+    const g = make();
+    const said = drive(g, { ms: 5000, gap: 7 }, { ms: 4000, gap: 60 }, { ms: 25_000, gap: 7 });
+    expect(said.map((x) => x.what)).toEqual([LAST, 2, 1, 0]);
+    expect(said[3]!.at - said[0]!.at).toBeLessThan(20_000);
+  });
+  it('leaves a card alone that is far too slow for the best: ever fewer tries', () => {
+    const said = drive(make(), { ms: 600_000, gap: (level) => (level < 2 ? 60 : 15) });
+    const tries = said.filter((x) => x.what === 1).map((x) => x.at);
+    expect(tries.length).toBeLessThan(9);
+    for (let i = 2; i < tries.length; i++) expect(tries[i]! - tries[i - 1]!).toBeGreaterThan(tries[i - 1]! - tries[i - 2]!);
   });
   it('settles where a weak card keeps up, and tries for more ever less often', () => {
     const g = make();
