@@ -1,0 +1,103 @@
+/* The calm board: ivory and walnut, flat, with a thin brass edge. */
+:root {
+  --k-acik: #ecdfc3;
+  --k-koyu: #a87b55;
+  --k-beyaz: #fdf6e4;
+  --k-siyah: #33231a;
+
+  --k-muhtesem: #0a8584;
+  --k-cok-iyi: #2c6cb5;
+  --k-en-iyi: #3b8436;
+  --k-guzel: #67973a;
+  --k-iyi: #84915e;
+  --k-kitap: #96704c;
+  --k-kucuk-hata: #d19212;
+  --k-hata: #d9691a;
+  --k-kacan: #b8407c;
+  --k-agir: #c0271b;
+  --k-zorunlu: #77706a;
+}
+.kt { position: relative; width: 100%; aspect-ratio: 1; display: grid; place-items: start; user-select: none; -webkit-user-select: none; touch-action: manipulation; border-radius: 3px; }
+.kt.oynanir { touch-action: none; cursor: pointer; }
+.kt-ic { position: relative; width: 100%; height: 100%; }
+.kt-kareler, .kt-koordinat, .kt-oklar { position: absolute; inset: 0; }
+.kt-kareler {
+  border-radius: 2px;
+  background:
+    conic-gradient(var(--k-koyu) 25%, var(--k-acik) 0 50%, var(--k-koyu) 0 75%, var(--k-acik) 0) 0 0 / 25% 25%;
+  box-shadow: 0 0 0 1.5px #c99a4c, 0 0 0 7px #4a2a18, 0 0 0 8px #7d4f30, 0 14px 30px 6px rgb(0 0 0 / 0.42);
+}
+/* A breath of grain, too faint to compete with the pieces. */
+.kt-kareler::after { content: ''; position: absolute; inset: 0; background: var(--damar) 0 0 / 420px 120px; opacity: 0.1; }
+/* Whole pixels per square here too. */
+.kt.kucuk { width: round(down, 100%, 8px); margin-inline: auto; }
+.kt.kucuk .kt-kareler::after { display: none; }
+.kt.kucuk .kt-kareler { box-shadow: 0 0 0 1px #8a5f3a; }
+.kt-kare, .kt-tas, .kt-rozet { position: absolute; top: 0; left: 0; width: 12.5%; height: 12.5%; }
+.kt-kare { pointer-events: none; }
+.kt-kare.son { background: rgb(231 178 48 / 0.44); }
+.kt-kare.secili { background: rgb(18 110 84 / 0.5); }
+.kt-kare.onhamle { background: rgb(44 108 181 / 0.5); }
+.kt-kare.sah { background: radial-gradient(circle, rgb(214 32 16 / 0.92) 12%, rgb(214 32 16 / 0.55) 48%, transparent 74%); }
+.kt-kare.gider::after { content: ''; position: absolute; inset: 35%; border-radius: 50%; background: rgb(10 62 47 / 0.5); }
+.kt-kare.alir { background: radial-gradient(circle, transparent 60%, rgb(10 62 47 / 0.55) 62%); }
+.kt-kare.ustunde { box-shadow: inset 0 0 0 max(3px, 0.35vmin) rgb(255 250 235 / 0.9); }
+.kt-kare.imlec { z-index: 4; box-shadow: inset 0 0 0 4px var(--pirinc), inset 0 0 0 6px rgb(30 15 6 / 0.85); }
+.kt-kare.isaret { box-shadow: inset 0 0 0 max(3px, 0.4vmin) var(--ton); }
+.isaret.best, .ok.best { --ton: #2c7d3c; }
+.isaret.played, .ok.played { --ton: #c4541a; }
+.isaret.threat, .ok.threat { --ton: #bf2418; }
+.isaret.user, .ok.user { --ton: #d98a0b; }
+.ok.alt { --ton: #35658f; }
+
+.kt-tas { z-index: 1; transition: transform 0.18s cubic-bezier(0.3, 0.1, 0.25, 1); will-change: transform; pointer-events: none; }
+.kt-tas.hemen { transition: none; animation: none !important; }
+.kt-tas.giden { z-index: 0; animation: kt-sol 0.2s 0.06s forwards; }
+.kt-tas.giden.hemen { display: none; }
+.kt-tas.gelen .kt-sekil { animation: kt-dog 0.2s; }
+.kt-tas.elde { z-index: 5; transition: none; filter: drop-shadow(0 6px 5px rgb(0 0 0 / 0.4)); }
+@keyframes kt-sol { to { opacity: 0; } }
+@keyframes kt-dog { from { opacity: 0; transform: scale(0.8); } }
+.kt-sekil { width: 100%; height: 100%; overflow: visible; }
+.kt-sekil path { stroke-linejoin: round; stroke-linecap: round; }
+.kt-sekil .cizgi { fill: none; stroke-width: 1.35; }
+.kt-sekil.beyaz .govde { fill: var(--k-beyaz); stroke: #2c1c12; stroke-width: 1.5; }
+.kt-sekil.beyaz .cizgi { stroke: #2c1c12; }
+.kt-sekil.beyaz .nokta { fill: #2c1c12; }
+.kt-sekil.siyah .govde { fill: var(--k-siyah); stroke: #160d08; stroke-width: 1.5; }
+.kt-sekil.siyah .cizgi { stroke: #e2cda2; }
+.kt-sekil.siyah .nokta { fill: #e2cda2; }
+
+.kt-koordinat { pointer-events: none; font: 700 clamp(9px, 1.55vmin, 13px) / 1 var(--metin); }
+.kt-koordinat span { position: absolute; width: 12.5%; padding: 0 0 0.3em 0.35em; }
+.kt-koordinat .sira { width: auto; padding: 0.35em 0.3em 0 0; }
+.kt-koordinat .koyuda { color: #f4e8cd; }
+.kt-koordinat .acikta { color: #7d5330; }
+.kt-oklar { z-index: 2; pointer-events: none; overflow: visible; }
+.ok { fill: var(--ton); fill-opacity: 0.84; stroke: rgb(255 250 235 / 0.55); stroke-width: 0.02; stroke-linejoin: round; }
+.ok.alt { fill-opacity: 0.6; }
+
+.kt-rozet { z-index: 3; pointer-events: none; }
+.kt-rozet .k-isaret { position: absolute; width: 44%; height: 44%; right: -13%; top: -13%; filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.45)); animation: kt-rozet 0.24s 0.1s var(--tak) backwards; }
+@keyframes kt-rozet { from { transform: scale(0); } }
+.k-isaret { width: 1.35em; height: 1.35em; flex: none; }
+.k-isaret-zemin { fill: var(--sinif); stroke: #fffaf0; stroke-width: 1.4; }
+.k-isaret-sekil { fill: #fffaf0; }
+.brilliant { --sinif: var(--k-muhtesem); }
+.great { --sinif: var(--k-cok-iyi); }
+.best { --sinif: var(--k-en-iyi); }
+.excellent { --sinif: var(--k-guzel); }
+.good { --sinif: var(--k-iyi); }
+.book { --sinif: var(--k-kitap); }
+.inaccuracy { --sinif: var(--k-kucuk-hata); }
+.mistake { --sinif: var(--k-hata); }
+.miss { --sinif: var(--k-kacan); }
+.blunder { --sinif: var(--k-agir); }
+.forced { --sinif: var(--k-zorunlu); }
+
+.kt-terfi { position: absolute; inset: 0; z-index: 6; background: rgb(20 10 4 / 0.45); }
+.kt-terfi-secim { position: absolute; width: 12.5%; display: flex; border-radius: 6px; background: #f6edd8; box-shadow: 0 0 0 2px var(--pirinc), 0 10px 24px rgb(0 0 0 / 0.55); }
+.kt-terfi-secim button { width: 100%; aspect-ratio: 1; border-radius: 6px; }
+.kt-terfi-secim button:hover, .kt-terfi-secim button:focus-visible { background: #dfcb9f; }
+
+.k-figur { display: inline-block; width: 0.98em; height: 1.02em; vertical-align: -0.14em; margin-right: 0.04em; fill: currentColor; }
