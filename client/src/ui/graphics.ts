@@ -36,7 +36,7 @@ const TOLD = 'hizlandirma-notu';
 
 export type Look = 'auto' | 'full' | 'light';
 const look = signal<Look>(({ 1: 'full', 0: 'light' } as Record<string, Look>)[read(LOOK) ?? ''] ?? 'auto');
-/** Measured in a game: too slow even at the lowest quality, or it could not be built, whatever the browser says about itself. */
+/** Until the page is loaded again: the player took the light table when asked, or the full one could not be built. */
 export const slow = signal(false);
 
 /** Whether the table is the flat one. Read by everything that draws it or talks about it. */
@@ -54,8 +54,20 @@ export function distrust(): void {
   slow.value = true;
 }
 
+/** The full table has been running badly for a while. Never decided here: the player is asked, once. */
+export const heavy = signal(false);
+let asked = false;
+export function runsHeavy(): void {
+  if (asked || look.peek() !== 'auto') return;
+  asked = heavy.value = true;
+}
+export function answerHeavy(light: boolean): void {
+  heavy.value = false;
+  if (light) slow.value = true;
+}
+
 const told = signal(read(TOLD) === '1');
-export const shouldTell = () => !told.value && look.value === 'auto' && lightTable.value;
+export const shouldTell = () => !told.value && look.value === 'auto' && graphics() !== 'card';
 export function tellNoMore(): void {
   told.value = true;
   write(TOLD, '1');

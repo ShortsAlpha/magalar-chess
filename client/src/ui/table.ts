@@ -4,7 +4,7 @@ import { playBeat } from '../audio';
 import { offset } from '../net/clock';
 import { me } from '../net/store';
 import type { Insets, Recalled, Selection, TableScene } from '../scene/types';
-import { distrust, graphics, lightTable, slow } from './graphics';
+import { distrust, graphics, lightTable, runsHeavy } from './graphics';
 
 /**
  * Owns the table: in 3D, or seen from above and drawn flat for browsers without a graphics card. It is only on the
@@ -115,7 +115,7 @@ async function put(kind: Kind): Promise<void> {
   scene.onTap((cell) => { if (active()) tapped?.(cell); });
   scene.onBeat((beat) => { if (active()) { playBeat(beat.e, beat.strength); beatSeen?.(beat.e); } });
   scene.onDrinkTap?.(() => { if (active()) drinkTapped?.(); });
-  scene.onSlow?.(() => { slow.value = true; });
+  scene.onSlow?.(() => { if (active()) runsHeavy(); });
   scene.setDrinks?.(drinks);
   if (insets) scene.setInsets(insets);
 

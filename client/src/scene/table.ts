@@ -23,7 +23,7 @@ import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures'
 import { Track } from './timeline';
 import type { Beat, Insets, Recalled, SceneOptions, SceneStats, Selection, TableScene } from './types';
 import { DepthMaterials, drawn, painted, pause, programsBuilt, programsRead } from './warmup';
-import { Judge, Pace } from './pace';
+import { Governor, Pace } from './pace';
 
 const ROOM = '#04130F';
 const CAPTURE = new Color('#E5262B');
@@ -56,8 +56,6 @@ const THRIFTY_MS = 2000;
 const THRIFTY_PIXELS = 800 * 500;
 /** The set table without a game is only ever a picture. */
 const ATTRACT_PIXELS = 1920 * 1080;
-/** From this mean time between pictures on, no step down can save it. */
-const HOPELESS_MS = 150;
 /** A batch that waits behind others is caught up within this time. */
 const CATCH_UP_MS = 600;
 const LONGEST_BATCH_MS = 4400;
@@ -154,15 +152,13 @@ export class Table implements TableScene, Stage {
   private invalid = true;
   private flat = 0;
   private quality = 0;
-  private locked = false;
   private stepping = false;
-  private slowBefore = 0;
-  private readonly judge = new Judge();
+  private governor = new Governor(0, QUALITY.length - 1);
   private fps = 0;
   private readonly seen = new Set<number>();
 
   constructor({ thrifty = false }: SceneOptions = {}) {
-    this.thrifty = this.locked = thrifty;
+    this.thrifty = thrifty;
     try {
       this.renderer = new WebGLRenderer({ antialias: !thrifty, powerPreference: 'high-performance' });
     } catch (cause) {
@@ -218,6 +214,7 @@ export class Table implements TableScene, Stage {
 
     const small = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
     this.setQuality(thrifty ? QUALITY.length - 1 : small ? 1 : 0);
+    this.governor = new Governor(this.quality, QUALITY.length - 1);
   }
 
   // ---- lifecycle ----
@@ -360,7 +357,7 @@ export class Table implements TableScene, Stage {
 
     this.ready = true;
     this.last = this.lastDraw = performance.now();
-    this.judge.restart();
+    this.governor.pause();
     this.invalid = true;
     r.shadowMap.needsUpdate = true;
     r.domElement.style.transition = this.calm ? '' : 'opacity .35s';
@@ -383,7 +380,7 @@ export class Table implements TableScene, Stage {
     // Whatever was playing is old news by now.
     if (this.view && this.tracks.length) this.jump(this.view);
     this.last = this.lastDraw = performance.now();
-    this.judge.restart();
+    this.governor.pause();
     this.schedule();
   };
 
@@ -397,7 +394,7 @@ export class Table implements TableScene, Stage {
     }
     this.last = this.lastDraw = performance.now();
     this.invalid = true;
-    this.judge.restart();
+    this.governor.pause();
     this.schedule();
   }
 
@@ -467,7 +464,7 @@ export class Table implements TableScene, Stage {
     this.particles.density = this.chips.density = q.density;
     this.steam.mesh.visible = q.steam && !this.calm;
     this.renderer.shadowMap.needsUpdate = true;
-    this.judge.restart();
+    this.governor.pause();
     this.resize();
   }
 
@@ -939,30 +936,13 @@ export class Table implements TableScene, Stage {
     this.schedule();
   };
 
-  /** Steps down when frames stay slow; goes back when that did not help (a 30 Hz screen, for example). */
+  /** Lets the governor see the time between two pictures, and follows its word. */
   private measure(gap: number): void {
     this.fps += (1000 / Math.max(1, gap) - this.fps) * 0.06;
     if (this.stepping) return;
-    const verdict = this.judge.see(gap);
-    if (!verdict) return;
-    const { mean, awful } = verdict;
-    const last = QUALITY.length - 1;
-    if (awful && (this.quality === last || mean > HOPELESS_MS)) {
-      // Not only this quality: the whole way of drawing is too much for this computer.
-      this.thrifty = this.locked = true;
-      this.resize();
-      this.slowCb?.();
-    } else if (awful) {
-      void this.stepQuality(last);
-    } else if (this.locked) {
-      return;
-    } else if (this.slowBefore && mean > this.slowBefore * 0.88) {
-      this.locked = true;
-      void this.stepQuality(this.quality - 1);
-    } else if (mean > 22 && this.quality < last) {
-      this.slowBefore = mean;
-      void this.stepQuality(this.quality + 1);
-    } else this.slowBefore = 0;
+    const say = this.governor.see(gap, !document.hidden && document.hasFocus());
+    if (say === 'heavy') this.slowCb?.();
+    else if (say !== null) void this.stepQuality(say);
   }
 
   /** Moves everything on by `ms`. Returns whether something moves that wants every refresh; `solid` notes what has to be drawn anew. */

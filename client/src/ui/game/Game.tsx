@@ -15,6 +15,7 @@ import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, sho
 import { advice, attackers, myCheck } from './check';
 import { alarmAfter, QUIET } from './alarm';
 import { cancel, canMove, picked, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
+import { HeavyNote } from '../SlowNote';
 import { nextUp } from './moves';
 import { LastMoves, myMove, MyTurn, whenSettled } from './MyTurn';
 import { clearNews, news, remember, report } from './news';
@@ -124,6 +125,7 @@ export function Game() {
       <div class="oyun-orta">
         <News />
         <MyTurn v={v} />
+        <HeavyNote />
         {threat > 0 && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
         {check?.until != null && <Countdown until={check.until} />}
         {tableState.value === 'ready' && seat !== null && <Cursor v={v} />}

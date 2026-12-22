@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Judge, Pace } from './pace';
+import { Governor, Pace } from './pace';
 
 /** Gaps between drawn pictures on a screen of `hz`, after half a second to get to know it. */
 function drawn(hz: number, busy: (t: number) => boolean, late: (n: number) => boolean = () => false): number[] {
@@ -34,29 +34,63 @@ describe('pace', () => {
   });
 });
 
-describe('judge', () => {
-  /** Feeds pictures and says after how many ms which verdict fell. */
-  const first = (gaps: (n: number) => number) => {
-    const judge = new Judge();
-    for (let n = 0, t = 0; n < 400; n++) {
-      const gap = gaps(n);
-      t += gap;
-      const verdict = judge.see(gap);
-      if (verdict) return { ...verdict, after: t };
+describe('governor', () => {
+  const LAST = 3;
+  interface Stretch { ms: number; gap: number | ((level: number) => number); watched?: boolean }
+  /** Feeds stretches of pictures; returns every decision with its time. */
+  function drive(g: Governor, ...stretches: Stretch[]): { at: number; what: number | 'heavy' }[] {
+    const said: { at: number; what: number | 'heavy' }[] = [];
+    let at = 0;
+    for (const { ms, gap, watched = true } of stretches) {
+      for (const end = at + ms; at < end;) {
+        const d = typeof gap === 'number' ? gap : gap(g.level);
+        at += d;
+        const what = g.see(d, watched);
+        if (what !== null) said.push({ at, what });
+      }
     }
-    return null;
-  };
-  it('knows a slide show within seconds, also at one picture a second', () => {
-    expect(first(() => 300)).toMatchObject({ awful: true });
-    expect(first(() => 300)!.after).toBeLessThan(2500);
-    expect(first(() => 1200)!.after).toBeLessThan(5000);
-    expect(first(() => 1200)).toMatchObject({ awful: true });
+    return said;
+  }
+  const make = () => new Governor(0, LAST);
+
+  it('leaves everything alone when the window is covered: one picture a second for 10 s, then normal', () => {
+    expect(drive(make(), { ms: 5000, gap: 6 }, { ms: 10_000, gap: 1000 }, { ms: 60_000, gap: 6 })).toEqual([]);
   });
-  it('does not condemn a fast table for one hiccup, nor a 30 Hz screen', () => {
-    expect(first((n) => (n === 40 ? 1600 : 7))).toMatchObject({ awful: false });
-    expect(first(() => 33)).toMatchObject({ awful: false });
+  it('does so also when a covered window still gets four or ten pictures a second, as long as it has lost the focus', () => {
+    for (const gap of [100, 240, 260]) expect(drive(make(), { ms: 60_000, gap, watched: false }, { ms: 30_000, gap: 7 })).toEqual([]);
   });
-  it('ignores the time nobody was looking', () => {
-    expect(first((n) => (n % 60 === 30 ? 60_000 : 7))).toMatchObject({ awful: false, mean: 7 });
+  it('forgives a hiccup of two seconds, in one piece or as a stutter', () => {
+    expect(drive(make(), { ms: 5000, gap: 7 }, { ms: 2000, gap: 2000 }, { ms: 20_000, gap: 7 })).toEqual([]);
+    expect(drive(make(), { ms: 5000, gap: 7 }, { ms: 2000, gap: 120 }, { ms: 20_000, gap: 7 })).toEqual([]);
+  });
+  it('asks once on a really slow computer, not before 10 s at the lowest quality, and never decides', () => {
+    const said = drive(make(), { ms: 120_000, gap: 110 });
+    expect(said.map((x) => x.what)).toEqual([LAST, 'heavy']);
+    expect(said[1]!.at - said[0]!.at).toBeGreaterThan(10_000);
+    expect(said[1]!.at).toBeLessThan(25_000);
+  });
+  it('does not ask when the bad time comes in pieces', () => {
+    const pieces = Array.from({ length: 12 }, () => [{ ms: 6000, gap: 110 }, { ms: 4000, gap: 7 }]).flat();
+    expect(drive(make(), ...pieces).map((x) => x.what)).not.toContain('heavy');
+  });
+  it('tries a 30 Hz screen once with less and then stays at the best', () => {
+    const g = make();
+    expect(drive(g, { ms: 120_000, gap: 33.3 }).map((x) => x.what)).toEqual([1, 0]);
+    expect(g.level).toBe(0);
+  });
+  it('finds its way back up after a busy spell', () => {
+    const g = make();
+    drive(g, { ms: 5000, gap: 7 }, { ms: 12_000, gap: 60 });
+    expect(g.level).toBe(LAST);
+    drive(g, { ms: 70_000, gap: 7 });
+    expect(g.level).toBe(0);
+  });
+  it('settles where a weak card keeps up, and tries for more ever less often', () => {
+    const g = make();
+    const said = drive(g, { ms: 600_000, gap: (level) => (level < 2 ? 30 - level * 6 : 15) });
+    expect(g.level === 2 || g.level === 1).toBe(true);
+    const tries = said.filter((x) => x.what === 1 && x.at > 10_000).map((x) => x.at);
+    expect(tries.length).toBeLessThan(7);
+    for (let i = 2; i < tries.length; i++) expect(tries[i]! - tries[i - 1]!).toBeGreaterThan(tries[i - 1]! - tries[i - 2]!);
   });
 });

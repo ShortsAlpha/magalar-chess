@@ -30,7 +30,7 @@ export interface TableScene {
   rest?(on: boolean): void;
   /** Whether the first picture is on the screen. Without it: right after `load`. */
   drawn?(): boolean;
-  /** Once, when even the lowest quality is too slow. The scene is thrifty from then on. */
+  /** Once, when even the lowest quality stays too slow for a good while. Only a hint: the scene goes on as it is. */
   onSlow?(cb: () => void): void;
   /** Build board and pieces at once, no animation. */
   load(view: GameView, mySeat: Seat | null): void;
