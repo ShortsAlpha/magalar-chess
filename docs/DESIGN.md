@@ -465,3 +465,35 @@ Bots must never make a human feel rushed or lose the thread.
 - **Next up:** "Sıradaki sensin" when the player before you is thinking.
 - **What did I miss?** When your turn starts, the last move of every opponent since your own last move is shown as a fading arrow in their colour, with captures marked, and a short list of the last moves stays available at the side ("Kalfa: atıyla filini yedi").
 - The same rules apply to phases: start of planning in Gizli Hamle, start of the player phase in Çaydanlık. In Klasik the chime, the title and the vibration work the same way.
+
+## 12. Livelier table (owner's wishes, 2026-12-22)
+
+### Castling in the arcade
+
+With full armies the boards with a straight back rank (square, triangle, cross, pentagon) have castling as in ordinary chess, short and long: king and that rook have not moved, nothing stands between them, the king is not in check and neither crosses nor reaches an attacked cell. The king goes two cells towards the rook, the rook to the cell the king crossed. It is one move everywhere: one turn, one plan in Gizli Hamle, one launch in the realtime modes (both pieces fly together and both cool down). A returned rook or king in Taht may not castle. The hexagon has no back rank, so there is no castling with six players, and Çaydanlık has no kings.
+
+Both ways of doing it work everywhere, also in Klasik: king to the castling cell, or king onto the own rook. The castling cell carries its own small sign so that people discover it.
+
+### Chat at the table
+
+- **Where:** every arcade table and every Klasik game against a friend, in the waiting room, during the game and on the result screen. Everyone at the table can write, spectators and eliminated players too.
+- **Fresh for every game:** when a new game starts, the chat is empty. The waiting room's chat stays until the start. Nothing is kept after the table is gone, nothing goes into the archive.
+- **Klasik:** while a game runs, what spectators write is shown to spectators only, so nobody gets help; after the game everyone sees everything.
+- **Teams:** in team games a switch "Herkes / Takım".
+- **Limits:** 200 characters, plain text, links are not clickable, at most 5 messages in 10 seconds. A message counts for the person, never for the game. Each person can be muted on one's own device. No word filter: this is a private group.
+- **Look:** a new message appears for a few seconds as a speech bubble at the writer's name tile, in their seat colour. On a laptop the chat is a slim slip of paper at the side; on a phone a button with a counter that opens it from below. It never covers the board during my turn without being asked, and typing never triggers a game key. Enter opens and sends, Escape closes.
+- **Quick lines** for people who are busy: "Çayın soğudu", "Acele etme", "Bunu unutmam", "Güzel hamle", "Beni kovalama", "Barışalım mı?", and a few more.
+- **The regulars talk too:** now and then a bot drops a line in character when something happens ("Kalfa: Vezirini aldım, çayı ben ısmarlarım."). At most one bot line a minute, never during someone's countdown, and they can be muted together.
+
+### More to drink
+
+Next to tea and Turkish coffee: oralet (orange, steaming), ayran with foam, gazoz with bubbles, salep with cinnamon (winter), limonata, and su. Each has its own glass and its own sound, and the level shows the time like the tea does. A coffee fortune stays special to coffee.
+
+- **Ismarla:** order a drink for someone at the table. A small tray slides to them, the glass appears at their place, and everyone reads "Deniz, Ege'ye ayran ısmarladı". They can drink it or keep their own.
+- **Tokuştur:** two people who sip within two seconds of each other clink glasses.
+- **Simit:** a plate beside the glass, one bite per sip until it is gone.
+- **Hesap:** on the result screen a small bill: who drank what and who ordered for whom, tonight at this table. It is a joke, the tea debt in the notebook is not touched.
+
+### More gestures
+
+The six reactions stay. New ones are thrown across the table from my place to someone else's and land there for everyone to see, in 3D and on the light table: slipper (terlik), rose, tomato, sugar cube, evil eye bead, paper plane. And three for the whole table: slam an okey tile on the table, applause, take off the hat. One gesture every 4 seconds per person, at most two in the air at once per target, and everyone can switch them off. They never hide a piece for longer than a second, never block a tap, and in a game the target's own turn is left alone during the last 5 seconds.
