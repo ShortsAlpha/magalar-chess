@@ -48,6 +48,15 @@ describe('chat', () => {
     mute('p2', false);
     expect(chat.lines.map((l) => l.text)).toEqual(['eski', 'yeni', 'ben buradayım']);
   });
+  it('puts the cursor into the field after a click with a mouse, once, and gives the focus back', () => {
+    const button = { focus: vi.fn(), isConnected: true };
+    chat.summon(button, true);
+    expect([chat.takeFocus(), chat.takeFocus()]).toEqual([true, false]);
+    expect(chat.giveBack()).toBe(button);
+    expect(chat.giveBack()).toBeNull();
+    chat.summon(button, false);
+    expect(chat.takeFocus(), 'no keyboard on a touch screen').toBe(false);
+  });
   it('starts empty for a new game, and shows what I missed without noise', () => {
     chat.hear(line('p2', 'selam'));
     chat.clear();

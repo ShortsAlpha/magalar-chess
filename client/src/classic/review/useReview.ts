@@ -58,7 +58,10 @@ export function useReview(game: ClassicGame, stored: Review | null | undefined, 
           tell.current?.(full);
         };
         // An older one only has to be judged again, its engine lines are still right.
-        if (fits && !patient) { const again = await renew(fits, book); if (!stop.signal.aborted) finish(again); return; }
+        // If it turns out to be damaged, the engine looks at the game afresh.
+        const again = fits && !patient ? await renew(fits, book).then((r) => (withMotifs(r), r)).catch(() => null) : null;
+        if (stop.signal.aborted) return;
+        if (again) { finish(again); return; }
         engine = await Engine.start('many');
         if (stop.signal.aborted) { engine.close(); return; }
         const review = await makeReview({

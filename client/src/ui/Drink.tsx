@@ -26,9 +26,12 @@ export interface DrinkLook {
 }
 
 /** Everything on the menu. */
-export const DRINKS: readonly DrinkKind[] = ['cay', 'kahve', 'oralet', 'salep', 'ayran', 'gazoz', 'limonata', 'su'];
+export const DRINKS: readonly DrinkKind[] = [
+  'cay', 'kahve', 'oralet', 'kivi', 'muz',
+  'salep', 'ayran', 'gazoz', 'limonata', 'su',
+];
 export const DRINK_NAMES: Record<DrinkKind, string> = {
-  cay: 'Çay', kahve: 'Türk kahvesi', oralet: 'Oralet', salep: 'Salep', ayran: 'Ayran', gazoz: 'Gazoz', limonata: 'Limonata', su: 'Su',
+  cay: 'Çay', kahve: 'Türk kahvesi', oralet: 'Oralet', kivi: 'Kivi', muz: 'Muz', salep: 'Salep', ayran: 'Ayran', gazoz: 'Gazoz', limonata: 'Limonata', su: 'Su',
 };
 
 const SLIM = 'M9 4C10 13 14.5 17 14 23 13.6 29 9.5 31 10 38 10.4 44 13 47 15 48H25C27 47 29.6 44 30 38 30.5 31 26.4 29 26 23 25.5 17 30 13 31 4Z';
@@ -52,10 +55,13 @@ interface Vessel {
   china?: boolean;
 }
 const bubbles = [[14, 24, 1.3], [24, 21, 1], [19, 31, 1.6], [26, 35, 1.2], [15, 38, 1], [22, 27, 0.9], [18, 43, 1.2]] as const;
+const STEAM = <path d="M17 1.5c-2-2 2-3 0-5M23 1.5c-2-2 2-3 0-5" class="buhar" />;
 const VESSELS: Record<DrinkKind, Vessel> = {
   cay: { shape: SLIM, top: 9, way: 39, body: '#b3401c', surface: '#e07a3c' },
   kahve: { shape: CUP, inside: CUP_INSIDE, top: 23, way: 16, body: '#3d1f10', surface: '#b27a45', china: true, behind: <path d="M34.6 23.5c5.6-.6 5.4 11-3.4 11.2" class="kulp" /> },
-  oralet: { shape: SLIM, top: 9, way: 39, body: '#f07d12', surface: '#ffb347', front: <path d="M17 1.5c-2-2 2-3 0-5M23 1.5c-2-2 2-3 0-5" class="buhar" /> },
+  oralet: { shape: SLIM, top: 9, way: 39, body: '#f07d12', surface: '#ffb347', front: STEAM },
+  kivi: { shape: SLIM, top: 9, way: 39, body: '#7fb526', surface: '#c3e46b', front: STEAM },
+  muz: { shape: SLIM, top: 9, way: 39, body: '#f1d468', surface: '#fcf0ad', foam: 2.2, front: STEAM },
   salep: {
     shape: MUG, top: 18, way: 30, body: '#f4e6c8', surface: '#fff7e2', foam: 2.4, behind: <path d="M28.5 20c9-1.5 9 17 0 16" class="kulp cam-kulp" />,
     inIt: <path d="M11 18.5h1.5m3-1.2h1m3 1.8h1.5m2-1.7h1.2m-9 2.4h1" stroke="#9a5322" stroke-width="1.5" stroke-linecap="round" />,

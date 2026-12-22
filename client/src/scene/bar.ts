@@ -1,8 +1,8 @@
 import { CircleGeometry, Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LatheGeometry, Matrix4, Vector2 } from 'three';
 import type { BufferGeometry, Material } from 'three';
-import { bodyMaterial, topMaterial } from './materials';
+import { bodyMaterial, topMaterial, twice } from './materials';
 import type { Inside, Look, Uniforms } from './materials';
-import { cinnamon, copperMug, Copies, crownCap, lemonSlice, mat, mint, salepCup, saucer, straw, zarf } from './solids';
+import { banana, cinnamon, copperMug, Copies, crownCap, kiwiSlice, lemonSlice, mat, mint, salepCup, saucer, straw, zarf } from './solids';
 import { merge } from './pieces';
 import type { Drink } from './types';
 
@@ -37,14 +37,24 @@ interface Recipe {
   look: Look;
   under: () => BufferGeometry;
   solid?: () => BufferGeometry;
+  /** A tea spoon lies on its saucer, and a fruit in the direction `FRUIT_AT`. */
+  spoon?: true;
 }
 
+/** Inside of the slim-waisted glass: height, radius. */
+export const GLASS: Inside = [
+  [0.05, 0.0], [0.055, 0.17], [0.1, 0.245], [0.2, 0.3], [0.32, 0.312], [0.46, 0.285], [0.62, 0.238], [0.74, 0.222], [0.86, 0.228],
+  [1.0, 0.25], [1.16, 0.285], [1.32, 0.33],
+];
 const tall: Inside = [[0.07, 0], [0.075, 0.2], [0.11, 0.222], [0.5, 0.238], [1.0, 0.262], [1.42, 0.285]];
 const highball: Inside = [[0.08, 0], [0.085, 0.215], [0.12, 0.24], [0.6, 0.275], [1.2, 0.322]];
 const low: Inside = [[0.07, 0], [0.075, 0.21], [0.11, 0.235], [0.5, 0.262], [0.92, 0.295]];
 const tulip: Inside = [[0.12, 0], [0.13, 0.15], [0.19, 0.225], [0.36, 0.268], [0.56, 0.268], [0.76, 0.262], [0.96, 0.29], [1.12, 0.33]];
 const mug: Inside = [[0.07, 0], [0.075, 0.24], [0.12, 0.3], [0.3, 0.342], [0.52, 0.334], [0.74, 0.312], [0.9, 0.325], [0.93, 0.345]];
 const cup: Inside = [[0.08, 0], [0.085, 0.2], [0.14, 0.29], [0.28, 0.352], [0.48, 0.386], [0.66, 0.408], [0.79, 0.43]];
+
+/** Where on the saucer the fruit lies, as an angle around the glass. */
+export const FRUIT_AT = 2.75;
 
 /** The outside of a glass from its inside: a wall, a thick foot, a rounded lip. */
 const wall = (inside: Inside, thick: number): Inside => {
@@ -63,6 +73,19 @@ export const RECIPES: Record<Mixed, Recipe> = {
     body: { deep: '#B02B00', bright: '#FF7E12', dense: 0.97, shine: 1 },
     under: () => saucer(0.56, '#D9A441'), solid: zarf,
   },
+  // Relatives of the oralet in the tea glass; the fruit on the saucer tells them apart without their colour.
+  kivi: {
+    vessel: { lean: 0.5, low: 0.07, full: 1.1, rim: 1.32, mouth: 0.33, pivot: 0.72, rest: 0.054, steam: 0.9, shine: 0.12 },
+    inside: GLASS, glass: wall(GLASS, 0.018), look: 'kivi',
+    body: { deep: '#3E9E06', bright: '#9BEF35', dense: 0.93, shine: 0.95 },
+    under: () => saucer(0.615, '#4E8F22', kiwiSlice(FRUIT_AT)), spoon: true,
+  },
+  muz: {
+    vessel: { lean: 0.5, low: 0.07, full: 1.1, rim: 1.32, mouth: 0.33, pivot: 0.72, rest: 0.054, steam: 0.9, shine: 0.2 },
+    inside: GLASS, glass: wall(GLASS, 0.018), look: 'muz',
+    body: { deep: '#FFBE0E', bright: '#FFDC4C', dense: 1, shine: 0.85 },
+    under: () => saucer(0.615, '#8A5A24', banana(FRUIT_AT)), spoon: true,
+  },
   ayran: {
     vessel: { lean: 0.8, low: 0.12, full: 0.86, rim: 0.93, mouth: 0.345, pivot: 0.5, rest: 0.045, steam: 0, shine: 0 },
     inside: mug, look: 'ayran',
@@ -71,7 +94,7 @@ export const RECIPES: Record<Mixed, Recipe> = {
   gazoz: {
     vessel: { lean: 0.5, low: 0.12, full: 1.24, rim: 1.42, mouth: 0.285, pivot: 0.76, rest: 0.045, steam: 0, shine: 0 },
     inside: tall, glass: wall(tall, 0.018), look: 'gazoz',
-    body: { deep: '#C6E27E', bright: '#F8FFD2', dense: 0.6, shine: 0.85 },
+    body: { deep: '#B4E07A', bright: '#F0FFC4', dense: 0.78, shine: 1.25 },
     under: () => merge([mat(0.5, '#F4EFE2', '#C22C22', 0.9, 0, 0.5), ...crownCap(0.37, 0.36)]),
     solid: () => merge(straw(1.68, 0.17, '#F7F3E8', '#C8281E')),
   },
@@ -109,9 +132,9 @@ export class Glasses {
   private readonly own: { dispose(): void }[] = [];
   private n = 0;
 
-  constructor(kind: Mixed, uniforms: Uniforms, props: Material, clear: Material, capacity: number) {
+  constructor(kind: Mixed, uniforms: Uniforms, props: Material, clear: Material[], capacity: number) {
     const { inside, glass, body, look, under, solid } = RECIPES[kind];
-    const add = (g: BufferGeometry, m: Material, order: number) => {
+    const add = (g: BufferGeometry, m: Material | Material[], order: number) => {
       const mesh = new InstancedMesh(g, m, capacity);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -145,7 +168,7 @@ export class Glasses {
     this.own.push(surface);
     this.top = add(disc, surface, 5);
     this.top.receiveShadow = true;
-    if (glass) this.glass = add(lathe(glass, 36), clear, 6);
+    if (glass) this.glass = add(twice(lathe(glass, 36)), clear, 6);
   }
 
   carve(): boolean {

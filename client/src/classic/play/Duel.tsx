@@ -5,6 +5,8 @@ import { START_FEN, type BoardMove, type Color, type PieceType, type Square, typ
 import type { DrinkKind } from '@shared';
 import { fit, cx } from '../../ui/bits';
 import { Drink, MyDrink } from '../../ui/Drink';
+import { Says } from '../../ui/Chat';
+import type { Said } from '../../ui/talk';
 import { Board } from '../board/Board';
 import { Figurine } from '../board/pieces';
 import { MoveList } from '../review/MoveList';
@@ -18,6 +20,8 @@ export interface Player {
   /** Milliseconds left, asked again and again; null without a clock. */
   left: (() => number | null) | null; running: boolean;
   /** What stands next to the clock. Mine can be sipped and changed. */
+  /** Just said in the chat; shows for a few seconds. */
+  said?: Said | undefined;
   drink?: { kind: DrinkKind; sip?: () => void; pick?: (kind: DrinkKind) => void };
 }
 
@@ -35,9 +39,10 @@ export function useMoves(ucis: readonly Uci[]): PlayedMove[] {
 }
 
 /** The board with a player at each side, and one panel for everything else. Shared by friend and bot games. */
-export function Duel({ moves, orientation, white, black, movable, premove, onMove, onPremove, panel, actions, base }: {
+export function Duel({ moves, orientation, white, black, movable, premove, onMove, onPremove, panel, actions, base, beside }: {
   moves: PlayedMove[]; orientation: Color; white: Player; black: Player; /** It is my turn. */ movable: boolean;
   premove?: BoardMove | null; onMove?: (m: BoardMove) => void; onPremove?: (m: BoardMove | null) => void;
+  /** To the right of everything, or wherever it puts itself. */ beside?: ComponentChildren;
   panel?: ComponentChildren; actions?: ComponentChildren; /** Seconds each side began with; null without a clock. */ base: number | null;
 }) {
   /** Looking back at an earlier position; null: the game as it stands. */
@@ -92,6 +97,7 @@ export function Duel({ moves, orientation, white, black, movable, premove, onMov
           <button type="button" class="k-tus k-cevir" aria-label="Tahtayı çevir" title="Tahtayı çevir" onClick={() => setTurned((v) => !v)}><svg viewBox="0 0 24 24" class="cizgili" aria-hidden="true"><path d="M7 4v13m0 0-3.500-3.500M7 17l3.500-3.500M17 20V7m0 0-3.500 3.500M17 7l3.500 3.500" /></svg></button>
         </nav>
       </div>
+      {beside}
     </div>
   );
 }
@@ -133,6 +139,7 @@ function Seat({ player, fen, base }: { player: Player; fen: string; base: number
         </span>
       )}
       {player.left && <Clock left={player.left} running={player.running} base={base ?? 0} mine={!!player.you} />}
+      <Says said={player.said} />
     </div>
   );
 }

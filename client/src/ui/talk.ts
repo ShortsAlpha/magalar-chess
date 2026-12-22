@@ -11,6 +11,7 @@ export interface Line {
   aside?: string;
 }
 export interface Said extends Line { n: number }
+export interface Focusable { focus(): void; isConnected: boolean }
 
 const KEEP = 120;
 const BUBBLE_MS = 6000;
@@ -44,8 +45,29 @@ export class Chat {
   readonly open = signal(false);
   /** Set by the panel: the lines are being looked at. */
   watched = false;
+  /** The field gets the cursor as soon as it is there. */
+  private writing = false;
+  private from: Focusable | null = null;
   private count = 0;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** Somebody opens the chat. With a mouse the next thing is writing; on a touch screen that would bring up the keyboard. */
+  summon(from: Focusable | null, write: boolean): void {
+    this.from = from;
+    this.writing = write;
+  }
+  /** Asked once by the field when it appears. */
+  takeFocus(): boolean {
+    const { writing } = this;
+    this.writing = false;
+    return writing;
+  }
+  /** Who had the focus before the chat was opened. */
+  giveBack(): Focusable | null {
+    const { from } = this;
+    this.from = null;
+    return from;
+  }
 
   get lines(): Said[] {
     return this.all.value.filter((l) => !silenced(l));

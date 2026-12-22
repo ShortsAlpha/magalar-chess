@@ -1,9 +1,9 @@
 import {
-  AddEquation, BackSide, BoxGeometry, Color, CustomBlending, DoubleSide, Mesh, MeshBasicMaterial,
+  AddEquation, BackSide, BoxGeometry, Color, CustomBlending, DoubleSide, FrontSide, Mesh, MeshBasicMaterial,
   MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, Scene,
   ShaderMaterial, Vector2,
 } from 'three';
-import type { Camera, IUniform, Texture, WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { BufferGeometry, Camera, IUniform, Side, Texture, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { DARK } from './palette';
 
 export type Uniforms = Record<string, IUniform>;
@@ -217,11 +217,22 @@ totalEmissiveRadiance += diffuseColor.rgb * nap * 0.12;`,
   });
 }
 
-/** Thin tea glass: nearly invisible face-on, bright at the rims. */
-export function glassMaterial(): MeshStandardMaterial {
+/**
+ * Thin tea glass: nearly invisible face-on, bright at the rims. Its far side is drawn first, then the near one. As one
+ * double-sided material the renderer does the same, but prepares the shader anew for each of them in every picture.
+ */
+export const glassMaterials = (): [back: MeshStandardMaterial, front: MeshStandardMaterial] => [glassMaterial(BackSide), glassMaterial(FrontSide)];
+/** A geometry that is drawn once with each of two materials. */
+export function twice<T extends BufferGeometry>(g: T): T {
+  g.clearGroups();
+  g.addGroup(0, Infinity, 0);
+  g.addGroup(0, Infinity, 1);
+  return g;
+}
+function glassMaterial(side: Side): MeshStandardMaterial {
   const m = new MeshStandardMaterial({
     color: '#DFF1EC', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.12, depthWrite: false, envMapIntensity: 2.2,
-    side: DoubleSide,
+    side,
   });
   return patch(m, {}, 'glass', {
     vertexPars: '', vertex: '', pars: '',
@@ -356,9 +367,9 @@ diffuseColor.rgb *= mix(1.0, 0.78 + 0.4 * smoothstep(0.02, 0.5, dent), vGloss.z 
   });
 }
 
-export type Look = 'oralet' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
-const LOOKS: readonly Look[] = ['oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su'];
-const WALLS = 10;
+export type Look = 'oralet' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su' | 'kivi' | 'muz';
+const LOOKS: readonly Look[] = ['oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su', 'kivi', 'muz'];
+const WALLS = 12;
 
 /** What a glass holds, seen from the side. One program for all drinks; `deep` and `bright` are its colours. */
 export function bodyMaterial(uniforms: Uniforms, deep: Color, bright: Color, dense: number, shine: number, look: Look): MeshStandardMaterial {
@@ -375,7 +386,7 @@ export function bodyMaterial(uniforms: Uniforms, deep: Color, bright: Color, den
 float through = saturate(dot(normalize(vViewPosition), normal));
 vec3 liquid = mix(uBright, uDeep, through * 0.8);
 float cloud = texture2D(uSurface, vec2(atan(vIn.z, vIn.x) * 0.3 + vTea.y, vIn.y * 0.35)).b;
-if (uLook == 4) liquid *= 0.86 + 0.3 * cloud;
+if (uLook == 4 || uLook == 7) liquid *= 0.86 + 0.3 * cloud;
 float dense = uDense.x;
 if (uLook == 2) {
   // Bubbles rise in strings, small at the bottom and larger on their way.
@@ -455,7 +466,7 @@ if (uLook == 0) {
   float pop = smoothstep(0.30, 0.42, small) - smoothstep(0.48, 0.62, small);
   float edge = max(ring, smoothstep(0.55, 0.7, froth) * 0.6);
   top = mix(vec3(0.62, 0.74, 0.50), vec3(0.98), clamp(pop * edge + ring * 0.3, 0.0, 1.0));
-  see = 0.42 + 0.5 * edge * pop + 0.2 * ring;
+  see = 0.62 + 0.36 * edge * pop + 0.2 * ring;
   dull = 0.12;
 } else if (uLook == 3) {
   // Cinnamon from a pinch of the fingers: dense in the middle, single grains further out.
@@ -467,6 +478,13 @@ if (uLook == 0) {
   float pulp = smoothstep(0.62, 0.72, froth);
   top = mix(vec3(0.95, 0.72, 0.13), vec3(1.0, 0.90, 0.50), ring * 0.7 + pulp * 0.6);
   see = 0.93;
+} else if (uLook == 6) {
+  top = mix(vec3(0.13, 0.50, 0.02), vec3(0.42, 0.86, 0.10), ring * 0.8 + cloud * 0.2);
+} else if (uLook == 7) {
+  // Milky, with a little froth at the edge.
+  float froths = smoothstep(0.05, 0.2, small) * smoothstep(0.62, 0.95, rim + (froth - 0.5) * 0.5);
+  top = mix(vec3(0.93, 0.60, 0.075) * (0.9 + 0.2 * cloud), vec3(0.96, 0.82, 0.42), froths);
+  dull = 0.5;
 } else {
   top = vec3(0.50, 0.72, 0.78);
   see = 0.26 + 0.35 * ring;
@@ -474,8 +492,8 @@ if (uLook == 0) {
 }
 diffuseColor = vec4(top, see);`,
     rough: 'roughnessFactor = dull;',
-    coat: 'float gloss = uLook == 5 ? 0.9 : uLook == 0 ? 0.14 : 0.35; material.specularColor *= gloss; material.specularColorBlended *= gloss; material.specularF90 *= gloss;',
-    emissive: 'totalEmissiveRadiance += top * (uLook == 0 ? 0.42 : uLook == 4 ? 0.25 : uLook == 2 ? 0.12 : 0.0);',
+    coat: 'float gloss = uLook == 5 ? 0.9 : uLook == 0 || uLook == 6 ? 0.14 : 0.35; material.specularColor *= gloss; material.specularColorBlended *= gloss; material.specularF90 *= gloss;',
+    emissive: 'totalEmissiveRadiance += top * (uLook == 0 || uLook == 6 ? 0.42 : uLook == 4 || uLook == 2 ? 0.25 : uLook == 7 ? 0.1 : 0.0);',
   });
 }
 

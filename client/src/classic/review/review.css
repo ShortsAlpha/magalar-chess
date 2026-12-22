@@ -306,6 +306,3 @@
   .k-uyari { margin-top: 20px; padding: 20px 18px 22px; }
   .k-rapor { padding: 18px 16px 22px; }
 }
-
-/* The hint about slow 3D graphics belongs to the arcade. Here there is no 3D, and it would lie on the board. */
-body:has(.k-sayfa) .yavas-not { display: none; }

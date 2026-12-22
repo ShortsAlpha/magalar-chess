@@ -149,14 +149,28 @@
 .k-emin { --alt: #5e130a; background: linear-gradient(#cf3a20, #9e2612); }
 .k-geride { color: #3a2406; background: linear-gradient(#ffe7ad, #cf9a3c); }
 
+/* The chat: a third column where there is room, else it comes up from below by itself. What is said shows in the player's own strip, never over the board. */
+.k-yer { position: relative; }
+.k-yer .soyledi { left: 150px; top: 4px; max-width: min(300px, 100% - 330px); min-width: 130px; -webkit-line-clamp: 2; }
+@media (min-width: 1200px) {
+  .k-sohbetli .k-masa { --tahta: min(100dvh - var(--k-ust) - var(--k-serit) * 2 - 34px, 100vw - var(--kenar) * 2 - 676px, 900px); grid-template-columns: calc(var(--tahta) + var(--k-cubuk) + 18px) minmax(330px, 440px) 262px; gap: 24px; }
+  .k-sohbetli .k-sohbet { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); height: calc(var(--tahta) + var(--k-serit) * 2 + 16px); min-height: 0; max-height: 640px; align-self: end; }
+  .k-sohbetli .k-eylem .dugme { font-size: 0.92rem; padding-inline: 0.15em; }
+  .k-sohbetli > .k-sohbet { position: fixed; right: max(16px, (100vw - 1300px) / 2); top: 96px; width: 280px; height: min(560px, 100dvh - 130px); align-self: auto; }
+}
+
 @media (max-width: 1100px) {
   .k-lobi { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 960px) {
-  .k-icecek .icecek-menu { right: -92px; bottom: auto; top: calc(100% + 10px); }
+  /* Hangs from the whole row, so it fits wherever the glass stands. */
+  .k-yer { position: relative; }
+  .k-icecek .icecegim { position: static; }
+  .k-icecek .icecek-menu { left: 0; right: 0; margin-inline: auto; bottom: auto; top: calc(100% + 6px); }
   .k-oyun { --k-serit: 48px; --tahta: min(100vw - var(--kenar) * 2 - 14px, 100dvh - 330px, 640px); }
   .k-oyun .k-tahta { padding: 8px 0; }
   .k-dar .k-ust { flex-wrap: nowrap; padding: 6px 0 2px; }
+  .k-yer .soyledi { left: 92px; top: 3px; max-width: calc(100% - 215px); min-width: 0; }
   .k-yer { padding: 0 1px 0 3px; gap: 8px; width: min(100%, var(--tahta) + 14px); margin: 0 auto; }
   .k-yer-ad .isim { font-size: 1rem; }
   .k-alinan { font-size: 0.92rem; }

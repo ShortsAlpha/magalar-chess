@@ -1,15 +1,15 @@
 import type { ComponentChildren } from 'preact';
 import type { IconName } from '../../ui/art';
-import { MuteButton, RoundButton } from '../../ui/bits';
+import { cx, MuteButton, RoundButton } from '../../ui/bits';
 import '../review/review.css';
 import './play.css';
 
 /** Header and background of every Klasik screen that is not a review. */
-export function Frame({ title, back, backLabel, icon = 'geri', tools, children, wide }: {
-  title: string; back: () => void; backLabel: string; icon?: IconName; tools?: ComponentChildren; children: ComponentChildren; /** No heading row on phones: the board needs it. */ wide?: boolean;
+export function Frame({ title, back, backLabel, icon = 'geri', tools, children, wide, also }: {
+  title: string; back: () => void; backLabel: string; icon?: IconName; tools?: ComponentChildren; children: ComponentChildren; /** One more class for the page. */ also?: string; /** No heading row on phones: the board needs it. */ wide?: boolean;
 }) {
   return (
-    <main class={wide ? 'k-sayfa k-dar' : 'k-sayfa'}>
+    <main class={cx('k-sayfa', wide && 'k-dar', also)}>
       <header class="k-ust">
         <RoundButton icon={icon} label={backLabel} onClick={back} />
         <h1>{title}</h1>

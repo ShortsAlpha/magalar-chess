@@ -491,7 +491,7 @@ Both ways of doing it work everywhere, also in Klasik: king to the castling cell
 
 ### More to drink
 
-Next to tea and Turkish coffee: oralet (orange, steaming), ayran with foam, gazoz with bubbles, salep with cinnamon (winter), limonata, and su. Each has its own glass and its own sound, and the level shows the time like the tea does. A coffee fortune stays special to coffee.
+Next to tea and Turkish coffee: oralet (orange, steaming), ayran with foam, gazoz with bubbles, salep with cinnamon (winter), limonata, and su. Also kivi and muz, the hot instant drinks of the coffeehouse: served like oralet in the slim tea glass with a spoon, kivi clear green, muz cloudy yellow, both steaming. Each has its own glass and its own sound, and the level shows the time like the tea does. A coffee fortune stays special to coffee.
 
 - **Ismarla:** order a drink for someone at the table. A small tray slides to them, the glass appears at their place, and everyone reads "Deniz, Ege'ye ayran ısmarladı". They can drink it or keep their own.
 - **Tokuştur:** two people who sip within two seconds of each other clink glasses.

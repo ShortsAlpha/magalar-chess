@@ -5,8 +5,8 @@
 <h1 align="center">Magalar Chess</h1>
 
 <p align="center">
-  Arcade chess for up to six friends around one coffeehouse table.<br />
-  Live rooms, seven modes, and the loser pays for the tea.
+  Arcade chess for up to six friends around one coffeehouse table, and a quiet corner for ordinary chess.<br />
+  Live rooms, seven modes, a game review that explains itself, and the loser pays for the tea.
 </p>
 
 <p align="center">
@@ -21,7 +21,11 @@ Chess is a game for two, and there are six of us. So this is a *kıraathane*, a 
 
 The interface is in Turkish. The code and this page are in English.
 
-## Seven modes
+<p align="center">
+  <img src="docs/media/doors.webp" width="100%" alt="The two doors after login: Arcade, a round table under a lamp, and Klasik, a chessboard by the window" />
+</p>
+
+## Arcade: seven modes
 
 Kings are never captured. You go out by mate, as in ordinary chess, and your army turns to stone where it stands. In the real-time modes a king in check has eight seconds to get away.
 
@@ -35,7 +39,9 @@ Kings are never captured. You go out by mate, as in ordinary chess, and your arm
 | **Taht** | Real time | Hold the centre for points. Captured pieces come back. |
 | **Çaydanlık** | Co-op | All players together defend a teapot against eight waves. |
 
-The board takes its shape from the number of players: a square for two, a triangle for three, a cross for four, a pentagon for five and a hexagon for six. Every seat is the same as every other. Play alone against everyone or in teams, and fill empty seats with bots.
+The board takes its shape from the number of players: a square for two, a triangle for three, a cross for four, a pentagon for five and a hexagon for six. Every seat is the same as every other. Play alone against everyone or in teams, and fill empty seats with bots, who take their time and talk now and then.
+
+There is chat at every table, and many ways to be a nuisance: order someone an ayran, clink glasses, throw a slipper. Coffee drinkers get their fortune read when the game is over.
 
 <p align="center">
   <img src="docs/media/boards.webp" width="100%" alt="The five boards from above: square, triangle, cross, pentagon and hexagon" />
@@ -49,6 +55,16 @@ The board takes its shape from the number of players: a square for two, a triang
   <img src="docs/media/teapot.webp" width="49%" alt="Co-op mode: six armies around a brass teapot, enemies closing in from the rim" />
   <img src="docs/media/result.webp" width="49%" alt="Result screen with a podium and a tray of tea for the loser" />
 </p>
+
+## Klasik: ordinary chess
+
+Timed games against a friend or one of six coffeehouse regulars, from the apprentice (about 400) to full-strength Stockfish. Every finished game can be reviewed, and so can any PGN you paste.
+
+<p align="center">
+  <img src="docs/media/review.webp" width="100%" alt="Game review: a blunder explained as a knight fork, with its cost, the better move and what to look for next time" />
+</p>
+
+The review runs Stockfish in the browser, but its point is the explanation: what you missed, what it costs, what was better, and what to look for next time. Each sentence is built from facts proven on the board, never guessed, and a separate checker replays games and compares every claim with the position. When nothing can be proven, the coach says so little that it cannot be wrong.
 
 ## How it works
 
@@ -66,9 +82,13 @@ flowchart LR
     Worker --> Lobby
     Worker --> Room
     Room -- result --> Lobby
+    Classic["ClassicRoom, Archive<br/>Durable Objects"]
+    Worker --> Classic
   end
   UI <-- WebSocket --> Room
   UI <-- WebSocket --> Lobby
+  UI <-- WebSocket --> Classic
+  Fish["Stockfish<br/>Web Workers"] --> UI
   Engine(["shared/ engine"]) -.-> UI
   Engine -.-> Room
 ```
@@ -77,9 +97,10 @@ flowchart LR
 - **Events and a snapshot.** Every update carries what happened and what is now true. The 3D table animates the events and always settles on the snapshot, so a lost or late message cannot leave a ghost piece on the board.
 - **Secrets stay on the server.** Each player gets their own view. Hidden plans and the tiles in someone else's hand are never sent.
 - **Rooms survive.** A table keeps its state in storage and continues after a restart. If you lose your connection, a bot plays for you until you are back.
+- **Two tables, one interface.** Many people browse with hardware acceleration switched off. They get a flat table drawn without WebGL that shows the same game at a twentieth of the cost.
 - **Everything is made in code.** Pieces, wood grain, tea, steam and every sound are generated at runtime. There are no model, texture or audio files.
 
-The full rules and contracts are in [docs/DESIGN.md](docs/DESIGN.md).
+The full rules and contracts are in [docs/DESIGN.md](docs/DESIGN.md) for the arcade and [docs/CLASSIC.md](docs/CLASSIC.md) for the classic side.
 
 ## Run it
 
@@ -119,7 +140,7 @@ shared/   game engine, boards, bots, types
 worker/   Worker, Lobby and Room Durable Objects
 client/   Preact UI, three.js table, synthesised sound
 tests/    engine and server tests
-docs/     design document
+docs/     design documents
 ```
 
 ## Credits

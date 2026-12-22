@@ -224,10 +224,10 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
 .icecegim { position: relative; }
 .yudumla { display: grid; justify-items: center; position: relative; touch-action: manipulation; -webkit-touch-callout: none; }
 .yudumla .bardak { pointer-events: none; }
-.icecek-menu { --satir: 100%; position: absolute; z-index: 8; left: -8px; bottom: calc(100% + 12px); display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 7px; padding: 10px 9px 17px; width: min(352px, calc(100vw - 22px)); animation: birak 0.2s var(--tak); }
-.icecek-menu .icecek { flex-direction: column; gap: 3px; padding: 6px 3px 9px; font-size: 0.74rem; }
+.icecek-menu { --satir: 100%; position: absolute; z-index: 8; left: -8px; bottom: calc(100% + 12px); display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px 3px; padding: 10px 9px 17px; width: min(368px, calc(100vw - 22px)); animation: birak 0.2s var(--tak); }
+.icecek-menu .icecek { grid-column: span 2; margin-inline: 2px; white-space: normal; line-height: 1.1; flex-direction: column; gap: 3px; padding: 6px 3px 9px; font-size: 0.74rem; }
 .icecek-menu .icecek .bardak { width: 28px; }
-.icecek-menu > .dugme { grid-column: span 2; min-height: 46px; padding: 6px 8px; font-size: 0.88rem; }
+.icecek-menu > .dugme { grid-column: span 5; margin-inline: 2px; min-height: 46px; padding: 6px 8px; font-size: 0.88rem; }
 .icecek-menu > p { grid-column: 1 / -1; font-size: 0.86rem; font-weight: 650; text-align: center; }
 .icecek { min-height: 48px; padding: 4px 11px 7px 8px; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.92rem; white-space: nowrap; }
 .icecek .bardak { width: 24px; }

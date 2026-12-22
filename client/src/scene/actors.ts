@@ -111,6 +111,8 @@ class Instanced {
   shape(from: BufferGeometry): void {
     for (const [name, a] of Object.entries(from.attributes)) this.mesh.geometry.setAttribute(name, a);
     this.mesh.geometry.setIndex(from.index);
+    // A ray that misses this box is spared all the triangles; the hover asks at every movement of the mouse.
+    this.mesh.geometry.computeBoundingBox();
   }
 
   flush(): void {

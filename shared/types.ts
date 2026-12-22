@@ -196,7 +196,7 @@ export interface RoomView {
   spectators: { playerId: string; name: string }[];
 }
 /** What stands beside a player, only for show. All of them: DRINKS. */
-export type DrinkKind = 'cay' | 'kahve' | 'oralet' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
+export type DrinkKind = 'cay' | 'kahve' | 'oralet' | 'kivi' | 'muz' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
 export type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
 export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
 export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }

@@ -1,12 +1,13 @@
 import { computed, signal } from '@preact/signals';
-import type { ClassicReserved, ClassicRoomMsg, DrinkKind } from '@shared';
-import { clockLeft, type ClassicRoomView, type ClassicServerMsg } from '@shared/classic/net';
+import type { ClassicReserved, ClassicRoomMsg, ClassicRoomNews, DrinkKind } from '@shared';
+import { clockLeft, type ClassicRoomView } from '@shared/classic/net';
 import { legalTargets, tryMove, type PlayedMove } from '@shared/classic/rules';
 import type { BoardMove, Color } from '@shared/classic/types';
 import { hint, pong, resetClock, serverNow } from '../../net/clock';
 import { Link } from '../../net/link';
 import { me, say } from '../../net/store';
 import { choose, drink, myKind } from './cups';
+import { heard, hush } from './LiveChat';
 import * as hear from '../sounds';
 
 /** The live game against a friend. The server decides; my own move only shows a moment early. */
@@ -34,7 +35,7 @@ export const current = computed(() => {
 
 const PING_MS = 10_000;
 let beats = 0;
-export const link = new Link<ClassicServerMsg, ClassicRoomMsg | { t: 'ping' }>({
+export const link = new Link<ClassicRoomNews, ClassicRoomMsg | { t: 'ping' }>({
   onOpen() {
     // The next state may be missing a move of mine that never got out.
     fresh = true;
@@ -52,6 +53,7 @@ export const link = new Link<ClassicServerMsg, ClassicRoomMsg | { t: 'ping' }>({
   onMessage(msg) {
     if (msg.t === 'synced') pong(msg.c, msg.now);
     else if (msg.t === 'sip') sipped(msg.side);
+    else if (msg.t === 'chat') { const t = table.peek(); heard(msg, t, t?.status === 'playing' && t.turn === mySide.peek()); }
     else if (msg.t === 'error') { sent.value = null; premove.value = null; say(msg.error); hear.no(); } else if (msg.t === 'state') take(msg.room, msg.now);
   },
 });
@@ -158,6 +160,7 @@ export function enter(code: string): void {
 }
 export function leave(): void {
   link.stop();
+  hush();
   table.value = null;
   sent.value = null;
   premove.value = null;

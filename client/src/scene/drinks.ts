@@ -3,12 +3,12 @@ import {
   InstancedMesh, LatheGeometry, Matrix4, MeshStandardMaterial, Quaternion, Shape, SphereGeometry, TorusGeometry, Vector2, Vector3,
 } from 'three';
 import type { BufferGeometry, Material } from 'three';
-import { Glasses, RECIPES } from './bar';
+import { FRUIT_AT, GLASS, Glasses, RECIPES } from './bar';
 import type { Mixed, Vessel } from './bar';
 import { FELT_Y } from './board';
 import type { BoardModel } from './board';
 import {
-  coffeeMaterial, glassMaterial, lokumMaterial, porcelainMaterial, teaMaterial, teaSurfaceMaterial,
+  coffeeMaterial, glassMaterials, lokumMaterial, porcelainMaterial, teaMaterial, teaSurfaceMaterial, twice,
 } from './materials';
 import type { Inside, Uniforms } from './materials';
 import { merge, tagged } from './pieces';
@@ -20,11 +20,6 @@ import { ease } from './timeline';
 import { SIMIT_BITES } from './types';
 import type { Drink } from './types';
 
-/** Inside of the slim-waisted glass: height, radius. */
-const GLASS: Inside = [
-  [0.05, 0.0], [0.055, 0.17], [0.1, 0.245], [0.2, 0.3], [0.32, 0.312], [0.46, 0.285], [0.62, 0.238], [0.74, 0.222], [0.86, 0.228],
-  [1.0, 0.25], [1.16, 0.285], [1.32, 0.33],
-];
 /** The coffee cup, a tulip on a small foot, inside and outside. */
 const CUP_IN: Inside = [[0.075, 0.0], [0.082, 0.11], [0.115, 0.19], [0.19, 0.262], [0.32, 0.309], [0.46, 0.332], [0.57, 0.352], [0.606, 0.362]];
 const CUP_OUT: Inside = [
@@ -39,7 +34,7 @@ const VESSELS: Record<Drink, Vessel> = {
   cay: { lean: 0.5, low: 0.07, full: 1.1, rim: 1.32, mouth: 0.33, pivot: 0.72, rest: REST, steam: 1, shine: 0.55 },
   kahve: { lean: 0.78, low: 0.115, full: 0.53, rim: 0.606, mouth: 0.362, pivot: 0.33, rest: REST, steam: 0.7, shine: 0.22 },
   oralet: RECIPES.oralet.vessel, ayran: RECIPES.ayran.vessel, gazoz: RECIPES.gazoz.vessel,
-  salep: RECIPES.salep.vessel, limonata: RECIPES.limonata.vessel, su: RECIPES.su.vessel,
+  kivi: RECIPES.kivi.vessel, muz: RECIPES.muz.vessel, salep: RECIPES.salep.vessel, limonata: RECIPES.limonata.vessel, su: RECIPES.su.vessel,
 };
 const MIXED = Object.keys(RECIPES) as Mixed[];
 
@@ -136,7 +131,7 @@ export class Drinks {
       this.own.push(x);
       return x;
     };
-    const inst = (g: BufferGeometry, m: Material, shadow = true) => {
+    const inst = (g: BufferGeometry, m: Material | Material[], shadow = true) => {
       const mesh = new InstancedMesh(keep(g), m, SLOTS);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -152,7 +147,7 @@ export class Drinks {
     };
     const lathe = (p: Inside, sides: number) => new LatheGeometry(p.map(([y, r]) => new Vector2(r, y)), sides);
     const plain = (color: string, roughness: number, more: object = {}) => keep(new MeshStandardMaterial({ color, roughness, ...more }));
-    const clear = keep(glassMaterial());
+    const clear = glassMaterials().map(keep);
 
     this.saucer = inst(lathe([
       [0.02, 0], [0.02, 0.26], [0.0, 0.28], [0.01, 0.32], [0.075, 0.5], [0.12, 0.6], [0.13, 0.615], [0.14, 0.6], [0.095, 0.48],
@@ -163,10 +158,10 @@ export class Drinks {
     this.iTea = attr(this.tea, 'iTea', 4);
     this.teaTop = inst(new CircleGeometry(1, 30).rotateX(-Math.PI / 2), keep(teaSurfaceMaterial(GLASS)), false);
     this.iTeaFlow = attr(this.teaTop, 'iFlow', 4);
-    this.glass = inst(lathe([
+    this.glass = inst(twice(lathe([
       [0, 0], [0, 0.2], [0.02, 0.215], [0.045, 0.2], ...GLASS.slice(2).map(([y, r]) => [y, r + 0.018] as const),
       [1.335, 0.342], [1.335, 0.328], ...GLASS.slice(2).reverse(),
-    ], 36), clear, false);
+    ], 36)), clear, false);
     this.spoon = inst(spoonGeometry(), plain('#E8DCC4', 0.2, { metalness: 0.95, envMapIntensity: 1.7 }));
 
     const porcelain = keep(porcelainMaterial(uniforms, keep(porcelainPainting())));
@@ -182,9 +177,9 @@ export class Drinks {
       transparent: true, opacity: 0.34, depthWrite: false, envMapIntensity: 1.6,
     }), false);
     this.water.renderOrder = 5;
-    this.tumbler = inst(lathe([
+    this.tumbler = inst(twice(lathe([
       [0, 0], [0, 0.128], [0.02, 0.138], [0.09, 0.146], [0.58, 0.174], [0.592, 0.17], [0.592, 0.162], ...[...TUMBLER_IN].reverse(),
-    ], 32), clear, false);
+    ], 32)), clear, false);
     this.glass.renderOrder = this.tumbler.renderOrder = 6;
     this.lokum = inst(lokumGeometry(), keep(lokumMaterial(uniforms)));
     this.iTint = attr(this.lokum, 'iTint', 3);
@@ -570,15 +565,21 @@ export class Drinks {
   }
 
   private writeMixed(i: number, glasses: Glasses, pose: Pose): void {
+    const kind = this.kind[i] as Mixed;
     // Handles, straws and slices show themselves to the owner's right.
-    const yaw = Math.PI / 2 - this.angle[i]! - 0.35;
+    let yaw = Math.PI / 2 - this.angle[i]! - 0.35;
+    if (RECIPES[kind].spoon) {
+      // The fruit tells what it is, so it lies where the viewer sees it, on the side without the spoon.
+      const spoon = this.angle[i]! - 0.5 - this.viewer;
+      yaw = FRUIT_AT - this.viewer - (Math.sin(spoon) > 0 ? -1.35 : 1.35);
+    }
     const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
     SPUN.copy(BODY).multiply(M.makeRotationY(yaw));
     P.set(this.x[i]!, FELT_Y + 0.004 + this.raise[i]!, this.z[i]!);
     M.compose(P, Q.setFromAxisAngle(Y, yaw), S.setScalar(pose.size));
     glasses.push(SPUN, M, pose.level, pose.y, SLOPE.x * c - SLOPE.y * s, SLOPE.x * s + SLOPE.y * c, i * 0.37 + 0.11);
-    // Only whoever is out has a spoon here, as the sign for it.
-    if (this.closed[i]! > 0) this.lay(i, pose, VESSELS[this.kind[i]!]);
+    // Where no spoon belongs to it, only whoever is out has one, as the sign for it.
+    if (RECIPES[kind].spoon || this.closed[i]! > 0) this.lay(i, pose, VESSELS[kind]);
   }
 
   private writeCoffee(i: number, n: number, pose: Pose): void {

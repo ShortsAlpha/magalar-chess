@@ -208,9 +208,42 @@ export function straw(high: number, lean: number, color: string, stripe: string)
     new Matrix4().makeRotationZ(-lean).multiply(new Matrix4().makeTranslation(0, (i + 0.5) * (high / n), 0)).premultiply(new Matrix4().makeTranslation(-0.12, 0.09, 0.02))));
 }
 
-/** Half a slit slice of lemon on the rim. */
+/** A slice of kiwi that leans on the foot of its glass. */
+export function kiwiSlice(where: number): BufferGeometry[] {
+  const put = new Matrix4().makeRotationY(-where).multiply(at(0.475, 0.195, 0, 0, 0, -0.35));
+  const disc = (r: number, t: number, color: string, grain = 0.2) => part(new CylinderGeometry(r, r, t, 32), color, grain > 0.5 ? 0.9 : 0.35, 0, grain, put);
+  const out = [disc(0.178, 0.05, '#7B5426', 1), disc(0.166, 0.056, '#4FA51C'), disc(0.135, 0.06, '#8FDB3C'), disc(0.05, 0.066, '#FBF8D2', 0)];
+  for (let i = 0; i < 15; i++) {
+    const a = (i / 15) * Math.PI * 2;
+    out.push(part(new SphereGeometry(0.012, 6, 4).scale(1.7, 0.6, 1), '#17130C', 0.4, 0, 0, put.clone().multiply(at(Math.cos(a) * 0.08, 0.031, Math.sin(a) * 0.08, 0, -a, 0))));
+  }
+  return out;
+}
+
+/** A small banana that lies around the foot of its glass. */
+export function banana(where: number): BufferGeometry[] {
+  const [R, arc] = [0.45, 1.5];
+  const from = where - arc / 2;
+  const g = new TorusGeometry(R, 0.082, 10, 26, arc);
+  const p = g.getAttribute('position') as BufferAttribute;
+  const v = new Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const a = Math.atan2(v.y, v.x);
+    const k = Math.max(0.24, Math.sin(Math.min(1, Math.max(0, a / arc)) * Math.PI) ** 0.45);
+    const [cx, cy] = [Math.cos(a) * R, Math.sin(a) * R];
+    // Its ends point upwards a little.
+    p.setXYZ(i, cx + (v.x - cx) * k, cy + (v.y - cy) * k, v.z * k - (1 - k) * 0.05);
+  }
+  const turn = new Matrix4().makeTranslation(0, 0.155, 0).multiply(new Matrix4().makeRotationY(-from));
+  const tip = (a: number, r: number, long: number) => part(new CylinderGeometry(r, r * 1.15, long, 8).rotateX(Math.PI / 2), '#5A3A18', 0.8, 0, 0.6,
+    turn.clone().multiply(at(Math.cos(a) * R, 0.038, Math.sin(a) * R, 0, -a, 0)));
+  return [part(g.rotateX(Math.PI / 2), '#FFD52E', 0.5, 0, 0.35, turn), tip(-0.05, 0.022, 0.1), tip(arc + 0.015, 0.02, 0.04)];
+}
+
+/** Half a slit slice of lemon on the rim; it leans back, so that its face catches the lamp. */
 export function lemonSlice(x: number, y: number, z: number, turn: number): BufferGeometry[] {
-  const put = new Matrix4().makeTranslation(x, y, z).multiply(new Matrix4().makeRotationY(turn));
+  const put = new Matrix4().makeTranslation(x, y, z).multiply(new Matrix4().makeRotationY(turn)).multiply(new Matrix4().makeRotationX(-0.75));
   const disc = (r: number, t: number) => new CylinderGeometry(r, r, t, 30).rotateX(Math.PI / 2);
   const out = [part(disc(0.215, 0.034), '#FFD21E', 0.5, 0, 0.3, put), part(disc(0.194, 0.038), '#FFF8DC', 0.6, 0, 0, put)];
   for (let i = 0; i < 8; i++) {

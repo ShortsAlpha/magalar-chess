@@ -1,12 +1,12 @@
 import { signal } from '@preact/signals';
-import type { DrinkKind } from '@shared';
+import { DRINKS, type DrinkKind } from '@shared';
 import type { Color } from '@shared/classic/types';
 import { sound } from '../../audio';
 
 /** Tea or coffee beside the clock. It never touches the game. The choice is the same one as in the arcade. */
 const KEY = 'icecek';
 function remembered(): DrinkKind {
-  try { return localStorage.getItem(KEY) === 'kahve' ? 'kahve' : 'cay'; } catch { return 'cay'; }
+  try { return DRINKS.find((k) => k === localStorage.getItem(KEY)) ?? 'cay'; } catch { return 'cay'; }
 }
 export const myKind = signal<DrinkKind>(remembered());
 export function choose(kind: DrinkKind): void {

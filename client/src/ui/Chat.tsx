@@ -28,6 +28,8 @@ import './chat.css';
 const roomy = matchMedia('(min-width: 1200px) and (min-height: 541px)');
 const slip = signal(roomy.matches);
 roomy.addEventListener('change', () => { slip.value = roomy.matches; });
+/** Writing starts with a click only where that does not bring up a keyboard. */
+const fine = matchMedia('(pointer: fine)');
 const FOLDED = 'sohbet-kapali';
 const folded = signal((() => { try { return localStorage.getItem(FOLDED) === '1'; } catch { return false; } })());
 function fold(on: boolean): void {
@@ -54,11 +56,17 @@ export interface ChatProps {
 
 /** The button with the counter. Not there where the slip lies open. */
 export function ChatButton({ chat }: { chat: Chat }) {
-  if (slipShown()) return null;
+  return slipShown() ? null : <Toggle chat={chat} />;
+}
+function Toggle({ chat }: { chat: Chat }) {
   const n = chat.unread.value;
-  const toggle = () => { if (slip.value) fold(false); else chat.open.value = !chat.open.value; };
+  const box = useRef<HTMLSpanElement>(null);
+  const toggle = () => {
+    if (slip.value || !chat.open.value) chat.summon(box.current?.querySelector('button') ?? null, fine.matches);
+    if (slip.value) fold(false); else chat.open.value = !chat.open.value;
+  };
   return (
-    <span class="sohbet-dugme">
+    <span ref={box} class="sohbet-dugme">
       <RoundButton icon="yaz" label={n ? `Sohbet, ${n} yeni` : 'Sohbet'} expanded={!slip.value && chat.open.value} onClick={toggle} />
       {n > 0 && <b aria-hidden="true">{n > 9 ? '9+' : n}</b>}
     </span>
@@ -69,15 +77,15 @@ export function ChatPanel(props: ChatProps) {
   const { chat } = props;
   const shown = slip.value ? !folded.value : chat.open.value;
   const field = useRef<HTMLInputElement>(null);
-  const wanted = useRef(false);
 
   // Enter starts writing, wherever I am, unless something else is waiting for that key.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || e.defaultPrevented || e.repeat || (e.target !== document.body && e.target !== document.documentElement)) return;
       e.preventDefault();
-      wanted.current = true;
-      if (field.current) { field.current.focus(); wanted.current = false; } else if (slip.value) fold(false); else chat.open.value = true;
+      if (field.current) { field.current.focus(); return; }
+      chat.summon(null, true);
+      if (slip.value) fold(false); else chat.open.value = true;
     };
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
@@ -88,7 +96,7 @@ export function ChatPanel(props: ChatProps) {
     const look = () => { if (!document.hidden) chat.unread.value = 0; };
     look();
     document.addEventListener('visibilitychange', look);
-    if (wanted.current) { wanted.current = false; field.current?.focus(); }
+    if (chat.takeFocus()) field.current?.focus();
     return () => { chat.watched = false; document.removeEventListener('visibilitychange', look); };
   }, [shown, chat]);
 
@@ -124,7 +132,14 @@ function Panel({ chat, onSend, people, bots, aside, note, alert, field }: ChatPr
     return () => { seen.removeEventListener('resize', lift); seen.removeEventListener('scroll', lift); };
   }, [small]);
 
-  const close = () => { field.current?.blur(); if (small) chat.open.value = false; };
+  const close = (away = small) => {
+    field.current?.blur();
+    if (!away) return;
+    if (small) chat.open.value = false; else fold(true);
+    // Beside an open slip the button is gone; it comes back with the closing.
+    const before = chat.giveBack();
+    if (before) setTimeout(() => (before.isConnected ? before : document.querySelector<HTMLElement>('.sohbet-dugme button'))?.focus());
+  };
   const send = (what: string) => {
     const clean = what.trim().slice(0, MAX_TEXT);
     if (!clean || !onSend(clean, !!aside && toAside.value)) return false;
@@ -140,7 +155,7 @@ function Panel({ chat, onSend, people, bots, aside, note, alert, field }: ChatPr
       <header>
         <h2>Sohbet</h2>
         <button type="button" class="metin-dugme" aria-expanded={who.value} onClick={() => { who.value = !who.value; }}>{who.value ? 'Yazılanlar' : 'Kimler'}</button>
-        <button type="button" class="sohbet-kapat" aria-label="Sohbeti kapat" onClick={() => (small ? close() : fold(true))}><Icon name="kapat" /></button>
+        <button type="button" class="sohbet-kapat" aria-label="Sohbeti kapat" onClick={() => close(true)}><Icon name="kapat" /></button>
       </header>
       {alert && <p class="sohbet-sira" role="status">{alert}</p>}
       {who.value ? (

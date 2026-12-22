@@ -72,7 +72,7 @@ export const COOP = {
 /** Damage a horde piece does when it hits the teapot. */
 export const POT_DAMAGE: Record<PieceType, number> = { P: 1, N: 2, B: 2, R: 3, Q: 4, K: 4 };
 
-export const DRINKS: readonly DrinkKind[] = ['cay', 'kahve', 'oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su'];
+export const DRINKS: readonly DrinkKind[] = ['cay', 'kahve', 'oralet', 'kivi', 'muz', 'ayran', 'gazoz', 'salep', 'limonata', 'su'];
 
 /** Bites in a whole simit. */
 export const SIMIT_BITES = 6;

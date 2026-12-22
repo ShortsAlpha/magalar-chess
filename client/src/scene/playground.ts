@@ -413,7 +413,7 @@ for (const id of Object.keys(MODES) as ModeId[]) {
 }
 panel.append(document.createElement('hr'));
 for (const [name, run] of Object.entries(demo)) button(name, () => (run as () => void)());
-for (const drink of ['cay', 'kahve', 'oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su'] as Drink[]) button(drink, () => scene.setDrinks?.({ 0: drink, 2: drink }));
+for (const drink of ['cay', 'kahve', 'oralet', 'kivi', 'muz', 'ayran', 'gazoz', 'salep', 'limonata', 'su'] as Drink[]) button(drink, () => scene.setDrinks?.({ 0: drink, 2: drink }));
 for (const kind of ['terlik', 'gul', 'domates', 'seker', 'nazarlik', 'ucak', 'tas', 'alkis', 'sapka'] as GestureKind[]) button(kind, () => scene.gesture?.(kind, 1, 0));
 let bites = 6;
 button('simit', () => scene.setSimit?.({ 0: bites = bites > 0 ? bites - 1 : 6 }));

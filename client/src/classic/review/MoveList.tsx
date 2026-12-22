@@ -13,12 +13,20 @@ export function MoveList({ moves, startFen, review, at, onGo }: {
 }) {
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
-    const box = list.current, row = box?.querySelector<HTMLElement>('[aria-current]');
+    const box = list.current;
     if (!box) return;
-    // Only the list itself scrolls, never the page.
-    if (!row) { box.scrollTop = 0; return; }
-    const top = row.offsetTop - box.offsetTop;
-    if (top < box.scrollTop + 34 || top > box.scrollTop + box.clientHeight - 68) box.scrollTop = top - box.clientHeight / 2;
+    const show = () => {
+      const row = box.querySelector<HTMLElement>('[aria-current]');
+      // Only the list itself scrolls, never the page.
+      if (!row) { box.scrollTop = 0; return; }
+      const top = row.offsetTop - box.offsetTop;
+      if (top < box.scrollTop + 34 || top > box.scrollTop + box.clientHeight - 68) box.scrollTop = top - box.clientHeight / 2;
+    };
+    show();
+    // The coach's text above comes and grows; the list gives way and must not lose the move.
+    const watch = new ResizeObserver(show);
+    watch.observe(box);
+    return () => watch.disconnect();
   }, [at]);
 
   const [, turn, , , , full] = startFen.split(' ');

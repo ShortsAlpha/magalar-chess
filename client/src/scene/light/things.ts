@@ -77,7 +77,7 @@ export function drawDrink(g: Ctx, d: DrinkLook, only?: 'under' | 'vessel'): void
   };
   const { kind } = d;
   const under: Record<Drink, readonly [string, string]> = {
-    cay: ['#F7F1E4', '#B3202C'], kahve: ['#F7F1E4', '#1F5FA8'], oralet: ['#F7F1E4', '#D9A441'], ayran: ['#7A4A2A', '#C99A5A'], gazoz: ['#F4EFE2', '#C22C22'],
+    cay: ['#F7F1E4', '#B3202C'], kahve: ['#F7F1E4', '#1F5FA8'], oralet: ['#F7F1E4', '#D9A441'], kivi: ['#F7F1E4', '#4E8F22'], muz: ['#F7F1E4', '#8A5A24'], ayran: ['#7A4A2A', '#C99A5A'], gazoz: ['#F4EFE2', '#C22C22'],
     salep: ['#F7F1E4', '#1C4790'], limonata: ['#2F7D5B', '#EBD9A0'], su: ['#F7F1E4', '#7FA9BD'],
   };
   g.lineCap = g.lineJoin = 'round';
@@ -86,7 +86,23 @@ export function drawDrink(g: Ctx, d: DrinkLook, only?: 'under' | 'vessel'): void
     oval(20, 49.5, 18, 5, ...under[kind]);
     oval(20, 49, 11, 2.7, kind === 'limonata' ? '#27694C' : kind === 'ayran' ? '#663C20' : '#DDD2BD');
     if (kind === 'salep') line(2, '#9C5A2C', 28, 50.6, 35, 48.8);
-    if (kind === 'gazoz') oval(34, 51.4, 3.6, 1.9, '#C22C22', '#7A120C', 0.8);
+    if (kind === 'kivi') {
+    // The slice of kiwi, larger than life, so that it is seen from afar.
+    oval(33.4, 45.4, 5.7, 5.2, '#7B5426');
+    oval(33.4, 45.2, 4.9, 4.4, '#5DB020');
+    oval(33.4, 45.2, 1.8, 1.6, '#FBF8D2');
+    for (let i = 0; i < 9; i++) oval(33.4 + Math.cos((i / 9) * TAU) * 3, 45.2 + Math.sin((i / 9) * TAU) * 2.7, 0.62, 0.62, '#17130C');
+  }
+  if (kind === 'muz') {
+    const skin = new Path2D('M26.5 48.6C31.5 49.6 35.6 46.6 36.6 40.2L39 39.6C40.6 47.6 35.4 54 27 52.4 25.6 51.6 25.4 49.4 26.5 48.6Z');
+    g.fillStyle = '#FFD52E';
+    g.fill(skin);
+    g.lineWidth = 0.9;
+    g.strokeStyle = '#6B4312';
+    g.stroke(skin);
+    line(2.1, '#6B4312', 37.8, 40, 37.9, 37.8);
+  }
+  if (kind === 'gazoz') oval(34, 51.4, 3.6, 1.9, '#C22C22', '#7A120C', 0.8);
   }
   if (only === 'under') return;
 
@@ -135,6 +151,16 @@ export function drawDrink(g: Ctx, d: DrinkLook, only?: 'under' | 'vessel'): void
       line(2.1, '#F0C566', 10.6, 29, 29.4, 29);
       line(2.6, '#C98F34', 13, 46, 27, 46);
       brim = 9;
+      break;
+    case 'kivi':
+      glass(TEA);
+      pour(TEA, 9, 47, '#4E9A12', '#86D22A', '#DDFA9A');
+      rim(TEA);
+      break;
+    case 'muz':
+      glass(TEA);
+      pour(TEA, 9, 47, '#F1D163', '#FAE79A', '#FFFFFF');
+      rim(TEA);
       break;
     case 'ayran': {
       g.lineWidth = 3;

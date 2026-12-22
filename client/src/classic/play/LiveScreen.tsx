@@ -10,6 +10,7 @@ import { accusative, andList, genitive } from '../../ui/ek';
 import { Button, Stop } from '../../ui/bits';
 import { callTurn } from '../../ui/turn';
 import { myKind } from './cups';
+import { chat, chatShown, LiveChat, LiveChatButton, talking } from './LiveChat';
 import { Duel, Sure, useMoves, type Player } from './Duel';
 import { Frame } from './Frame';
 import { current, enter, flagged, leave, left, link, mySide, pick, play, premove, sent, sip, table, tell } from './live';
@@ -39,6 +40,8 @@ export function LiveScreen({ code }: { code: string }) {
   return t.status === 'waiting' ? <Waiting t={t} out={out} online={state === 'open'} /> : <Playing t={t} out={out} online={state === 'open'} />;
 }
 
+const write = (text: string) => link.send({ t: 'chat', text });
+
 function Waiting({ t, out, online }: { t: ClassicRoomView & ClassicReserved; out: () => void; online: boolean }) {
   const host = t.host.id === me.value?.id;
   const kept = t.reserved ?? null, mine = !kept || kept.id === me.value?.id;
@@ -51,7 +54,7 @@ function Waiting({ t, out, online }: { t: ClassicRoomView & ClassicReserved; out
   // The guest gets what the host did not take.
   const color = t.color === 'random' ? 'Renkler kurayla belli olacak.' : host ? `Sen ${COLORS[t.color]} oynuyorsun.` : `Sen ${COLORS[t.color === 'w' ? 'b' : 'w']} oynuyorsun.`;
   return (
-    <Frame title="Yeni oyun" back={out} backLabel="Klasik’e dön">
+    <Frame title="Yeni oyun" back={out} backLabel="Klasik’e dön" tools={<LiveChatButton />} {...(chatShown() ? { also: 'k-sohbetli' } : {})}>
       {!online && <p class="kagit k-hat" role="status">Bağlantı koptu, yeniden bağlanıyor…</p>}
       <section class="kagit k-bekleyen">
         {host ? (
@@ -77,6 +80,7 @@ function Waiting({ t, out, online }: { t: ClassicRoomView & ClassicReserved; out
           </>
         )}
       </section>
+      <LiveChat room={t} online={online} send={write} />
     </Frame>
   );
 }
@@ -116,6 +120,7 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
     return {
       name: seat.name, side: c, you: side === c, away, ...(away && playing ? { note: 'bağlantısı koptu' } : {}), ...(rating ? { rating } : {}),
       drink: side === c ? { kind: myKind.value, sip, pick } : { kind: seat.drink ?? 'cay' },
+      ...(talking.value && chat.bubbles.value[seat.id] ? { said: chat.bubbles.value[seat.id] } : {}),
       left: t.clock ? () => left(c) : null, running: playing && running === c && !(shown.ahead && c === side),
     };
   };
@@ -123,7 +128,7 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
   const base = { game: t.game, ply: t.moves.length };
 
   return (
-    <Frame title={title} back={out} backLabel="Klasik’e dön" wide>
+    <Frame title={title} back={out} backLabel="Klasik’e dön" wide tools={<LiveChatButton />} {...(chatShown() ? { also: 'k-sohbetli' } : {})}>
       <Duel
         key={t.game} moves={moves} orientation={side ?? 'w'} white={player('w')} black={player('b')} movable={mine && !sent.value}
         base={time?.base ?? null}
@@ -137,6 +142,7 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
             <Sure again="Emin misin?" onSure={() => tell({ t: 'resign', game: t.game })}>{t.moves.length < 2 ? 'İptal et' : 'Terk et'}</Sure>
           </div>
         ) : <span class="k-eylem" />}
+        beside={<LiveChat room={t} online={online} send={write} alert={mine && 'Sıra sende'} />}
       />
     </Frame>
   );
