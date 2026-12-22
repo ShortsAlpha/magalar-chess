@@ -11,6 +11,10 @@ export const chat = new Chat();
 const known = signal(false);
 export const talking = computed(() => import.meta.env.VITE_SOHBET !== 'kapali' && known.value);
 export const chatShown = () => talking.value && slipShown();
+/** Beside a board as high as the window there may be no room for a column of its own: then the chat shares one with the moves. */
+const narrow = () => innerWidth - innerHeight * 0.87 < 740;
+export const tight = signal(narrow());
+addEventListener('resize', () => { tight.value = narrow(); });
 
 const COLORS = { w: '#8a5a12', b: '#2b1c14', none: '#4a5a6b' } as const;
 let last = 0;

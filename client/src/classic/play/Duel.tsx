@@ -39,10 +39,11 @@ export function useMoves(ucis: readonly Uci[]): PlayedMove[] {
 }
 
 /** The board with a player at each side, and one panel for everything else. Shared by friend and bot games. */
-export function Duel({ moves, orientation, white, black, movable, premove, onMove, onPremove, panel, actions, base, beside }: {
+export function Duel({ moves, orientation, white, black, movable, premove, onMove, onPremove, panel, actions, base, beside, unread = null }: {
   moves: PlayedMove[]; orientation: Color; white: Player; black: Player; /** It is my turn. */ movable: boolean;
   premove?: BoardMove | null; onMove?: (m: BoardMove) => void; onPremove?: (m: BoardMove | null) => void;
-  /** To the right of everything, or wherever it puts itself. */ beside?: ComponentChildren;
+  /** The chat: to the right of everything, or wherever it puts itself. */ beside?: ComponentChildren;
+  /** No room for that: it shares the column with the moves, behind a tab with this counter. */ unread?: number | null;
   panel?: ComponentChildren; actions?: ComponentChildren; /** Seconds each side began with; null without a clock. */ base: number | null;
 }) {
   /** Looking back at an earlier position; null: the game as it stands. */
@@ -56,6 +57,20 @@ export function Duel({ moves, orientation, white, black, movable, premove, onMov
   const last = at ? moves[at - 1]! : null;
   const legal = useMemo(() => (movable && now ? legalTargets(fen) : new Map<Square, Square[]>()), [fen, movable, now]);
   const check = useMemo(() => checkSquare(fen), [fen]);
+  const [talking, setTalking] = useState(false);
+  const shared = unread !== null, chatHere = shared && talking;
+  // Enter starts writing, as it does where the chat is always in sight.
+  useEffect(() => {
+    if (!shared || talking) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.defaultPrevented || (e.target !== document.body && e.target !== document.documentElement)) return;
+      e.preventDefault();
+      setTalking(true);
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.k-yan .sohbet input')?.focus());
+    };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [shared, talking]);
   const side: Color = turned ? (orientation === 'w' ? 'b' : 'w') : orientation;
   const go = (n: number) => setBack(n >= total ? null : Math.max(0, n));
 
@@ -87,9 +102,15 @@ export function Duel({ moves, orientation, white, black, movable, premove, onMov
       </div>
       <div class="k-yan">
         {panel}
-        <div class="k-dizin">
+        {shared && (
+          <div class="k-yan-sekme" role="group" aria-label="Yan sütun">
+            <button type="button" aria-pressed={!talking} onClick={() => setTalking(false)}>Hamleler</button>
+            <button type="button" aria-pressed={talking} onClick={() => setTalking(true)}>Sohbet{unread > 0 && !talking && <b class="k-sayi">{unread}</b>}</button>
+          </div>
+        )}
+        {chatHere ? beside : <div class="k-dizin">
           {total ? <MoveList moves={moves} startFen={START_FEN} review={null} at={at} onGo={go} /> : <p class="k-ilk">Hamleler burada birikecek.</p>}
-        </div>
+        </div>}
         <nav class="k-gezinti" aria-label="Oyun">
           <button type="button" class="k-tus" aria-label="Önceki hamle" disabled={!at} onClick={() => go(at - 1)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l-9 7 9 7Z" /></svg></button>
           <button type="button" class={cx('k-tus', !now && 'k-geride')} aria-label={now ? 'Sonraki hamle' : 'Oyuna dön'} title={now ? undefined : 'Oyuna dön'} disabled={now} onClick={() => go(total)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l9 7-9 7Z" /></svg></button>
@@ -97,7 +118,7 @@ export function Duel({ moves, orientation, white, black, movable, premove, onMov
           <button type="button" class="k-tus k-cevir" aria-label="Tahtayı çevir" title="Tahtayı çevir" onClick={() => setTurned((v) => !v)}><svg viewBox="0 0 24 24" class="cizgili" aria-hidden="true"><path d="M7 4v13m0 0-3.500-3.500M7 17l3.500-3.500M17 20V7m0 0-3.500 3.500M17 7l3.500 3.500" /></svg></button>
         </nav>
       </div>
-      {beside}
+      {!shared && beside}
     </div>
   );
 }

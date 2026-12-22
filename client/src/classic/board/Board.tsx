@@ -103,7 +103,8 @@ export function Board(props: BoardProps) {
   // ---- pointer ----
 
   const place = (e: { clientX: number; clientY: number }) => {
-    const box = frame.current!.getBoundingClientRect();
+    // The board itself: up to seven pixels of the frame may be left over at its sides.
+    const box = frame.current!.firstElementChild!.getBoundingClientRect();
     const cell = size / 8;
     return { square: squareAt(Math.floor((e.clientX - box.left) / cell), Math.floor((e.clientY - box.top) / cell), turned), x: e.clientX - box.left, y: e.clientY - box.top, cell };
   };

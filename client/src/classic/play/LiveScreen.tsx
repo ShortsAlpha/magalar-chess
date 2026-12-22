@@ -10,7 +10,7 @@ import { accusative, andList, genitive } from '../../ui/ek';
 import { Button, Stop } from '../../ui/bits';
 import { callTurn } from '../../ui/turn';
 import { myKind } from './cups';
-import { chat, chatShown, LiveChat, LiveChatButton, talking } from './LiveChat';
+import { chat, chatShown, LiveChat, LiveChatButton, talking, tight } from './LiveChat';
 import { Duel, Sure, useMoves, type Player } from './Duel';
 import { Frame } from './Frame';
 import { current, enter, flagged, leave, left, link, mySide, pick, play, premove, sent, sip, table, tell } from './live';
@@ -128,7 +128,7 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
   const base = { game: t.game, ply: t.moves.length };
 
   return (
-    <Frame title={title} back={out} backLabel="Klasik’e dön" wide tools={<LiveChatButton />} {...(chatShown() ? { also: 'k-sohbetli' } : {})}>
+    <Frame title={title} back={out} backLabel="Klasik’e dön" wide tools={<LiveChatButton />} {...(chatShown() && !tight.value ? { also: 'k-sohbetli' } : {})}>
       <Duel
         key={t.game} moves={moves} orientation={side ?? 'w'} white={player('w')} black={player('b')} movable={mine && !sent.value}
         base={time?.base ?? null}
@@ -142,7 +142,7 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
             <Sure again="Emin misin?" onSure={() => tell({ t: 'resign', game: t.game })}>{t.moves.length < 2 ? 'İptal et' : 'Terk et'}</Sure>
           </div>
         ) : <span class="k-eylem" />}
-        beside={<LiveChat room={t} online={online} send={write} alert={mine && 'Sıra sende'} />}
+        beside={<LiveChat room={t} online={online} send={write} alert={mine && 'Sıra sende'} />} unread={chatShown() && tight.value ? chat.unread.value : null}
       />
     </Frame>
   );
