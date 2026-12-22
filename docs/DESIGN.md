@@ -505,3 +505,23 @@ The shapes are in `shared/social.ts`; the classic room speaks only `chat`. The s
 ### More gestures
 
 The six reactions stay. New ones are thrown across the table from my place to someone else's and land there for everyone to see, in 3D and on the light table: slipper (terlik), rose, tomato, sugar cube, evil eye bead, paper plane. And three for the whole table: slam an okey tile on the table, applause, take off the hat. One gesture every 4 seconds per person, at most two in the air at once per target, and everyone can switch them off. They never hide a piece for longer than a second, never block a tap, and in a game the target's own turn is left alone during the last 5 seconds.
+
+## 13. Three more modes
+
+The owner asked for a few more. All three are turn modes with full armies, 2 to 6 seats, teams, bots, castling, the late break-up and all other common rules; each changes one thing only, which can be said in one sentence.
+
+| id | Name | One-line rule (shown in the UI) |
+|---|---|---|
+| `zar` | Zar | Zarda hangi taş gelirse onu oynarsın. Çift gelirse iki hamle. |
+| `esir` | Esir | Yediğin taş ıstakana gelir, sonra senin taşın olarak masaya iner. |
+| `barut` | Barut | Her yemede patlama olur, yanındakiler de gider. |
+
+**Zar.** A die has six faces and chess has six pieces, so each face is a piece. At the start of a turn two dice roll across the table from the player's place. The player moves one piece of either type; a double gives two moves with that type (the same piece or two different ones). The dice are fair among the types the player still has, but at least one of them must have a legal move; if not, they are rolled again before anyone sees them. **In check the dice do not count:** every legal escape is allowed, and mate is judged as usual. Castling counts as a king's move. The dice are drawn by the server from the seeded generator, known to everybody at once, and part of the view (`dice`). Event `dice { seat, faces }`. The regulars comment on doubles as at backgammon.
+
+**Esir.** A captured piece goes to the captor's rack and becomes theirs (a promoted queen comes back as a pawn, stone is not taken prisoner, at most eight on a rack). Instead of moving, a player may put one of them on an empty cell of their own half: the cells that are nearer to their own side than to any other side, ties excluded, marked when a rack piece is picked. A pawn not on the back row. A piece may be placed to block a check; it may not give check at the moment it lands. Racks are open to everybody. Who mates someone also gets that rack. **In teams the prisoner goes to the partner** clockwise next, so partners feed each other. View `racks`, action `drop { type, to }`, event `drop { seat, piece, cell }`.
+
+**Barut.** A capture blows up the captor, the captured piece and every piece on the neighbouring cells, everyone's, one's own as well, except pawns (unless captured or capturing) and kings. When a king captures, nothing explodes. A move is legal only if the own king is not in check after the smoke has cleared, and mate is judged with explosions in mind. Points for every enemy piece that goes. Uses the existing `explode` event.
+
+**UI:** ten mode tiles in two rows of five. Zar: two brass-edged ivory dice with piece symbols on the felt, the playable pieces lift, the dice stay visible in the bar. Esir: the rack of the Istaka mode holds the prisoners in the captor's colour with a count; small racks beside the name tiles of the others. Barut: before a capture is confirmed, the cells of the blast are marked when the target is hovered or tapped the first time on touch, with the pieces that would go.
+
+**Bots** play each of them sensibly: use a double, place prisoners where they defend or threaten, and never blow up more of their own than of others without need.
