@@ -67,12 +67,144 @@ const cp = (s: Score | undefined, c: Color) => { if (!s) return 0; const v = s.m
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
 const settled = (moves: readonly Move[], k: number) => !(moves[k]?.captured && moves[k - 1]?.captured && moves[k]!.to === moves[k - 1]!.to);
 
+const board = (fen: string) => new Chess(fen, { skipValidation: true });
+/** The same board with the other side to move. */
+const passed = (fen: string) => { const f = fen.split(' '); f[1] = f[1] === 'w' ? 'b' : 'w'; f[3] = '-'; return board(f.join(' ')); };
+const mates = (c: Chess, after: (m: Move) => boolean): Move[] => c.moves({ verbose: true }).filter((m) => { const n = board(m.after); return n.isCheckmate() || (n.isCheck() && after(m)); });
+const col = (sq: string) => sq.charCodeAt(0) - 97, row = (sq: string) => Number(sq[1]) - 1;
+/** Whether a king alone can stop a pawn on a free file, by trying every way: no counting of distances. */
+function catches(king: string, pawn: string, c: Color, pawnMoves: boolean): boolean {
+  const up = c === 'w' ? 1 : -1, last = c === 'w' ? 7 : 0;
+  let ks = new Set([`${col(king)},${row(king)}`]), r = row(pawn), turn = pawnMoves;
+  for (let n = 0; n < 16; n++) {
+    if (turn) {
+      if (r === last) return false;
+      r += up * (r === (c === 'w' ? 1 : 6) ? 2 : 1);
+    } else {
+      const next = new Set<string>();
+      for (const k of ks) for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) { const [x, y] = k.split(',').map(Number) as [number, number]; if (x + a >= 0 && x + a < 8 && y + b >= 0 && y + b < 8) next.add(`${x + a},${y + b}`); }
+      ks = next;
+      if (ks.has(`${col(pawn)},${r}`)) return true;
+      if (r === last) return false;
+    }
+    turn = !turn;
+  }
+  return false;
+}
+const JUMPS = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]] as const;
+
+/** The sentences that name a reason without material. `best`: the text is about the better move, else about the answer. */
+function reasons(text: string, x: { now: string; then: string; played: Move; reply: Move[]; best: Move[]; road: Move[]; reader: Color }): string[] {
+  const out: string[] = [];
+  const { played } = x, side = played.color, foe = other(side);
+  const would = /(saldırırdı|ederdi|bağlardı|saldırıyordu|çekilirdi|abilirdin?|alırdı|yolunu kapatıyordu)/.test(text);
+  const after = (san: string): { move: Move; from: string } | null => {
+    for (const [l, start] of (would ? [[x.best, x.now]] : [[x.reply, x.then], [x.road, x.now]]) as [Move[], string][]) { const i = l.slice(0, 5).findIndex((m) => m.san === san); if (i >= 0) return { move: l[i]!, from: i ? l[i - 1]!.after : start }; }
+    return null;
+  };
+  const sans = [...text.matchAll(/\[\[(.+?)\]\]/g)].map((m) => m[1]!);
+  const men = [...text.matchAll(/(rakibin )?([a-h][1-8])'[td][ea]ki (\p{L}+)/gu)].map((m) => ({ foe: !!m[1], s: m[2]!, name: m[3]!, i: m.index }));
+
+  const threat = /\[\[([^\]]+)\]\] mat tehdit ederd?i?(?:: sırada \[\[([^\]]+)\]\])?/.exec(text);
+  if (threat) {
+    const at = after(threat[1]!);
+    const free = at && passed(at.move.after);
+    const all = free ? mates(free, (m) => { const n = board(m.after); return n.moves({ verbose: true }).every((r) => mates(board(r.after), () => false).length > 0); }) : [];
+    const named = threat[2] ? all.find((m) => m.san === threat[2]) : all[0];
+    if (!named) out.push('there is no such mate threat');
+    else if (threat[2] && /sonraki hamle de mat/.test(text) === board(named.after).isCheckmate()) out.push('mate comes at another move');
+  }
+  if (/saldır(ır|ırdı|ıyor|ıyordu)(?!\p{L})/u.test(text) && !/önce|kapana/i.test(text)) {
+    // The last move named before the word is the one that attacks.
+    const stop = text.search(/saldır/);
+    const san = [...text.slice(0, stop).matchAll(/\[\[(.+?)\]\]/g)].at(-1)?.[1];
+    const at = san ? after(san) : null;
+    if (san && at) {
+      const b = board(at.move.after), open = /yoldan çekil/.test(text);
+      const preys = men.filter((m) => m.i < stop && b.get(m.s as 'a1') && b.get(m.s as 'a1')!.color !== at.move.color);
+      if (!preys.length && !/şah/.test(text)) out.push('attacks nothing that stands there');
+      for (const m of preys) { const by = b.attackers(m.s as 'a1', at.move.color); if (open ? !by.some((s) => s !== at.move.to) : !by.includes(at.move.to) && !(at.move.captured && m.s === at.move.to)) out.push(`${san} does not attack ${m.s}`); }
+    }
+  }
+  const nail = /\[\[([^\]]+)\]\] (?:rakibin )?([a-h][1-8])'[td][ea]ki \p{L}+ şaha bağla/u.exec(text);
+  if (nail) {
+    const at = after(nail[1]!);
+    if (!at) out.push('the pinning move is not in the line');
+    else {
+      const b = board(at.move.after), c = at.move.color, king = b.findPiece({ type: 'k', color: other(c) })[0]!;
+      const was = b.attackers(king, c).includes(at.move.to);
+      b.remove(nail[2] as 'a1');
+      if (was || !b.attackers(king, c).includes(at.move.to)) out.push(`no pin on ${nail[2]}`);
+    }
+  }
+  const guard = /([a-h][1-8])'[td][ea]ki \p{L}+ ([a-h][1-8])'\p{L}+ koruyordu; oynayınca/u.exec(text);
+  if (guard && (guard[1] !== played.from || !board(x.now).attackers(guard[2] as 'a1', side).includes(played.from) || board(x.then).attackers(guard[2] as 'a1', side).includes(played.to))) out.push('it did not guard that, or still does');
+  if (/mümkün oldu/.test(text) && (x.reply[0]?.san !== sans.at(-1) || !x.reply[0]?.captured)) out.push('that is not the answer');
+  if (/yolu açıldı/.test(text)) {
+    const by = men.find((m) => board(x.then).get(m.s as 'a1')?.color === foe)?.s;
+    if (!by || !x.reply[0] || !board(x.then).attackers(x.reply[0].to, foe).includes(by as 'a1') || board(x.now).attackers(x.reply[0].to, foe).includes(by as 'a1')) out.push('no line was opened there');
+  }
+  // Takes on the square it says.
+  for (const m of text.matchAll(/\[\[([^\]]+)\]\] (?:ile )?(?:rakibin )?([a-h][1-8])'[td][ea]ki \p{L}+ (?:bedavaya )?(?:alır|alırdı|alıyor|alırsın|alıyorsun|almalıydın?|alabilirdin?)(?!\p{L})/gu)) {
+    const line = [...x.reply, ...x.best, ...x.road].find((y) => y.san === m[1]);
+    if (!line?.captured || (line.to !== m[2] && !line.isEnPassant())) out.push(`${m[1]} takes nothing on ${m[2]}`);
+  }
+  if (/yetişe/.test(text)) {
+    const s = men[0]?.s, p = s ? board(x.then).get(s as 'a1') : undefined;
+    const kings = (fen: string, c: Color) => board(fen).findPiece({ type: 'k', color: c })[0]!;
+    if (!s || p?.type !== 'p') out.push('there is no such pawn');
+    else if (p.color === foe ? catches(kings(x.then, side), s, foe, true) || !catches(kings(x.now, side), s, foe, false) : catches(kings(x.now, foe), s, side, true) || !catches(kings(x.then, foe), s, side, false)) out.push('the race with the pawn goes the other way');
+  }
+  const left = /(bir|iki|üç) adım kal/.exec(text);
+  if (left) {
+    const at = /geçer piyon/.test(text) ? x.reply[0] : null;
+    const s = at ? at.to : men[0]!.s, b = board(at ? at.after : x.then), up = b.get(s as 'a1')?.color === 'w' ? 1 : -1;
+    const steps = Math.abs((up > 0 ? 7 : 0) - row(s));
+    if (b.get(s as 'a1')?.type !== 'p' || steps !== NUMBERS[left[1]!]) out.push('the pawn is not that near');
+    for (let r = row(s) + up; r >= 0 && r < 8; r += up) {
+      if (b.get(`${s[0]}${r + 1}` as 'a1')) out.push('the way of the pawn is not free');
+      for (const f of [-1, 1]) { const z = b.get(`${String.fromCharCode(97 + col(s) + f)}${r + 1}` as 'a1'); if (z?.type === 'p' && z.color !== b.get(s as 'a1')!.color) out.push('that is no passed pawn'); }
+    }
+  }
+  if (/başladığı kareye/.test(text) && !(({ n: 'bg', b: 'cf' } as Record<string, string>)[played.piece]?.includes(played.to[0]!) && played.to[1] === (side === 'w' ? '1' : '8') && played.from[1] !== played.to[1])) out.push('it did not begin there');
+  const rim = /([a-h][1-8])'[td][ea]n yalnız (\p{L}+) kareye bakar/u.exec(text);
+  if (rim && (played.piece !== 'n' || rim[1] !== played.to || JUMPS.filter(([a, b]) => col(played.to) + a >= 0 && col(played.to) + a < 8 && row(played.to) + b >= 0 && row(played.to) + b < 8).length !== NUMBERS[rim[2]!])) out.push('the knight sees another number of squares');
+  const run = /art arda (\p{L}+) şah/u.exec(text);
+  if (run) { const n = NUMBERS[run[1]!]!; if (x.reply[0]?.san !== sans[0] || ![...Array(n).keys()].every((i) => /[+#]$/.test(x.reply[i * 2]?.san ?? ''))) out.push('not that many checks in a row'); }
+  if (/vezirleri değiştirir/.test(text) && !(x.reply[0]?.captured === 'q' && x.reply[0].piece === 'q' && x.reply[1]?.captured === 'q' && x.reply[1].to === x.reply[0].to)) out.push('the queens do not come off');
+  if (/önde ol(an|duğun)/.test(text)) { const c = x.reply[0]!.color, n = weigh(x.then, c); if (n < 3) out.push('nobody is ahead there'); }
+  if (/değişilmiş olur/.test(text)) {
+    const [a, b] = [played.captured, x.reply[0]?.captured];
+    const names = [...text.matchAll(/(?<!\p{L})(at|fil|kale|vezir)(?:lar|ler)?(?= ile| değişilmiş)/gu)].map((m) => m[1]!);
+    const want = [a, b].map((t) => ({ n: 'at', b: 'fil', r: 'kale', q: 'vezir', p: 'piyon', k: '' })[t ?? 'k']);
+    if (x.reply[0]?.to !== played.to || !names.every((n) => want.includes(n)) || (names.length === 1 && a !== b)) out.push('that was not the trade');
+  }
+  const swap = /\[\[([^\]]+)\]\] ile ([a-h][1-8])'[td][ea] (?:kendi )?(\p{L}+) (?:senin |rakibin )(\p{L}+) değiştirir/u.exec(text);
+  if (swap) { const [a, b] = x.reply; if (!a || a.san !== swap[1] || a.to !== swap[2] || !b?.captured || b.to !== a.to || kindOf(a.piece) !== word(swap[3]!) || kindOf(a.captured ?? 'k') !== word(swap[4]!)) out.push('that is not what is traded'); }
+  if (/ortadan uzaklaştırdı/.test(text)) {
+    const mid = (s: string) => Math.max(Math.abs(col(s) - 3.5), Math.abs(row(s) - 3.5));
+    if (played.piece !== 'k' || mid(played.to) <= mid(played.from) || /[nbrq]/i.test(x.now.split(' ')[0]!)) out.push('the king did not leave the middle of a pawn ending');
+  }
+  return out;
+}
+/** Pieces on the board in pawns, from one side's view. */
+function weigh(fen: string, c: Color): number {
+  let n = 0;
+  for (const ch of fen.split(' ')[0]!) { const w = WORTH[kindOf(ch.toLowerCase())]; if (/[pnbrq]/i.test(ch)) n += (ch < 'a') === (c === 'w') ? w : -w; }
+  return n;
+}
+
 /** Everything wrong with what the coach says about this move to this reader. Empty is what we want. */
 export function lies(s: Scene, ply: number, reader: Color, c: Coach): string[] {
   const out: string[] = [];
   const p = s.review.plies[ply]!, side: Color = (ply % 2 === 0) === (s.review.startFen.split(' ')[1] !== 'b') ? 'w' : 'b';
   const now = s.positions[ply]!.fen(), then = s.positions[ply + 1]!.fen();
-  const reply = replay(then, s.review.lines[ply + 1]?.[0]?.pv ?? []);
+  // The coach may talk about any answer that is as good as the first one.
+  const answers = s.review.lines[ply + 1] ?? [];
+  const told = c.why?.steps[0]?.uci, bad = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(p.cls);
+  const pick = (bad && answers.find((l) => l.pv[0] === told)) || answers[0];
+  if (pick && pick !== answers[0] && Math.abs((pick.score.cp ?? 9999) - (answers[0]!.score.cp ?? -9999)) > 30) out.push(`${told} is not one of the best answers`);
+  const reply = replay(then, pick?.pv ?? []);
   const best = replay(now, s.review.lines[ply]?.[0]?.pv ?? []);
   const [played] = replay(now, [p.uci]);
   const prior = ply ? replay(s.positions[ply - 1]!.fen(), [s.review.plies[ply - 1]!.uci]) : [];
@@ -80,11 +212,11 @@ export function lies(s: Scene, ply: number, reader: Color, c: Coach): string[] {
   const drop = cp(s.review.lines[ply]?.[0]?.score, side) - cp(s.review.lines[ply + 1]?.[0]?.score, side);
   const decided = Math.max(Math.abs(cp(s.review.lines[ply]?.[0]?.score, side)), Math.abs(cp(s.review.lines[ply + 1]?.[0]?.score, side))) >= 700;
   const boards = [new Chess(now, { skipValidation: true }), new Chess(then, { skipValidation: true })];
-  const bad = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(p.cls);
   const says = [...c.body.map((x) => ({ at: 'body', text: x.text })), ...(c.cost ? [{ at: 'cost', text: c.cost.text }] : []), ...(c.better ? [{ at: 'better', text: c.better.text }] : [])];
 
   for (const { at, text } of says) {
     const say = (why: string) => out.push(`${why}: "${text}"`);
+    if (played && !/fedası/.test(c.head)) reasons(text, { now, then, played, reply, best, road, reader }).forEach(say);
     // ---- material: counted from before the move, at a settled point, soon, and borne out by the evaluation
     const claim = claimOf(text);
     if (claim) {
@@ -105,7 +237,8 @@ export function lies(s: Scene, ply: number, reader: Color, c: Coach): string[] {
     // ---- moves named: at once, not somewhere down the line
     if (!/hamlede mat|hamle içinde|yerine %|geri almak|biraz daha iyiydi/.test(text)) {
       const lines = at === 'better' ? [best] : bad && !/almalı|vardı|abilirdi|ırdı|erdi|ardı|amazdı|lirdi/.test(text) ? [road] : [road, best, gift];
-      for (const [, san] of text.matchAll(/\[\[(.+?)\]\]/g)) {
+      // A threatened mate is not in the line, or it would not be a threat; `reasons` has looked at it.
+      for (const [, san] of text.replace(/: sırada .*$/, '').matchAll(/\[\[(.+?)\]\]/g)) {
         const index = Math.min(...lines.map((l) => { const i = l.findIndex((m) => m.san === san); return i < 0 ? 99 : l === best ? i : i - 1; }));
         const far = /sonunda|gelir/.test(text) ? 5 : p.cls === 'brilliant' ? 4 : 2;
         if (index > far) say(`${san} is ${index === 99 ? 'not in the line' : `${index + 1} half-moves away`}`);
@@ -134,7 +267,7 @@ export function lies(s: Scene, ply: number, reader: Color, c: Coach): string[] {
       const king = boards[0]!.findPiece({ type: 'k', color: side })[0]!;
       if ('def'.includes(king[0]!)) say('the king is in the centre');
     }
-    if (/durdurulam|vezir çık/.test(text)) {
+    if (/durdurulam|vezir çık(?!ması)/.test(text)) {
       const line = /durdurulamaz|çıkabil/.test(text) ? best : reply;
       if (!line.slice(0, 7).some((m) => m.promotion)) say('no pawn queens soon');
     }
@@ -149,6 +282,14 @@ export function lies(s: Scene, ply: number, reader: Color, c: Coach): string[] {
     const line = replay(d.startFen, d.steps.map((x) => x.uci));
     const nets = before.map((b) => tally([...b, ...line], reader));
     if (claimed ? !nets.some((n) => same(n, claimed.net)) : false) out.push(`${name} ends with ${nets.map(show).join(' or ')}, not "${d.end}"`);
+    // What the line gives back later must not be booked as won or lost, unless the line stopped where the point was made.
+    const whole = name === 'why' && bad ? reply : name === 'best' ? best : road;
+    if (claimed && whole.length > line.length + 1 && line.every((m, i) => m.san === whole[i]?.san)) {
+      const base = pawns(claimed.net), calm = whole.findLastIndex((m, i) => i >= line.length && !m.captured && !whole[i + 1]?.captured && !/[+#]/.test(m.san));
+      if (calm > 0) { const full = before.map((b) => pawns(tally([...b, ...whole.slice(0, calm + 1)], reader))); if (full.every((n) => Math.sign(base) * n < Math.abs(base) * 0.4)) out.push(`${name}: "${d.end}" does not last`); }
+    }
+    const odd = /taşça (önde|geride)sin/.exec(d.end);
+    if (odd) { const n = weigh(line.at(-1)!.after, reader); if (odd[1] === 'önde' ? n < 3 : n > -3) out.push(`${name}: the scales say ${n}, "${d.end}"`); }
     if (/vezir çıktı/.test(d.end) !== line.some((m, i) => m.promotion === 'q' && !line.slice(i + 1).some((x) => x.captured && x.to === m.to)) && !/mat/.test(d.end) && d.end) {
       if (/vezir çıktı/.test(d.end)) out.push(`${name}: nobody queened, "${d.end}"`);
     }

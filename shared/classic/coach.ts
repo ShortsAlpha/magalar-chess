@@ -1,9 +1,10 @@
 import { chanceFor, clamp, cpFor, mateFor } from './maths';
 import { causeOf, forkBy, loose, matePattern, netOf, offer, outcome, tacticIn, targets, type Man, type Net, type Tactic } from './motifs';
+import { afterCheck, letCatch, nearlyQueen, outrun, plainFact, reasonFor, rimKnight, strayed, wentHome } from './reasons';
 import { between, fileOf, other, type Piece, type Played, Pos, rankOf, slides, sq, uciOf, VALUE, walk } from './pos';
 import { chanceAt, colorOf, replay } from './review';
 import * as tr from './tr';
-import type { Color, Motif, MoveClass, PlyReview, Review, Uci } from './types';
+import type { Color, EngineLine, Motif, MoveClass, PlyReview, Review, Uci } from './types';
 import { castles, demo, losing, mv, NOW, sanOf, standing, tell, THEN, Voice, winning, type Demo, type Say } from './voice';
 
 export type { Claim, Demo, DemoStep, Say } from './voice';
@@ -88,6 +89,10 @@ const retakes = (s: Played, prev: Played | undefined) => !!s.move.captured && !!
 const flip = (n: Net): Net => ({ value: -n.value, taken: -n.taken, won: n.lost, lost: n.won, made: n.theirs, theirs: n.made });
 /** How far ahead "this line costs you two pawns" may look, counted from the played move. */
 const NEAR = 7;
+/** Answers this close to each other, in centipawns, are equally good. */
+const SAME = 30;
+/** A knight on the rim or a piece gone home is a small thing: neither explains a bigger fall than this, in centipawns. */
+const HABIT = 120;
 /** The piece is still there after each of the next moves. */
 const holds = (line: readonly Played[], s: number, piece: Piece, moves = 4) => line.slice(0, moves).every((x) => x.after.board[s] === piece);
 
@@ -114,6 +119,8 @@ class Lesson {
   /** What the reply wins at once, and what the best move would have won. Proven on the board, see also `bears`. */
   private blow: Tactic | null;
   private chance: Tactic | null;
+  /** The answer the texts talk about: the engine's first, or one just as good that shows more. */
+  private replyLine: EngineLine | undefined;
 
   constructor(private scene: Scene, private ply: number, reader: Color) {
     const { review, positions, steps } = scene;
@@ -127,8 +134,22 @@ class Lesson {
     this.before = positions[ply]!;
     this.after = positions[ply + 1]!;
     this.best = walk(this.before, this.bestLine?.pv ?? []);
+    const answers = review.lines[ply + 1] ?? [];
+    this.replyLine = answers[0];
     this.reply = walk(this.after, this.replyLine?.pv ?? []);
     this.blow = tacticIn(this.reply, this.step);
+    // Two answers of the same strength: the one that takes the dearer piece explains more.
+    const top = answers[0]?.score;
+    if (top?.cp !== undefined) for (const l of answers.slice(1)) {
+      if (l.score.cp === undefined || Math.abs(l.score.cp - top.cp) > SAME) continue;
+      const line = walk(this.after, l.pv), t = tacticIn(line, this.step);
+      if (t?.key === 0 && VALUE[t.prey.piece.t] >= (this.blow ? VALUE[this.blow.prey.piece.t] : 0) + 2) {
+        const kept = [this.replyLine, this.reply, this.blow] as const;
+        [this.replyLine, this.reply, this.blow] = [l, line, t];
+        if (this.bears(t.net.taken, t.first)) break;
+        [this.replyLine, this.reply, this.blow] = kept;
+      }
+    }
     this.chance = tacticIn(this.best, this.prev);
   }
   /**
@@ -137,15 +158,19 @@ class Lesson {
    */
   private bears(pawns: number, most = pawns): boolean {
     if (!this.bestLine || !this.replyLine) return false;
-    const was = clamp(cpFor(this.bestLine.score, this.side), -1000, 1000), is = clamp(cpFor(this.replyLine.score, this.side), -1000, 1000);
-    const drop = was - is;
+    const { was, is, drop } = this.fall();
     // In a decided position the scale is compressed.
     if (Math.max(Math.abs(was), Math.abs(is)) >= 700) return drop >= 25 * pawns;
     // A piece weighs far more than its pawns in an ending; a pawn never explains a lost game.
     return drop >= 55 * pawns && drop <= (most <= 1 ? 250 : 330 * most + 150);
   }
+  /** The evaluation before and after, in centipawns for the mover. */
+  private fall(): { was: number; is: number; drop: number } {
+    const cp = (l: EngineLine | undefined) => (l ? clamp(cpFor(l.score, this.side), -1000, 1000) : 0);
+    const was = cp(this.bestLine), is = cp(this.replyLine);
+    return { was, is, drop: was - is };
+  }
   private get bestLine() { return this.scene.review.lines[this.ply]?.[0]; }
-  private get replyLine() { return this.scene.review.lines[this.ply + 1]?.[0]; }
   /** Text for a move of the opponent, text for the reader's own move. */
   private y(theirs: string, yours: string): string { return this.you ? yours : theirs; }
   private say(text: string): Say { return this.v.say(text); }
@@ -186,9 +211,10 @@ class Lesson {
     // Not the fault of this move if the best one loses it as well.
     const anyway = Math.max(0, -(outcome(best, side, NEAR)?.net.taken ?? 0));
     const hit = this.blow && this.blow.net.taken - anyway >= 1 && anyway * 2 < this.blow.net.taken && this.bears(this.blow.net.taken, this.blow.first) ? this.blow : null;
-    const missed = this.chance && this.bears(this.chance.net.taken, this.chance.first) ? this.chance : null;
+    const missed = this.chance && (this.bears(this.chance.net.taken, this.chance.first) || this.plainMiss()) ? this.chance : null;
 
-    if (mate0 !== null && mate0 > 0 && !hit) {
+    // A mate that slipped away is the news, unless the game went with it.
+    if (mate0 !== null && mate0 > 0 && (!hit || this.fall().is >= 500)) {
       const san = sanOf(best[0]!);
       return { head: 'Mat kaçtı', motif: 'missedMate', body: [this.say(mate0 === 1 ? `${san} hemen mattı.` : `${san} ile ${tr.count(mate0)} hamlede mat vardı.`)] };
     }
@@ -208,6 +234,16 @@ class Lesson {
     if (hit) return { ...this.struck(hit), cost: this.costs(flip(hit.net)), net: flip(hit.net) };
     return this.drift(anyway);
   }
+  /**
+   * The best move simply takes a piece. That is so whatever the evaluation makes of it afterwards, as long as a fair part
+   * of it was lost; the piece may still be there for the next move.
+   */
+  private plainMiss(): boolean {
+    const t = this.chance;
+    return !!t && t.kind === 'take' && t.key === 0 && t.net.taken >= 3 && this.fall().drop >= 25 * t.net.taken;
+  }
+  /** In a pawn ending a level game that is lost now. */
+  private lostPawnRace(): boolean { return this.p.before > 35 && this.p.after < 25; }
   /** What this move has cost a few moves later, wherever nobody is taking; null if it changes much after that. */
   private balance(): Net | null {
     const line = [this.step, ...this.reply];
@@ -307,7 +343,14 @@ class Lesson {
     }
     const queen = this.queening(reply, foe, 6);
     if (queen && this.bears(3)) return { head: 'Piyon vezir çıkıyor', motif: 'promotion', body: [this.say(queen('will'))] };
+    const runner = p.after < 20 || this.lostPawnRace() ? outrun(this.step) : null;
+    if (runner) return { head: 'Piyon vezir çıkıyor', motif: 'promotion', body: [this.say(`${v.at(this.after, runner, 'dat')} ${y('rakibin şahı', 'şahın')} artık yetişemez; bu hamleden önce yetişebiliyordu.`)] };
 
+    const caught = letCatch(this.step, this.best[0]);
+    if (caught && p.before > 75) return { head: 'Geç kalan piyon', motif: 'missedWin', body: [this.say(`${v.at(this.before, caught, 'dat')} ${y('şahın', 'rakibin şahı')} yetişemezdi; şimdi yetişiyor.`)] };
+
+    // What the answer wins is true, but not enough to explain so big a fall: told without a price.
+    const part = this.blow && !anyway && this.fall().drop >= 55 * this.blow.net.taken ? this.struck(this.blow) : null;
     const king = this.king();
     if (king) { head = king.head; motif = 'king'; body.push(king.say); }
     if (r) {
@@ -315,11 +358,16 @@ class Lesson {
       const chased = r.move.captured ? undefined : targets(r.after, r.move.to).find((m) => m.piece.t === 'q');
       const aim = r.move.captured ? undefined : chased ?? targets(r.after, r.move.to).find((m) => m.piece.t !== 'p' && m.piece.t !== 'k');
       const then = reply[2];
-      if (!king && r.after.checked() && reply[1]?.move.piece.t === 'k' && !castles(reply[1]) && mayCastle(r.after, side)) {
+      const reason = reasonFor(v, reply, 'will', this.step);
+      if (part) body.push(...part.body);
+      else if (!king && r.after.checked() && reply[1]?.move.piece.t === 'k' && !castles(reply[1]) && mayCastle(r.after, side)) {
         head = y('Rakibin şahı ortada kalıyor', 'Şahın ortada kalıyor'); motif = 'king';
         body.push(this.say(`${sanOf(r)} şah çeker; ${y('rakibin şahı', 'şahın')} oynayınca rok hakkı da gider.`));
-      } else if (r.after.checked()) body.push(this.say(`${sanOf(r)} şah çeker${then ? `, ardından ${sanOf(then)} gelir` : ''}.`));
-      else if (aim && !r.after.exchange(r.move.to)) {
+      } else if (reason) {
+        head ||= reason.head ?? '';
+        if (reason.motif && motif === 'position') motif = reason.motif;
+        body.push(reason.say);
+      } else if (r.after.checked()) { const more = afterCheck(v, reply, this.step); if (more) body.push(more); } else if (aim && !r.after.exchange(r.move.to)) {
         if (chased) head ||= y('Rakibin veziri hedefte', 'Vezirin hedefte');
         body.push(this.say(`${sanOf(r)} ${v.at(r.after, aim, 'dat')} saldırır${develops(r) ? ' ve aynı anda yeni bir taşı oyuna sokar' : ''}.`));
       }
@@ -330,6 +378,20 @@ class Lesson {
         head ||= y('Rakip taş kaybediyor', road.lost.every((t) => t === 'p') ? 'Piyon gidiyor' : 'Taş gidiyor');
         body.push(this.say(`${sanOf(r)} ile başlayan yolda ${y('rakip ', '')}${losing(road, this.you)} ${y('kaybeder', 'kaybedersin')}.`));
       }
+      if (!body.length && this.fall().drop <= HABIT && wentHome(this.step)) {
+        head ||= 'Geri giden taş';
+        body.push(this.say(`${y('Rakip ', '')}${tr.piece(this.step.move.piece.t, 'acc', this.you ? 'yours' : 'theirs')} başladığı kareye geri ${y('götürdü', 'götürdün')}; bu bir hamle kaybı.`));
+      }
+      if (!body.length && this.fall().drop <= HABIT && rimKnight(this.step)) {
+        const n = this.after.attacks(this.step.move.to).length;
+        body.push(this.say(`Kenardaki at az kare görür: ${tr.from(sq(this.step.move.to))} yalnız ${tr.count(n)} kareye bakar, ortadaki bir at sekiz kareye.`));
+      }
+      if (!body.length && strayed(this.step, this.best[0])) body.push(this.say(`Piyon finalinde şah ortada güçlüdür; ${sanOf(this.step)} ${y('rakibin şahını', 'şahını')} ortadan uzaklaştırdı.`));
+      const plain = body.length ? null : plainFact(v, reply, this.step);
+      if (plain) { if (plain.motif && motif === 'position') motif = plain.motif; body.push(plain.say); }
+      const near = body.length ? null : nearlyQueen(this.after, foe);
+      if (near) { motif = 'promotion'; body.push(this.say(`${v.at(this.after, near.pawn, 'gen')} vezir çıkmasına ${tr.count(near.left)} adım kaldı ve önü boş.`)); }
+      if (!body.length && r.after.checked()) body.push(this.say(`${sanOf(r)} şah çeker${then ? `, ardından ${sanOf(then)} gelir` : ''}.`));
       if (!body.length) body.push(this.say(`${y('Senin en iyi cevabın', 'Rakibin en iyi cevabı')} ${sanOf(r)}.`));
     }
     const s0 = standing(p.before), s1 = standing(p.after), me = this.you ? 1 : 0;
@@ -364,7 +426,7 @@ class Lesson {
     const y = this.y.bind(this);
     const b = best[0]!;
     const m = sanOf(b), to = b.move.to;
-    const pack = (text: string): Coach['better'] => ({ ...this.say(text), uci: uciOf(b.move), san: b.before.san(b.move) });
+    const pack = (text: string, ready?: Say): Coach['better'] => ({ ...(ready ?? this.say(text)), uci: uciOf(b.move), san: b.before.san(b.move) });
     // Already said in the main text.
     if (motif === 'freeCapture' || motif === 'missedWin' || motif === 'missedMate') return undefined;
     const mate = mateFor(this.bestLine!.score, side);
@@ -397,6 +459,8 @@ class Lesson {
     }
     if (caught && !back && before.gain(b.move) > 0) return pack(`${m} ile ${v.at(before, caught, 'acc')} ${y('almalıydı', 'almalıydın')}.`);
     const stands = !caught && holds(best, to, b.after.board[to]!, 2) && !b.after.exchange(to);
+    const reason = reasonFor(v, best, 'would', prev);
+    if (reason) return pack(reason.say.text, reason.say);
     const fork = stands ? forkBy(b.after, to) : null;
     if (fork) return pack(`${m} hem ${v.man(b.after, fork.prey[0]!, 'dat')} hem ${v.man(b.after, fork.prey[1]!, 'dat')} saldırıyordu.`);
     if (castles(b)) return pack(`${m} ile ${y('rakibin şahı', 'şahın')} güvene geçiyordu.`);

@@ -55,6 +55,11 @@ export function netOf(line: readonly Played[], side: Color): Net {
   return { value: taken + up(made) - up(theirs), taken, won, lost, made, theirs };
 }
 
+/** Everything on the board, in pawns, from one side's view. */
+export function balance(pos: Pos, side: Color): number {
+  return pos.board.reduce((sum, p) => sum + (p && p.t !== 'k' ? (p.c === side ? VALUE[p.t] : -VALUE[p.t]) : 0), 0);
+}
+
 /** Nobody to move can win material at once, nobody stands in check, and the line itself is not in the middle of an exchange. */
 export function quiet(pos: Pos, next?: Move): boolean {
   return !pos.checked() && !next?.captured && !next?.promo && !pos.bestCapture();
@@ -263,6 +268,9 @@ export function whyLoose(pos: Pos, m: Move): { why: Why; guard?: Man } {
 const KEY_BY = 2;
 /** An exchange that goes on longer than this belongs to another story. */
 const SETTLES_IN = 4;
+/** And whatever is not over by then came too late to be what the first move was about. */
+const SOON = 6;
+const FAR = 10;
 /**
  * This exchange is over: nobody takes back next, and the losing side cannot win half of it back at once.
  * Loose pawns elsewhere on the board do not matter, unlike in `quiet`.
@@ -289,16 +297,18 @@ export function tacticIn(steps: readonly Played[], prior?: Played): Tactic | nul
     const at = (i: number) => netOf([...from, ...steps.slice(0, i + 1)], side);
     let end = falls;
     while (end < steps.length && end <= falls + SETTLES_IN && !over(steps, end, other(side), Math.max(1, at(end).taken))) end++;
-    if (end >= steps.length || end > falls + SETTLES_IN) continue;
+    if (end >= steps.length || end > falls + SETTLES_IN || end > SOON) continue;
     const first = at(end);
     if (first.taken < 1 || first.theirs.length) continue;
     // Something may come back over the next moves; that belongs to the price. If more than half does, it was no win.
-    let net = first, stays = true;
+    let net = first, stays = true, borne = false;
     for (let i = end + 1; i < steps.length; i++) {
       if (steps[i]!.move.captured || steps[i + 1]?.move.captured) continue;
       const later = at(i);
-      if (later.taken < Math.max(1, first.taken * 0.5)) stays = false;
-      if (i <= end + 4 && later.taken < net.taken && !later.theirs.length) net = later;
+      // Far down the line other things have happened too; there it only must not have turned round, if an earlier calm moment bore it out.
+      if (later.taken < (i < FAR || !borne ? Math.max(1, first.taken * 0.5) : 1)) stays = false;
+      borne = true;
+      if (i <= Math.min(end + 4, SOON + 1) && later.taken < net.taken && !later.theirs.length) net = later;
     }
     if (!stays) continue;
     const hit = steps[falls]!.move.captured!;
@@ -307,8 +317,8 @@ export function tacticIn(steps: readonly Played[], prior?: Played): Tactic | nul
     if (!net.won.some((t) => kindOf(t) === kindOf(hit.t))) continue;
     const found = named(steps, falls, prior);
     if (!found) continue;
-    // A capture on the spot speaks for itself, unless a clearly dearer piece falls next.
-    if (!best || (best.kind === 'take' && found.kind === 'take' ? VALUE[found.prey.piece.t] > VALUE[best.prey.piece.t] + 1 : net.taken > best.net.taken)) best = { ...found, net, first: first.taken, plies: end + 1, given: netOf(steps.slice(0, end + 1), side).lost };
+    // A capture on the spot speaks for itself, unless a clearly dearer piece falls next; what falls first is never cheaper.
+    if (!best || (best.kind === 'take' && found.kind === 'take' ? VALUE[found.prey.piece.t] > VALUE[best.prey.piece.t] + 1 : net.taken > best.net.taken && VALUE[found.prey.piece.t] >= VALUE[best.prey.piece.t])) best = { ...found, net, first: first.taken, plies: end + 1, given: netOf(steps.slice(0, end + 1), side).lost };
   }
   return best;
 }

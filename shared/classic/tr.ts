@@ -41,11 +41,11 @@ const PIECE: Record<PieceType, Record<Whose, Record<Case, string>>> = {
   },
 };
 export const piece = (t: PieceType, c: Case = 'nom', whose: Whose = 'bare'): string => PIECE[t][whose][c];
-/** First letter up; moves and squares keep their own spelling. */
 /** "too", in harmony with the word before it: atını da, vezirini de. */
 export const too = (word: string): string => (/[aıou][^aeıioöuü]*$/.test(word) ? 'da' : 'de');
 /** Both of a kind, as an object: "vezirleri değiştirmek". */
 export const pair = (t: PieceType): string => ({ k: 'şahları', q: 'vezirleri', r: 'kaleleri', b: 'filleri', n: 'atları', p: 'piyonları' })[t];
+/** First letter up; moves and squares keep their own spelling. */
 export const cap = (s: string): string => (/^(\[\[|[a-h][1-8])/.test(s) ? s : s.charAt(0).toLocaleUpperCase('tr') + s.slice(1));
 
 /** e5'te, f7'de */

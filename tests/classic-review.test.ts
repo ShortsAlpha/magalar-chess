@@ -283,6 +283,20 @@ describe('where an earlier coach was wrong', () => {
     ['d5 shuts the line', /b7'deki filinin yolunu kapatıyordu/, null],
     ['queen trade on e7', /vezirini kaybedersin.*vezirleri değiştirmek/, /koruyordu/],
     ['d5 with the king at home', null, /önünü açtın|önü açıldı/],
+    ['a pawn for nothing, 10…Bf5', /\[\[Qxd5\]\] ile d5'teki piyonunu bedavaya alır/, /kaybedersin/],
+    ['queen lets go of d4, 15.Qh6', /\[\[Qxd4\]\] d4'teki piyonunu alır ve hem g1'deki kalene hem a1'deki kalene saldırır/, /en iyi cevabı/],
+    ['mate in the air, 19…Rhc8', /\[\[Qg4\]\] mat tehdit eder: sırada \[\[Qxg7\+\]\] var, sonraki hamle de mat/, /en iyi cevabı/],
+    ['uncovered rook, 16…Nf6', /\[\[Nb4\]\] ile at yoldan çekilir; rakibin d1'deki kalesi d8'deki vezirine saldırır/, null],
+    ['knight on c7, 10.Nc7+', /c7'deki atına saldırır/, /at kazandın/],
+    ['hanging bishop, 30.Re1', /\[\[Qxc7\]\] ile c7'deki filini bedavaya alır.*Filini kaybedersin/, /b5'teki piyon/],
+    ['a long exchange, 8…g6', null, /kaybedersin/],
+    ['king steps out of the square, 38…Kh7', /şahını ortadan uzaklaştırdı/, null],
+    ['a rim knight and a big fall, 5…Na6', null, /Kenardaki at/],
+    ['a retreat that was needed, 13.Bc1', null, /hamle kaybı/],
+    ['a threat that is taken back, 23.Be2', null, /mat tehdit/],
+    ['rook for rook with a check first, 33…Rxe3', null, /kaleni alır/],
+    ['a queen that is won back, 15…Bxd3', null, /bedavaya/],
+    ['knight for knight, 17.Qb4', /kendi atını senin atınla değiştirir/, null],
   ])('%s: says what is true and not what is not', async (name, says, never) => {
     const t = text((await coachOn(name)).coach);
     if (says) expect(t).toMatch(says);

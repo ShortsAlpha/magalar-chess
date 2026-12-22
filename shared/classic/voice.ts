@@ -1,5 +1,5 @@
 import { chanceFor, mateFor } from './maths';
-import { forkBy, netOf, quiet, targets, type Man, type Net, type Tactic } from './motifs';
+import { balance, forkBy, netOf, quiet, targets, type Man, type Net, type Tactic } from './motifs';
 import { other, sq, uciOf, type Piece, type Played, type Pos } from './pos';
 import * as tr from './tr';
 import type { Color, EngineLine, PieceType, Square, Uci } from './types';
@@ -117,7 +117,7 @@ export function tell(v: Voice, t: Tactic, steps: readonly Played[], tense: Tense
       const takes = you ? w('alırsın', 'alabilirdin', 'alıyorsun') : w('alır', 'alabilirdi', 'alıyor');
       if (t.why === 'pinnedGuard') return { head: 'Koruyan taş açmazda', text: `${lead} ile ${it('acc')} ${takes}; ${guard(key.after, 'nom')} şahına bağlı olduğu için geri ${w('alamaz', 'alamazdı', 'alamıyor')}.` };
       if (t.given.length) return { head: `${name} hedefte`, text: `${lead} ile ${it('acc')} ${takes}; karşılığında ${pieces(t.given, 'nom', 'bare', true)} ${w('gider', 'giderdi', 'gidiyor')}.` };
-      if (t.why === 'free' || t.why === 'cheaper') return { head: `Korumasız ${tr.piece(t.prey.piece.t)}`, text: `${lead} ile ${it('acc')} bedavaya ${takes}.` };
+      if (t.why === 'free') return { head: `Korumasız ${tr.piece(t.prey.piece.t)}`, text: `${lead} ile ${it('acc')} bedavaya ${takes}.` };
       return { head: `${name} yeterince korunmuyor`, text: `${lead} ile ${it('acc')} ${takes}; ${cell} koruyanlar ${w('yetmez', 'yetmezdi', 'yetmiyor')}.` };
     }
   }
@@ -171,6 +171,9 @@ export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color
   if (!steps.length) return undefined;
   const mated = steps.at(-1)!.after.mated();
   let to = mated ? steps.length : Math.min(steps.length, Math.max(plies, 5));
+  const count = (n: number) => netOf([...prior, ...steps.slice(0, n)], side).taken;
+  // The line has made its point: a second piece that falls right after it would only blur the first.
+  if (!mated && plies > 0 && plies < to) for (let n = plies; n <= to; n++) if (Math.abs(count(n) - count(plies)) >= 2) { to = Math.max(plies, n - 1); break; }
   // Not in the middle of an exchange, if a calm moment is near.
   if (!mated && !quiet(steps[to - 1]!.after, steps[to]?.move)) for (let i = to + 1; i <= Math.min(steps.length, to + 4); i++) if (quiet(steps[i - 1]!.after, steps[i]?.move)) { to = i; break; }
   const shown = steps.slice(0, to);
@@ -182,13 +185,22 @@ export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color
   else if (!mated) {
     // Told from the reader's side: "you lost a rook" says more than "the opponent won a rook".
     const last = shown.at(-1)!.after;
+    const calm = quiet(last, steps[to]?.move) && (last.pass().bestCapture()?.gain ?? 0) < 2;
+    // What the engine sees come back a little later was never won.
+    const still = steps.flatMap((s, i) => (i >= to && !s.move.captured && !steps[i + 1]?.move.captured && !s.after.checked() ? [count(i + 1)] : []));
+    const sum = count(to), lasts = still.every((n) => Math.sign(sum) * n >= Math.abs(sum) * 0.6);
     // Nothing may hang for either side, or the sum changes with the next move.
-    const net = quiet(last, steps[to]?.move) && (last.pass().bestCapture()?.gain ?? 0) < 2 ? netOf([...prior, ...shown], mine ? side : other(side)) : null;
+    const net = calm && lasts ? netOf([...prior, ...shown], mine ? side : other(side)) : null;
     const said = !net ? [] : [
       net.taken >= 1 ? `${winning(net)} kazandın` : net.taken <= -1 ? `${losing(net, true)} kaybettin` : '',
       net.made.length ? `${tr.piece(net.made[0]!)} çıktın` : '', net.theirs.length ? `rakip ${tr.piece(net.theirs[0]!)} çıktı` : '',
     ].filter(Boolean);
-    end = `Sonuç: ${[...said, NOW[standing(mine ? w : 100 - w)]![1]].join('; ')}.`;
+    const reader = mine ? side : other(side), stands = standing(mine ? w : 100 - w), now = NOW[stands]![1];
+    // More pieces and no better, or fewer and better all the same: say so, or the line looks like a mistake.
+    const more = last.checked() || last.stalemated() ? 0 : balance(last, reader);
+    const risk = (c: Color) => ((last.turn === c ? last.pass() : last).bestCapture()?.gain ?? 0);
+    const odd = more >= 3 && stands <= 3 && more - risk(reader) >= 2 ? 'taşça öndesin ama ' : more <= -3 && stands >= 3 && more + risk(other(reader)) <= -2 ? 'taşça geridesin ama ' : '';
+    end = `Sonuç: ${[...said, `${odd}${now}`].join('; ')}.`;
   }
   return {
     startFen: start.fen(), end,
