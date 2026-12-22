@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { TargetedKeyboardEvent, TargetedPointerEvent } from 'preact';
 import type { BoardArrow, BoardMark, BoardMove, BoardProps, Color, PieceType, PromotionType, Square } from '@shared/classic/types';
 import { piece as pieceName } from '@shared/classic/tr';
+import { castles, rights } from './castle';
 import { ClassMark } from './marks';
 import { follow, readFen, type Men } from './men';
 import { PieceSvg } from './pieces';
@@ -17,7 +18,7 @@ const squareAt = (x: number, y: number, turned: boolean): Square | null =>
 const ALL = Array.from({ length: 64 }, (_, i) => `${FILES[i % 8]}${8 - (i >> 3)}` as Square);
 
 /** Where a piece could ever go, for premoves: blockers do not count, they may be gone by then. */
-function reach(s: Square, t: PieceType, c: Color): Square[] {
+function reach(s: Square, t: PieceType, c: Color, fen: string): Square[] {
   const a = xy(s, false);
   return ALL.filter((q) => {
     const b = xy(q, false), dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
@@ -28,7 +29,7 @@ function reach(s: Square, t: PieceType, c: Color): Square[] {
       case 'b': return dx === dy;
       case 'r': return !dx || !dy;
       case 'q': return dx === dy || !dx || !dy;
-      case 'k': return Math.max(dx, dy) === 1 || (!dy && dx === 2 && a.x === 4 && a.y === (c === 'w' ? 7 : 0));
+      case 'k': return Math.max(dx, dy) === 1 || rights(fen, c).includes(q);
       case 'p': return (up === 1 && dx <= 1) || (up === 2 && !dx && a.y === (c === 'w' ? 6 : 1));
     }
   });
@@ -77,13 +78,20 @@ export function Board(props: BoardProps) {
   const targets = (s: Square): Square[] => {
     if (legal?.size) return legal.get(s) ?? [];
     const m = at.get(s);
-    return waiting && m?.c === orientation ? reach(s, m.t, m.c) : [];
+    return waiting && m?.c === orientation ? reach(s, m.t, m.c, fen) : [];
   };
   const holds = (s: Square) => (legal?.size ? legal.has(s) : waiting && at.get(s)?.c === orientation);
   const options = picked ? targets(picked) : [];
+  const rok = picked ? castles(picked, options, at) : [];
+  /** The square a man really goes to when let go on `to`: a king dropped on his own rook castles. */
+  const aim = (from: Square, to: Square): Square | null => {
+    const all = targets(from);
+    return all.includes(to) ? to : castles(from, all, at).find((c) => c.onto && c.rook === to)?.to ?? null;
+  };
 
-  function commit(from: Square, to: Square): boolean {
-    if (!targets(from).includes(to)) return false;
+  function commit(from: Square, onto: Square): boolean {
+    const to = aim(from, onto);
+    if (!to) return false;
     setPicked(null);
     if (waiting) { onPremove?.({ from, to }); return true; }
     const m = at.get(from);
@@ -130,7 +138,7 @@ export function Board(props: BoardProps) {
       // Under a finger the piece grows and rises, or nobody could see where it lands.
       el.style.transform = `translate(${x - cell / 2}px, ${y - cell / 2 - (d.touch ? cell * 0.75 : 0)}px) scale(${d.touch ? 1.55 : 1.12})`;
     }
-    setOver(square && square !== d.square && targets(d.square).includes(square) ? square : null);
+    setOver(square && square !== d.square && aim(d.square, square) ? square : null);
   }
   function up(e: TargetedPointerEvent<HTMLDivElement>): void {
     const pen = drawing.current;
@@ -147,8 +155,9 @@ export function Board(props: BoardProps) {
     const el = node(d.id);
     const rest = () => { if (el) { el.classList.remove('elde'); el.style.transform = spot(d.square); } };
     if (!d.moved) { if (d.was) setPicked(null); return; }
-    const { square } = place(e);
-    if (e.type === 'pointerup' && square && square !== d.square && targets(d.square).includes(square)) {
+    const on = place(e).square;
+    const square = on && on !== d.square ? aim(d.square, on) : null;
+    if (e.type === 'pointerup' && square) {
       const promo = !waiting && at.get(d.square)?.t === 'p' && /[18]/.test(square[1]!);
       if (!waiting && !promo) dropped.current = square;
       el?.classList.remove('elde');
@@ -192,7 +201,7 @@ export function Board(props: BoardProps) {
     e.preventDefault();
     e.stopPropagation();
   }
-  const spoken = cursor ? `${cursor}${at.has(cursor) ? `, ${at.get(cursor)!.c === 'w' ? 'beyaz' : 'siyah'} ${pieceName(at.get(cursor)!.t)}` : ', boş'}${picked === cursor ? ', seçili' : options.includes(cursor) ? ', buraya oynanabilir' : ''}` : '';
+  const spoken = cursor ? `${cursor}${at.has(cursor) ? `, ${at.get(cursor)!.c === 'w' ? 'beyaz' : 'siyah'} ${pieceName(at.get(cursor)!.t)}` : ', boş'}${picked === cursor ? ', seçili' : rok.some((c) => c.to === cursor || (c.onto && c.rook === cursor)) ? ', rok' : options.includes(cursor) ? ', buraya oynanabilir' : ''}` : '';
 
   // ---- drawing ----
 
@@ -214,7 +223,9 @@ export function Board(props: BoardProps) {
         {check && <i class="kt-kare sah" style={cellStyle(check)} />}
         {picked && <i class="kt-kare secili" style={cellStyle(picked)} />}
         {over && <i class="kt-kare ustunde" style={cellStyle(over)} />}
-        {options.map((s) => <i key={s} class={`kt-kare ${at.has(s) ? 'alir' : 'gider'}`} style={cellStyle(s)} />)}
+        {options.map((s) => (rok.some((c) => c.to === s) && !at.has(s) ? null : <i key={s} class={`kt-kare ${at.has(s) ? 'alir' : 'gider'}`} style={cellStyle(s)} />))}
+        {rok.map((c) => !at.has(c.to) && <i key={`r${c.to}`} class="kt-kare rok" style={cellStyle(c.to)}><PieceSvg c={at.get(picked!)!.c} t="r" /></i>)}
+        {rok.map((c) => c.onto && <i key={`r${c.rook}`} class="kt-kare rok-kale" style={cellStyle(c.rook)} />)}
         {coordinates && size > 0 && <Coordinates turned={turned} />}
 
         {men.current.gone.map((m) => <span key={`g${m.id}`} class={`kt-tas giden${animate ? '' : ' hemen'}`} style={cellStyle(m.square)}><PieceSvg c={m.c} t={m.t} /></span>)}

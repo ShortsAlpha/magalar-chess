@@ -41,6 +41,10 @@
 .kt-kare.sah { background: radial-gradient(circle, rgb(214 32 16 / 0.92) 12%, rgb(214 32 16 / 0.55) 48%, transparent 74%); }
 .kt-kare.gider::after { content: ''; position: absolute; inset: 35%; border-radius: 50%; background: rgb(10 62 47 / 0.5); }
 .kt-kare.alir { background: radial-gradient(circle, transparent 60%, rgb(10 62 47 / 0.55) 62%); }
+/* Castling: a small rook on the king's square, and a ring around the rook he may be dropped on. */
+.kt-kare.rok::before { content: ''; position: absolute; inset: 21%; border-radius: 50%; background: rgb(255 250 235 / 0.82); box-shadow: 0 0 0 max(2px, 0.25vmin) rgb(10 62 47 / 0.75); }
+.kt-kare.rok .kt-sekil { position: absolute; inset: 27%; width: 46%; height: 46%; }
+.kt-kare.rok-kale { box-shadow: inset 0 0 0 max(3px, 0.35vmin) rgb(10 62 47 / 0.6); }
 .kt-kare.ustunde { box-shadow: inset 0 0 0 max(3px, 0.35vmin) rgb(255 250 235 / 0.9); }
 .kt-kare.imlec { z-index: 4; box-shadow: inset 0 0 0 4px var(--pirinc), inset 0 0 0 6px rgb(30 15 6 / 0.85); }
 .kt-kare.isaret { box-shadow: inset 0 0 0 max(3px, 0.4vmin) var(--ton); }
