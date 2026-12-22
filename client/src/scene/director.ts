@@ -4,11 +4,12 @@ import { COOP } from '@shared';
 import type { Actor } from './actors';
 import type { BoardModel } from './board';
 import type { CameraRig } from './camera';
+import type { Drinks } from './drinks';
 import { Mark, nearestCell, Sprite } from './fx';
-import { routeOf, Walk } from './route';
 import type { Chips, Particles } from './fx';
+import { routeOf, Walk } from './route';
 import { paintOf } from './palette';
-import type { OkeyTile, TeaSet, Teapot } from './props';
+import type { OkeyTile, Teapot } from './props';
 import { ease } from './timeline';
 import type { Track } from './timeline';
 import type { Beat } from './types';
@@ -28,7 +29,7 @@ export interface Stage {
   checks: ShownCheck[];
   chips: Chips;
   particles: Particles;
-  tea: TeaSet;
+  tea: Drinks;
   pot: Teapot;
   tile: OkeyTile;
   rig: CameraRig;
@@ -489,7 +490,7 @@ class Script {
       case 'draw':
         track.cue(this.c, () => {
           s.beat('draw', undefined, 0.3);
-          if (e.seat < s.tea.count) this.sparks(s.tea.x[e.seat]!, 1.4, s.tea.z[e.seat]!, 7, GOLD, 0.9);
+          if (e.seat < s.tea.count) this.sparks(s.tea.x[e.seat]!, s.tea.height(e.seat) + 0.3, s.tea.z[e.seat]!, 7, GOLD, 0.9);
         });
         return;
       case 'phase':

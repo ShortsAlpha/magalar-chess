@@ -3,12 +3,13 @@ import {
 } from 'three';
 import type { Texture, WebGLRenderTarget } from 'three';
 import { COOP, dirAngle, MODES, REALTIME, SECRET } from '@shared';
-import type { CellId, GameEvent, GameView, Owner, Piece, Seat } from '@shared';
+import type { CellId, DrinkKind, GameEvent, GameView, Owner, Piece, Seat } from '@shared';
 import { Actor, PieceLayer } from './actors';
 import { BoardModel, cellSpares, FELT_Y } from './board';
 import { CameraRig } from './camera';
 import { compile } from './director';
 import type { BombActor, ShownCheck, Stage } from './director';
+import { Drinks } from './drinks';
 import { Arrows, Chips, Mark, Marks, nearestCell, Particles, Sprite, Sprites } from './fx';
 import { routeOf } from './route';
 import { idleView } from './idle';
@@ -16,7 +17,7 @@ import { listen } from './input';
 import { RoomReflections, surfaceUniforms } from './materials';
 import type { Uniforms } from './materials';
 import { BRASS, IVORY, paintOf } from './palette';
-import { Bombs, lamp, OkeyTile, Steam, TeaSet, Teapot } from './props';
+import { Bombs, lamp, OkeyTile, Steam, Teapot } from './props';
 import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures';
 import { Track } from './timeline';
 import type { Beat, Insets, SceneStats, Selection, TableScene } from './types';
@@ -64,7 +65,7 @@ export class Table implements TableScene, Stage {
   checks: ShownCheck[] = [];
   readonly chips: Chips;
   readonly particles = new Particles(700);
-  readonly tea: TeaSet;
+  readonly tea: Drinks;
   readonly pot: Teapot;
   readonly tile = new OkeyTile();
   readonly rig = new CameraRig();
@@ -129,6 +130,8 @@ export class Table implements TableScene, Stage {
   private readonly tapCbs: ((c: CellId | null) => void)[] = [];
   private readonly hoverCbs: ((c: CellId | null) => void)[] = [];
   private readonly beatCbs: ((b: Beat) => void)[] = [];
+  private readonly drinkCbs: (() => void)[] = [];
+  private drinks: Partial<Record<Seat, DrinkKind>> = {};
 
   private last = 0;
   private lastDraw = 0;
@@ -174,7 +177,7 @@ export class Table implements TableScene, Stage {
     this.sprites = new Sprites(this.uniforms, digits, 900);
     this.chips = new Chips(520, this.uniforms);
     this.ribbons = new Arrows(this.uniforms);
-    this.tea = new TeaSet(this.uniforms);
+    this.tea = new Drinks(this.uniforms);
     this.pot = new Teapot(this.uniforms);
     this.spares = cellSpares(this.uniforms);
     this.steam = new Steam(this.uniforms, 7);
@@ -220,6 +223,10 @@ export class Table implements TableScene, Stage {
       tap: (x, y, touch) => {
         if (this.attract || !this.ready) return;
         const cell = this.pick(x, y, touch);
+        if (cell === null && this.onMyDrink(x, y, touch)) {
+          for (const cb of this.drinkCbs) cb();
+          return;
+        }
         for (const cb of this.tapCbs) cb(cell);
       },
       hover: (x, y) => {
@@ -266,7 +273,7 @@ export class Table implements TableScene, Stage {
     this.marks?.dispose();
     for (const x of [this.pieces, this.sprites, this.chips, this.ribbons, this.tea, this.pot, this.tile, this.bombMeshes, this.steam,
       this.lamp, this.reflections, this.key, this.depths, this.spares, ...this.retired, ...this.textures]) x?.dispose();
-    this.tapCbs.length = this.hoverCbs.length = this.beatCbs.length = 0;
+    this.tapCbs.length = this.hoverCbs.length = this.beatCbs.length = this.drinkCbs.length = 0;
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }
@@ -323,6 +330,7 @@ export class Table implements TableScene, Stage {
 
     // One part after the other goes through a picture nobody sees: that uploads its buffers and textures.
     this.compose(0, true);
+    this.tea.rehearse();
     for (const part of [...scene.children]) {
       const others = scene.children.filter((x) => x !== part && x.visible && !('isLight' in x));
       if ('isLight' in part || !part.visible) continue;
@@ -382,7 +390,7 @@ export class Table implements TableScene, Stage {
 
   private layTable(): void {
     if (!this.view || !this.root) return;
-    this.tea.place(this.board, this.view.seats.map((s) => s.angle), this.root.clientHeight > this.root.clientWidth);
+    this.tea.place(this.board, this.view.seats.map((s) => s.angle), this.root.clientHeight > this.root.clientWidth, this.rig.seatAngle);
   }
 
   /** The parts of a quality level that change the shader programs. */
@@ -499,6 +507,27 @@ export class Table implements TableScene, Stage {
   onTap(cb: (cell: CellId | null) => void): void { this.tapCbs.push(cb); }
   onHover(cb: (cell: CellId | null) => void): void { this.hoverCbs.push(cb); }
   onBeat(cb: (beat: Beat) => void): void { this.beatCbs.push(cb); }
+  onDrinkTap(cb: () => void): void { this.drinkCbs.push(cb); }
+
+  setDrinks(drinks: Partial<Record<Seat, DrinkKind>>): void {
+    this.drinks = { ...drinks };
+    this.serve(this.ready && !this.attract);
+  }
+
+  /** Behind login and lobby some of the glasses are coffee cups. */
+  private serve(fresh: boolean): void {
+    for (let i = 0; i < 6; i++) this.tea.serve(i, this.attract ? (i % 3 === 1 ? 'kahve' : 'cay') : this.drinks[i] ?? 'cay', fresh);
+    this.invalid = true;
+  }
+
+  sip(seat: Seat): void {
+    if (!this.attract) this.tea.sip(seat);
+  }
+
+  turnCups(seats: Seat[]): void {
+    this.tea.turn(seats);
+    this.invalid = true;
+  }
 
   toScreen(cell: CellId): { x: number; y: number } {
     return this.rig.project(this.board?.x[cell] ?? 0, 0, this.board?.z[cell] ?? 0);
@@ -506,6 +535,7 @@ export class Table implements TableScene, Stage {
 
   setReducedMotion(on: boolean): void {
     this.calm = this.rig.calm = on;
+    this.tea.calm = on;
     this.particles.enabled = this.chips.enabled = !on;
     if (on) {
       this.particles.clear();
@@ -590,6 +620,7 @@ export class Table implements TableScene, Stage {
     this.view = view;
     this.realtime = MODES[view.config.mode].tempo === 'realtime';
     this.tea.fill();
+    this.serve(false);
     this.layTable();
     this.pot.group.scale.setScalar(Math.min(1.45, Math.max(1, this.board.roomAt(view.potCells) / 0.66)));
     this.fuses.clear();
@@ -659,6 +690,7 @@ export class Table implements TableScene, Stage {
 
     this.board.settle(view.holes, view.cracked, skipBusy);
     for (const s of view.seats) if (s.seat < this.tea.count) this.tea.closed[s.seat] = s.alive ? 0 : 1;
+    if (view.phase !== 'over') this.tea.upright();
     this.pot.group.visible = view.config.mode === 'caydanlik' && view.potHp > 0;
     this.pot.damage = view.potMaxHp > 0 ? 1 - view.potHp / view.potMaxHp : 0;
     this.renderer.shadowMap.needsUpdate = true;
@@ -706,6 +738,7 @@ export class Table implements TableScene, Stage {
     this.key.shadow.camera.far = h * 2;
     this.key.shadow.camera.updateProjectionMatrix();
     this.pieces.viewAngle = v;
+    this.layTable();
     this.lamp.group.position.set(Math.cos(v + Math.PI) * 4, 5.6, Math.sin(v + Math.PI) * 4);
     this.renderer.shadowMap.needsUpdate = true;
   }
@@ -713,13 +746,28 @@ export class Table implements TableScene, Stage {
   // ---- picking ----
 
   private updateHover(): void {
-    const cell = this.hoverX < 0 || this.attract || !this.ready ? null : this.pick(this.hoverX, this.hoverY, false);
+    const over = this.hoverX >= 0 && !this.attract && this.ready;
+    const cell = over ? this.pick(this.hoverX, this.hoverY, false) : null;
+    this.renderer.domElement.style.cursor = cell !== null || (over && this.onMyDrink(this.hoverX, this.hoverY, false)) ? 'pointer' : '';
     const n = cell ?? -1;
     if (n === this.hovered) return;
     this.hovered = n;
     this.invalid = true;
-    this.renderer.domElement.style.cursor = cell === null ? '' : 'pointer';
     for (const cb of this.hoverCbs) cb(cell);
+  }
+
+  /** A bit generous for a fingertip; the caller has made sure that no cell is meant. */
+  private onMyDrink(x: number, y: number, touch: boolean): boolean {
+    const i = this.mySeat;
+    if (i === null || i >= this.tea.count) return false;
+    const { tea, rig } = this;
+    const foot = rig.project(tea.x[i]!, FELT_Y, tea.z[i]!);
+    const top = rig.project(tea.x[i]!, tea.height(i), tea.z[i]!);
+    const dx = top.x - foot.x;
+    const dy = top.y - foot.y;
+    const k = Math.min(1, Math.max(0, ((x - foot.x) * dx + (y - foot.y) * dy) / Math.max(1, dx * dx + dy * dy)));
+    const reach = Math.max(touch ? 26 : 14, 0.66 / rig.unitsPerPixel());
+    return Math.hypot(x - foot.x - dx * k, y - foot.y - dy * k) < reach;
   }
 
   /** Where the newest view has a piece; an animation may still show it elsewhere. */
@@ -908,7 +956,7 @@ export class Table implements TableScene, Stage {
       if (a.cool > 0 || a.pop > 0) active = true;
     });
     if (this.board.moving || this.chips.active || this.particles.active || this.stamps.length || this.flashes.length) active = true;
-    if (this.pot.shake > 0 || this.pot.hurt > 0) active = true;
+    if (this.pot.shake > 0 || this.pot.hurt > 0 || this.tea.moving) active = true;
     return active || flying;
   }
 
@@ -1030,7 +1078,9 @@ export class Table implements TableScene, Stage {
       const mine = view.turn === null ? s.alive : view.turn === i;
       tea.glow[i]! += ((mine ? 1 : 0.15) - tea.glow[i]!) * k;
       tea.wobble[i] = !this.calm && left !== null && left > 0 && left < 4000 && !s.ready ? 0.7 : 0;
-      this.steam.set(i, tea.x[i]!, tea.surfaceY(i) + 0.35, tea.z[i]!, s.alive ? 0.35 + 0.65 * tea.level[i]! : 0);
+      const from = tea.steamAt(i);
+      const hot = s.alive && tea.warm(i) ? (0.35 + 0.65 * tea.level[i]!) * (tea.kindOf(i) === 'kahve' ? 0.7 : 1) : 0;
+      this.steam.set(i, from.x, from.y, from.z, hot);
     }
     for (let i = tea.count; i < 6; i++) this.steam.set(i, 0, -50, 0, 0);
     if (this.pot.group.visible) {
@@ -1063,7 +1113,7 @@ export class Table implements TableScene, Stage {
         m.push(Mark.Pool, x, FELT_Y + 0.012, z, 1.75, paintOf(i).light, on, 1, 1.75);
         m.push(Mark.Pool, x, FELT_Y + 0.013, z, 1.1, paintOf(i).light, on * 0.35, 1, 1.1);
       }
-      m.push(Mark.Pool, tea.x[i]!, FELT_Y + 0.014, tea.z[i]!, 1.25, TEA_GLOW, 0.55 * tea.level[i]!, 1, 1.25);
+      m.push(Mark.Pool, tea.x[i]!, FELT_Y + 0.014, tea.z[i]!, 1.25, TEA_GLOW, (tea.kindOf(i) === 'cay' ? 0.55 : 0.22) * tea.level[i]!, 1, 1.25);
     }
 
     const hill = this.hillOwner === null ? HILL : paintOf(this.hillOwner).light;

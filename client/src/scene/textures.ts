@@ -214,6 +214,67 @@ export function digitAtlas(): Texture {
   return finish(ctx, false);
 }
 
+/** Where the two halves of the painting meet there is nothing but plain porcelain. */
+export const PAINT_PLAIN = 0.5;
+
+/** One repeat of what is painted on the coffee set: the cup in the upper half (lip on top), the saucer below (rim on top). */
+export function porcelainPainting(): Texture {
+  const w = 256;
+  const h = 512;
+  const ctx = canvas(w, h);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  const [cobalt, red, leaf, gold] = ['#1C4790', '#B4281F', '#2B8577', '#B98529'];
+  const line = (y: number, t: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, y, w, t);
+  };
+  const dot = (x: number, y: number, r: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 7);
+    ctx.fill();
+  };
+  const shape = (d: string, color: string, y: number, k: number, flip = 1) => {
+    ctx.save();
+    ctx.translate(w / 2, y);
+    ctx.scale(k * flip, k);
+    ctx.fillStyle = color;
+    ctx.fill(new Path2D(d));
+    ctx.restore();
+  };
+  const petals = 'M0 -50 C7 -36 9 -26 7 -14 C15 -26 21 -40 27 -46 C32 -20 24 12 0 14 C-24 12 -32 -20 -27 -46 C-21 -40 -15 -26 -7 -14 C-9 -26 -7 -36 0 -50 Z';
+  const heart = 'M0 -32 C7 -16 9 -4 0 6 C-9 -4 -7 -16 0 -32 Z';
+  const leaves = 'M2 14 C4 28 5 38 3 50 H-3 C-5 38 -4 28 -2 14 Z M3 44 C22 40 38 22 40 0 C24 8 8 22 3 44 Z';
+  /** Tulips with a small red blossom between them. */
+  const band = (y: number, k: number) => {
+    shape(leaves, leaf, y, k);
+    shape(leaves, leaf, y, k, -1);
+    shape(petals, cobalt, y, k);
+    shape(heart, red, y, k);
+    for (const x of [0, w]) {
+      for (let i = 0; i < 6; i++) dot(x + Math.cos((i / 3) * Math.PI) * 15 * k, y + (Math.sin((i / 3) * Math.PI) * 15 - 6) * k, 9.5 * k, red);
+      dot(x, y - 6 * k, 8 * k, gold);
+    }
+  };
+  // The cup.
+  line(0, 13, gold);
+  line(21, 4, cobalt);
+  band(76, 0.84);
+  line(128, 4, cobalt);
+  for (let i = 0; i < 8; i++) dot((i + 0.5) * (w / 8), 142, 5, gold);
+  // The saucer.
+  line(270, 14, gold);
+  line(292, 4, cobalt);
+  band(344, 0.8);
+  line(393, 4, cobalt);
+  line(404, 3, gold);
+  const t = finish(ctx, true);
+  t.wrapS = RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
 const TILE_INK: Record<TileId, string> = {
   buz: '#1D5FC4', bomba: '#23262D', isinlan: '#0C7F73', kalkan: '#A66A00', cift: '#B51F2E',
   takas: '#0C7F73', ajan: '#23262D', terfi: '#A66A00', cukur: '#5B3420', asir: '#B51F2E',

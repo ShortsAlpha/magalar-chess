@@ -1,25 +1,19 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, DoubleSide,
+  AdditiveBlending, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide,
   DynamicDrawUsage, ExtrudeGeometry, Group, InstancedBufferAttribute, InstancedMesh, LatheGeometry, Matrix4, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, PlaneGeometry, QuadraticBezierCurve3, Quaternion, ShaderMaterial,
   Shape, SphereGeometry, Texture, TorusGeometry, TubeGeometry, Vector2, Vector3,
 } from 'three';
 import type { Material } from 'three';
 import type { TileId } from '@shared';
-import { FELT_Y } from './board';
-import type { BoardModel } from './board';
-import { glassMaterial } from './materials';
 import type { Uniforms } from './materials';
 import { at, loft, merge, tagged } from './pieces';
-import { clearance, reachOf } from './shape';
 import { tileFace } from './textures';
 
 const M = new Matrix4();
 const P = new Vector3();
 const Q = new Quaternion();
 const S = new Vector3();
-const AXIS = new Vector3();
-const Y = new Vector3(0, 1, 0);
 
 class Owned {
   private readonly items: { dispose(): void }[] = [];
@@ -30,195 +24,6 @@ class Owned {
   dispose(): void {
     for (const x of this.items) x.dispose();
   }
-}
-
-// ---- tea ----
-
-/** Inside of the slim-waisted glass: height, radius. */
-const GLASS: readonly [number, number][] = [
-  [0.05, 0.0], [0.055, 0.17], [0.1, 0.245], [0.2, 0.3], [0.32, 0.312], [0.46, 0.285], [0.62, 0.238], [0.74, 0.222], [0.86, 0.228],
-  [1.0, 0.25], [1.16, 0.285], [1.32, 0.33],
-];
-const TEA_TOP = 1.1;
-const TEA_LOW = 0.07;
-
-function glassRadius(y: number): number {
-  for (let i = 1; i < GLASS.length; i++) {
-    const [y1, r1] = GLASS[i]!;
-    if (y > y1) continue;
-    const [y0, r0] = GLASS[i - 1]!;
-    return r0 + ((r1 - r0) * (y - y0)) / Math.max(1e-4, y1 - y0);
-  }
-  return 0.3;
-}
-
-const MAX_SEATS = 6;
-const SIDES = { square: 4, tri: 3, cross: 4, penta: 5 } as const;
-
-/** One glass, saucer and spoon per seat. The tea level is the time left. */
-export class TeaSet {
-  readonly group = new Group();
-  readonly x = new Float32Array(MAX_SEATS);
-  readonly z = new Float32Array(MAX_SEATS);
-  readonly level = new Float32Array(MAX_SEATS).fill(1);
-  /** 1 = the spoon lies across the glass: this seat is done drinking. */
-  readonly closed = new Float32Array(MAX_SEATS);
-  readonly wobble = new Float32Array(MAX_SEATS);
-  readonly glow = new Float32Array(MAX_SEATS);
-  count = 0;
-
-  private readonly own = new Owned();
-  private readonly solid: InstancedMesh[];
-  private readonly spoon: InstancedMesh;
-  private readonly tea: InstancedMesh;
-  private readonly surface: InstancedMesh;
-  private readonly iTea: InstancedBufferAttribute;
-  private readonly yaw = new Float32Array(MAX_SEATS);
-
-  constructor(uniforms: Uniforms) {
-    const { own } = this;
-    const outer = GLASS.map(([y, r]) => new Vector2(r + 0.018, y));
-    const glassGeo = own.add(new LatheGeometry(
-      [new Vector2(0, 0.0), new Vector2(0.2, 0.0), new Vector2(0.215, 0.02), new Vector2(0.2, 0.045), ...outer.slice(2),
-        new Vector2(0.342, 1.335), new Vector2(0.328, 1.335), ...GLASS.slice(2).reverse().map(([y, r]) => new Vector2(r, y))], 36));
-    const porcelain = own.add(new MeshStandardMaterial({ color: '#F6EFE2', roughness: 0.22, envMapIntensity: 1 }));
-    const steel = own.add(new MeshStandardMaterial({ color: '#E8DCC4', roughness: 0.2, metalness: 0.95, envMapIntensity: 1.7 }));
-    const band = own.add(new MeshStandardMaterial({ color: '#C2412A', roughness: 0.3 }));
-    const teaMat = own.add(new MeshStandardMaterial({ color: '#5E1204', roughness: 0.12, envMapIntensity: 0.9 }));
-    const teaVertex = 'attribute vec2 iTea; varying vec2 vTea; varying float vY;';
-    teaMat.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, uniforms);
-      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${teaVertex}`)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTea = iTea; vY = position.y;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vTea; varying float vY;')
-        .replace('#include <color_fragment>', 'if (vY > vTea.x) discard;')
-        .replace('#include <emissivemap_fragment>', /* glsl */`
-float through = saturate(dot(normalize(vViewPosition), normal));
-vec3 amber = mix(vec3(0.90, 0.13, 0.012), vec3(0.34, 0.018, 0.002), through * 0.85);
-totalEmissiveRadiance += amber * (0.34 + 0.55 * vTea.y) * (0.75 + 0.35 * smoothstep(0.0, 0.35, abs(vY - 0.55)));`);
-    };
-    const inst = (g: BufferGeometry, m: Material, shadow = true) => {
-      const mesh = new InstancedMesh(own.add(g), m, MAX_SEATS);
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      mesh.frustumCulled = false;
-      mesh.castShadow = shadow;
-      mesh.receiveShadow = shadow;
-      this.group.add(mesh);
-      return mesh;
-    };
-    const plate = (r: number, y: number) => new Vector2(r, y);
-    const saucer = inst(new LatheGeometry([
-      plate(0, 0.02), plate(0.26, 0.02), plate(0.28, 0.0), plate(0.32, 0.01), plate(0.5, 0.075), plate(0.6, 0.12), plate(0.615, 0.13),
-      plate(0.6, 0.14), plate(0.48, 0.095), plate(0.34, 0.045), plate(0.3, 0.05), plate(0, 0.05),
-    ], 40), porcelain);
-    const stripe = inst(new LatheGeometry([plate(0.5, 0.106), plate(0.545, 0.124), plate(0.55, 0.128)], 40), band, false);
-    this.tea = inst(new LatheGeometry(GLASS.map(([y, r]) => new Vector2(Math.max(0, r - 0.012), y)), 30), teaMat, false);
-    this.iTea = new InstancedBufferAttribute(new Float32Array(MAX_SEATS * 2), 2).setUsage(DynamicDrawUsage);
-    this.tea.geometry.setAttribute('iTea', this.iTea);
-    const top = new CircleGeometry(1, 30).rotateX(-Math.PI / 2);
-    this.surface = inst(top, own.add(new MeshStandardMaterial({
-      color: '#4A0F04', emissive: '#A8300A', emissiveIntensity: 0.55, roughness: 0.05, envMapIntensity: 1.4,
-    })), false);
-    const glass = inst(glassGeo, own.add(glassMaterial()), false);
-    glass.renderOrder = 6;
-    this.spoon = inst(spoonGeometry(), steel);
-    this.solid = [saucer, stripe, glass];
-    this.setCount(0);
-  }
-
-  /** Beside each seat: in the notch between two arms, along the edge of the hexagon, else next to the side. */
-  place(board: BoardModel, angles: readonly number[], upright: boolean): void {
-    angles.forEach((a, i) => {
-      const { kind, size } = board.board;
-      if (kind !== 'hex' && !board.board.cut) {
-        // Along the next side, near the own corner. A phone held upright only has room in front of the own side.
-        const side = upright ? a : a - (2 * Math.PI) / SIDES[kind];
-        const out = reachOf(board.frame, side) + 0.95;
-        const near = size * Math.tan(Math.PI / SIDES[kind]) * (upright ? -0.6 : 0.35);
-        this.x[i] = Math.cos(side) * out - Math.sin(side) * near;
-        this.z[i] = Math.sin(side) * out + Math.cos(side) * near;
-      } else if (kind !== 'hex') {
-        const notch = a - Math.PI / SIDES[kind];
-        let r = reachOf(board.frame, notch);
-        while (r < board.tableRadius - 0.75 && clearance(board.frame, Math.cos(notch) * r, Math.sin(notch) * r) < 0.85) r += 0.05;
-        this.x[i] = Math.cos(notch) * r;
-        this.z[i] = Math.sin(notch) * r;
-      } else {
-        const r = board.board.size + 1.28;
-        const b = a - Math.PI / 3;
-        const n = a - Math.PI / 6;
-        const t = 0.19;
-        this.x[i] = (Math.cos(a) * (1 - t) + Math.cos(b) * t) * r + Math.cos(n) * 0.8;
-        this.z[i] = (Math.sin(a) * (1 - t) + Math.sin(b) * t) * r + Math.sin(n) * 0.8;
-      }
-      this.yaw[i] = -a + 0.5;
-    });
-    this.setCount(angles.length);
-  }
-
-  /** Full glasses, nobody out. */
-  fill(): void {
-    this.level.fill(1);
-    this.closed.fill(0);
-    this.wobble.fill(0);
-    this.glow.fill(0);
-  }
-
-  private setCount(n: number): void {
-    this.count = n;
-    for (const m of [...this.solid, this.spoon, this.tea, this.surface]) m.count = n;
-  }
-
-  surfaceY(i: number): number {
-    return FELT_Y + 0.05 + TEA_LOW + (TEA_TOP - TEA_LOW) * this.level[i]!;
-  }
-
-  update(time: number): void {
-    for (let i = 0; i < this.count; i++) {
-      const w = this.wobble[i]!;
-      AXIS.set(Math.sin(time * 0.021), 0, Math.cos(time * 0.017)).normalize();
-      Q.setFromAxisAngle(AXIS, w * 0.09 * Math.sin(time * 0.035));
-      P.set(this.x[i]!, FELT_Y + 0.004, this.z[i]!);
-      M.compose(P, Q, S.set(1, 1, 1));
-      this.solid[0]!.setMatrixAt(i, M);
-      this.solid[1]!.setMatrixAt(i, M);
-      P.y += 0.05;
-      M.compose(P, Q, S);
-      this.solid[2]!.setMatrixAt(i, M);
-      this.tea.setMatrixAt(i, M);
-      const y = TEA_LOW + (TEA_TOP - TEA_LOW) * this.level[i]!;
-      this.iTea.setXY(i, y, this.glow[i]!);
-      const r = Math.max(0.01, glassRadius(y) - 0.013);
-      M.compose(P.set(this.x[i]!, FELT_Y + 0.054 + y, this.z[i]!), Q, S.set(r, 1, r));
-      this.surface.setMatrixAt(i, M);
-
-      // The spoon rests on the saucer; when the player is out it lies across the rim.
-      const k = this.closed[i]!;
-      const yaw = this.yaw[i]!;
-      const out = 0.44 * (1 - k);
-      const lift = Math.sin(k * Math.PI) * 0.6;
-      P.set(this.x[i]! + Math.cos(yaw) * out, FELT_Y + 0.12 + k * 1.3 + lift, this.z[i]! - Math.sin(yaw) * out);
-      Q.setFromAxisAngle(Y, yaw + Math.PI / 2 + k * 0.6);
-      this.spoon.setMatrixAt(i, M.compose(P, Q, S.set(1, 1, 1)));
-    }
-    for (const m of this.solid) m.instanceMatrix.needsUpdate = true;
-    this.spoon.instanceMatrix.needsUpdate = this.tea.instanceMatrix.needsUpdate = this.surface.instanceMatrix.needsUpdate = true;
-    this.iTea.needsUpdate = true;
-  }
-
-  dispose(): void {
-    for (const m of [...this.solid, this.spoon, this.tea, this.surface]) m.dispose();
-    this.own.dispose();
-    this.group.removeFromParent();
-  }
-}
-
-/** Lies along x, bowl at +x. */
-function spoonGeometry(): BufferGeometry {
-  const bowl = new SphereGeometry(0.1, 14, 8).scale(1.45, 0.28, 0.9).translate(0.36, 0.02, 0);
-  const stem = new CylinderGeometry(0.016, 0.022, 0.66, 8).rotateZ(Math.PI / 2).translate(-0.06, 0.02, 0);
-  const end = new SphereGeometry(0.036, 10, 6).scale(1.5, 0.5, 1).translate(-0.4, 0.02, 0);
-  return merge([tagged(bowl, 0), tagged(stem, 0), tagged(end, 0)]);
 }
 
 // ---- steam ----

@@ -1,4 +1,4 @@
-import type { CellId, GameEvent, GameView, Seat } from '@shared';
+import type { CellId, DrinkKind, GameEvent, GameView, Seat } from '@shared';
 
 export interface Selection {
   /** The cell of the picked-up piece. */
@@ -35,6 +35,16 @@ export interface TableScene {
   /** CSS pixels relative to the mounted element. */
   toScreen(cell: CellId): { x: number; y: number };
   setReducedMotion(on: boolean): void;
+
+  // Drinks. Optional, because the flat stand-in for UI work has none.
+  /** Who drinks what; seats that are not named drink tea. */
+  setDrinks?(drinks: Partial<Record<Seat, DrinkKind>>): void;
+  /** A sip of 1.4 s; the glass or cup is back on its saucer after 1.3 s. */
+  sip?(seat: Seat): void;
+  /** At the end of a game: coffee cups go upside down onto their saucers. */
+  turnCups?(seats: Seat[]): void;
+  /** Tap on the player's own drink. Cells of the board win where both could be meant. */
+  onDrinkTap?(cb: () => void): void;
 
   /** CSS pixels covered by the HUD on each side; the board is fitted into what is left. */
   setInsets(insets: Insets): void;

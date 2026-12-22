@@ -231,6 +231,126 @@ totalEmissiveRadiance += vec3(0.55, 0.60, 0.54) * rimLight * 0.35;`,
   });
 }
 
+/** Inside of a vessel: height and radius from the bottom up. */
+export type Inside = readonly (readonly [y: number, r: number])[];
+
+/**
+ * The surface of a drink: a disc that stays level while its vessel tilts. Every point goes outwards along the slope
+ * until it meets the wall, so the surface fits at any angle. `iFlow`: slope along x and z, height, gap to the wall.
+ */
+const liquid = (inside: Inside) => ({
+  vertexPars: /* glsl */`attribute vec4 iFlow;
+float wallAt(float y) {
+  float r = ${inside.at(-1)![1].toFixed(4)};
+  ${inside.slice(1).map(([y1, r1], i) => {
+    const [y0, r0] = inside[i]!;
+    return `${i ? 'else ' : ''}if (y < ${y1.toFixed(4)}) r = mix(${r0.toFixed(4)}, ${r1.toFixed(4)}, clamp((y - ${y0.toFixed(4)}) / ${(y1 - y0).toFixed(4)}, 0.0, 1.0));`;
+  }).join('\n  ')}
+  return max(0.0, r - iFlow.w);
+}
+vec3 liquidAt(vec2 way) {
+  float slope = dot(iFlow.xy, way);
+  float r = 0.0;
+  if (length(way) > 0.5) for (int i = 0; i < 40; i++) {
+    float y = iFlow.z + slope * r;
+    if (r >= wallAt(y) || y >= ${inside.at(-1)![0].toFixed(4)}) break;
+    r += 0.0125;
+  }
+  if (abs(slope) < 0.002) r = min(r, length(way) * wallAt(iFlow.z));
+  return vec3(way.x * r, slope * r, way.y * r);
+}`,
+  normal: 'objectNormal = normalize(vec3(-iFlow.x, 1.0, -iFlow.y));',
+  vertex: 'transformed = liquidAt(position.xz);',
+});
+
+/** The amber body of the tea, seen through the glass; everything above its surface is left out. */
+export function teaMaterial(uniforms: Uniforms): MeshStandardMaterial {
+  return patch(new MeshStandardMaterial({ color: '#5E1204', roughness: 0.12, envMapIntensity: 0.9 }), uniforms, 'tea', {
+    vertexPars: 'attribute vec4 iTea; varying vec4 vTea; varying vec3 vIn;   // level, glow, slope along x and z',
+    vertex: 'vTea = iTea; vIn = position;',
+    pars: 'varying vec4 vTea; varying vec3 vIn;',
+    color: 'if (vIn.y > vTea.x + dot(vTea.zw, vIn.xz)) discard;',
+    emissive: /* glsl */`
+float through = saturate(dot(normalize(vViewPosition), normal));
+vec3 amber = mix(vec3(0.90, 0.13, 0.012), vec3(0.34, 0.018, 0.002), through * 0.85);
+totalEmissiveRadiance += amber * (0.34 + 0.55 * vTea.y) * (0.75 + 0.35 * smoothstep(0.0, 0.35, abs(vIn.y - 0.55)));`,
+  });
+}
+
+export function teaSurfaceMaterial(inside: Inside): MeshStandardMaterial {
+  return patch(new MeshStandardMaterial({
+    color: '#4A0F04', emissive: '#A8300A', emissiveIntensity: 0.55, roughness: 0.05, envMapIntensity: 1.4,
+  }), {}, 'tea-top', {
+    ...liquid(inside), pars: '', coat: 'material.specularColor *= 0.45; material.specularColorBlended *= 0.45; material.specularF90 *= 0.6;',
+  });
+}
+
+/** Turkish coffee from above: marbled foam while there is some, the grounds at the end. */
+export function coffeeMaterial(uniforms: Uniforms, inside: Inside): MeshStandardMaterial {
+  const shape = liquid(inside);
+  return patch(new MeshStandardMaterial({ roughness: 0.3, envMapIntensity: 1 }), uniforms, 'coffee', {
+    vertexPars: `${shape.vertexPars}\nattribute vec2 iBrew; varying vec2 vBrew; varying vec2 vDisc;   // how full, seed`,
+    normal: shape.normal,
+    vertex: `${shape.vertex}\nvBrew = iBrew; vDisc = position.xz;`,
+    pars: 'uniform sampler2D uSurface; varying vec2 vBrew; varying vec2 vDisc;',
+    color: /* glsl */`
+float rim = length(vDisc);
+vec2 marble = vDisc * 0.23 + vBrew.y;
+float curl = texture2D(uSurface, marble).b;
+float veins = texture2D(uSurface, marble * 1.7 + vec2(curl * 0.35, -curl * 0.28)).b;
+float froth = texture2D(uSurface, vDisc * 0.55 + vBrew.y * 3.0).b;
+float cells = texture2D(uSurface, vDisc * 1.9 + vBrew.y * 5.0).g;
+float foam = smoothstep(0.16, 0.5, vBrew.x);
+float cream = smoothstep(0.46, 0.60, veins + rim * rim * 0.13);
+float ring = smoothstep(0.74, 0.95, rim);
+vec3 brew = vec3(0.050, 0.019, 0.008);
+vec3 crema = mix(vec3(0.15, 0.062, 0.024), vec3(0.33, 0.160, 0.064), smoothstep(0.35, 0.65, froth));
+float bubble = (smoothstep(0.36, 0.46, cells) - 0.6 * smoothstep(0.52, 0.66, cells)) * smoothstep(0.78, 0.92, rim + froth * 0.1);
+vec3 wet = mix(brew, crema, foam * clamp(cream * 0.72 + ring * 0.85, 0.0, 1.0));
+wet = mix(wet, vec3(0.46, 0.27, 0.13), bubble * foam * 0.4);
+float grain = smoothstep(0.35, 0.68, texture2D(uSurface, vDisc * mat2(0.62, 0.35, -0.35, 0.62) + vBrew.y).b);
+grain = mix(grain, texture2D(uSurface, vDisc * 0.47).a, 0.45);
+vec3 grounds = mix(vec3(0.007, 0.004, 0.003), vec3(0.046, 0.022, 0.011), grain * 0.7 + froth * 0.3);
+float dry = 1.0 - smoothstep(0.05, 0.24, vBrew.x);
+diffuseColor.rgb = mix(wet, grounds, dry);`,
+    rough: 'roughnessFactor = mix(mix(0.3, 0.6, foam * max(cream * 0.7, ring)), 0.7, dry);',
+    // The lamp hangs right above; without this it would wash out the dark brew.
+    coat: 'material.specularColor *= 0.12; material.specularColorBlended *= 0.12; material.specularF90 *= 0.2;',
+  });
+}
+
+/** Painted porcelain. What the coffee leaves behind on the inside of a cup follows its level. */
+export function porcelainMaterial(uniforms: Uniforms, painting: Texture): MeshStandardMaterial {
+  return patch(new MeshStandardMaterial({ color: '#FAF4E8', map: painting, roughness: 0.2, envMapIntensity: 1 }), uniforms, 'porcelain', {
+    vertexPars: 'attribute float aInner; attribute vec2 iBrew; varying vec3 vStain; varying vec3 vIn;',
+    vertex: 'vStain = vec3(aInner, iBrew); vIn = position;',
+    pars: 'uniform sampler2D uSurface; varying vec3 vStain; varying vec3 vIn;',
+    color: /* glsl */`
+if (vStain.x > 0.5) {
+  float turnAt = atan(vIn.z, vIn.x) * 0.1591549;
+  float run = texture2D(uSurface, vec2(turnAt * 2.0 + vStain.z, vIn.y * 0.25)).b;
+  float top = 0.53 + (run - 0.5) * 0.05;
+  float stain = smoothstep(top + 0.008, top - 0.004, vIn.y) * (1.0 - vStain.y);
+  float streak = smoothstep(0.42, 0.62, texture2D(uSurface, vec2(turnAt * 5.0 + vStain.z, vIn.y * 0.5)).b);
+  float edge = smoothstep(0.02, 0.0, abs(vIn.y - top));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.075, 0.032), stain * (0.22 + 0.5 * streak + 0.35 * edge));
+}`,
+  });
+}
+
+/** A cube of lokum under powdered sugar. */
+export function lokumMaterial(uniforms: Uniforms): MeshStandardMaterial {
+  return patch(new MeshStandardMaterial({ roughness: 0.72, envMapIntensity: 0.6 }), uniforms, 'lokum', {
+    vertexPars: 'attribute vec3 iTint; varying vec3 vTint; varying vec3 vIn; varying float vUp;',
+    vertex: 'vTint = iTint; vIn = position; vUp = normal.y;',
+    pars: 'uniform sampler2D uSurface; varying vec3 vTint; varying vec3 vIn; varying float vUp;',
+    color: /* glsl */`
+float dust = texture2D(uSurface, (vIn.xz + vIn.yx * 0.7) * 2.2 + vTint.xy).b;
+float sugar = smoothstep(0.34, 0.66, dust + max(vUp, 0.0) * 0.2);
+diffuseColor.rgb = mix(vTint, vec3(0.94, 0.90, 0.86), sugar * 0.82);`,
+  });
+}
+
 /** Premultiplied blending lets one draw call mix glowing and covering sprites. */
 export function overlayBlend(m: ShaderMaterial): ShaderMaterial {
   m.transparent = true;
