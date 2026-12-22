@@ -5,7 +5,7 @@ import type { Texture, WebGLRenderTarget } from 'three';
 import { COOP, dirAngle, MODES, REALTIME, SECRET } from '@shared';
 import type { CellId, GameEvent, GameView, Owner, Piece, Seat } from '@shared';
 import { Actor, PieceLayer } from './actors';
-import { BoardModel, FELT_Y } from './board';
+import { BoardModel, cellSpares, FELT_Y } from './board';
 import { CameraRig } from './camera';
 import { compile } from './director';
 import type { BombActor, ShownCheck, Stage } from './director';
@@ -13,13 +13,14 @@ import { Arrows, Chips, Mark, Marks, nearestCell, Particles, Sprite, Sprites } f
 import { routeOf } from './route';
 import { idleView } from './idle';
 import { listen } from './input';
-import { roomReflections, surfaceUniforms } from './materials';
+import { RoomReflections, surfaceUniforms } from './materials';
 import type { Uniforms } from './materials';
 import { BRASS, IVORY, paintOf } from './palette';
 import { Bombs, lamp, OkeyTile, Steam, TeaSet, Teapot } from './props';
 import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures';
 import { Track } from './timeline';
 import type { Beat, Insets, SceneStats, Selection, TableScene } from './types';
+import { DepthMaterials, drawn, painted, pause, programsBuilt, programsRead } from './warmup';
 
 const ROOM = '#04130F';
 const CAPTURE = new Color('#E5262B');
@@ -80,7 +81,11 @@ export class Table implements TableScene, Stage {
   private readonly scene = new Scene();
   private readonly uniforms: Uniforms;
   private readonly textures: Texture[];
-  private reflections: WebGLRenderTarget;
+  private reflections: WebGLRenderTarget | null = null;
+  private readonly depths = new DepthMaterials();
+  private readonly spares: ReturnType<typeof cellSpares>;
+  /** Fills the surface texture bit by bit. */
+  private readonly paint: Iterator<void>;
   private readonly pieces: PieceLayer;
   private marks: Marks | null = null;
   private readonly sprites: Sprites;
@@ -99,6 +104,11 @@ export class Table implements TableScene, Stage {
   private unlisten: (() => void) | null = null;
   private raf = 0;
   private disposed = false;
+  /** False until everything needed for a picture is on the graphics card. The state is kept up to date meanwhile. */
+  private ready = false;
+  private preparing = 0;
+  /** Boards that were replaced; they go once the new one has been drawn, so that shared programs live on. */
+  private readonly retired: { dispose(): void }[] = [];
 
   private view: GameView | null = null;
   private attract = false;
@@ -114,6 +124,8 @@ export class Table implements TableScene, Stage {
   private readonly stamps: Stamp[] = [];
   private readonly flashes: Flash[] = [];
   private readonly fuses = new Map<number, number>();
+  /** Until when each king's ring seems to burn, by seat. */
+  private readonly burning = new Map<Seat, number>();
   private readonly tapCbs: ((c: CellId | null) => void)[] = [];
   private readonly hoverCbs: ((c: CellId | null) => void)[] = [];
   private readonly beatCbs: ((b: Beat) => void)[] = [];
@@ -125,6 +137,7 @@ export class Table implements TableScene, Stage {
   private flat = 0;
   private quality = 0;
   private locked = false;
+  private stepping = false;
   private slowBefore = 0;
   private samples = 0;
   private sampleSum = 0;
@@ -144,17 +157,16 @@ export class Table implements TableScene, Stage {
     r.shadowMap.enabled = true;
     r.shadowMap.type = PCFShadowMap;
     r.shadowMap.autoUpdate = false;
-    r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none';
+    r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;opacity:0';
     r.domElement.addEventListener('webglcontextrestored', this.restore);
 
-    const surface = surfaceTexture();
+    const { texture: surface, work } = surfaceTexture();
+    this.paint = work;
     const symbols = symbolAtlas();
     const glyphs = glyphAtlas();
     const digits = digitAtlas();
     this.textures = [surface, symbols, glyphs, digits];
     this.uniforms = surfaceUniforms(surface);
-    this.reflections = roomReflections(r);
-    this.scene.environment = this.reflections.texture;
     this.scene.environmentIntensity = 0.5;
     this.scene.background = new Color(ROOM);
 
@@ -164,7 +176,7 @@ export class Table implements TableScene, Stage {
     this.ribbons = new Arrows(this.uniforms);
     this.tea = new TeaSet(this.uniforms);
     this.pot = new Teapot(this.uniforms);
-    this.pot.setRoom(this.reflections.texture);
+    this.spares = cellSpares(this.uniforms);
     this.steam = new Steam(this.uniforms, 7);
 
     this.key.castShadow = true;
@@ -174,7 +186,9 @@ export class Table implements TableScene, Stage {
     this.scene.add(
       this.key, this.key.target, this.fill, this.pieces.group, this.chips.mesh, this.sprites.mesh, this.ribbons.mesh, this.tea.group,
       this.pot.group, this.tile.group, this.bombMeshes.group, this.steam.mesh, this.lamp.group,
+      this.spares.group, this.depths.spares,
     );
+    this.depths.use(this.scene);
     this.lamp.group.visible = false;
 
     // The countdown digits use the site's sign font; draw them again once it is there.
@@ -204,7 +218,7 @@ export class Table implements TableScene, Stage {
     el.append(this.renderer.domElement, this.shade, this.siren);
     this.unlisten = listen(this.renderer.domElement, this.rig, {
       tap: (x, y, touch) => {
-        if (this.attract) return;
+        if (this.attract || !this.ready) return;
         const cell = this.pick(x, y, touch);
         for (const cb of this.tapCbs) cb(cell);
       },
@@ -224,8 +238,8 @@ export class Table implements TableScene, Stage {
     document.addEventListener('visibilitychange', this.visibility);
     this.resize();
     this.rig.snap();
-    if (!this.view) this.idle();
     this.last = performance.now();
+    if (!this.ready && !this.preparing) void this.prepare();
     this.schedule();
   }
 
@@ -244,26 +258,99 @@ export class Table implements TableScene, Stage {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.preparing++;
     this.unmount();
     this.clearMotion();
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.restore);
     this.board?.dispose();
     this.marks?.dispose();
     for (const x of [this.pieces, this.sprites, this.chips, this.ribbons, this.tea, this.pot, this.tile, this.bombMeshes, this.steam,
-      this.lamp, this.reflections, this.key, ...this.textures]) x.dispose();
+      this.lamp, this.reflections, this.key, this.depths, this.spares, ...this.retired, ...this.textures]) x?.dispose();
     this.tapCbs.length = this.hoverCbs.length = this.beatCbs.length = 0;
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }
 
   private readonly restore = (): void => {
-    this.reflections.dispose();
-    this.reflections = roomReflections(this.renderer);
-    this.scene.environment = this.reflections.texture;
-    this.pot.setRoom(this.reflections.texture);
-    this.invalid = true;
-    this.renderer.shadowMap.needsUpdate = true;
+    void this.prepare();
   };
+
+  /**
+   * Gets everything for the first picture onto the graphics card in short steps, and only then shows the table.
+   * Until then `play` and `load` just keep the state current, so the first frame is the newest one.
+   */
+  private async prepare(): Promise<void> {
+    const run = ++this.preparing;
+    const alive = () => run === this.preparing && !this.disposed;
+    const { renderer: r, scene } = this;
+    this.ready = false;
+    r.domElement.style.opacity = '0';
+    // The page and the fresh context are still being set up; any question to the card before that is done would have to wait.
+    await painted();
+    await drawn(r, alive);
+    if (!alive()) return;
+    if (!this.view) this.idle();
+
+    while (this.pieces.carve()) {
+      await pause();
+      if (!alive()) return;
+    }
+
+    // Ask for all programs at once; the driver builds them while the texture is being painted.
+    const room = new RoomReflections(r);
+    try {
+      this.reflect(room.draft());
+      for (const part of scene.children.flatMap((x) => (x.children.length ? x.children : [x]))) {
+        const before = r.info.programs!.length;
+        r.compile(part, this.rig.camera, scene);
+        // Sources pile up when the driver is short of time, and a full queue stops the page: leave it a moment.
+        await pause(r.info.programs!.length > before ? 16 : 0);
+        if (!alive()) return;
+      }
+      while (!this.paint.next().done) {
+        await pause();
+        if (!alive()) return;
+      }
+      await programsBuilt(r, alive);
+      await programsRead(r, alive);
+      if (!alive()) return;
+      this.reflect(room.draw());
+    } finally {
+      room.dispose();
+    }
+    await drawn(r, alive);
+    if (!alive()) return;
+
+    // One part after the other goes through a picture nobody sees: that uploads its buffers and textures.
+    this.compose(0, true);
+    for (const part of [...scene.children]) {
+      const others = scene.children.filter((x) => x !== part && x.visible && !('isLight' in x));
+      if ('isLight' in part || !part.visible) continue;
+      for (const x of others) x.visible = false;
+      r.shadowMap.needsUpdate = true;
+      r.render(scene, this.rig.camera);
+      for (const x of others) x.visible = true;
+      await pause();
+      if (!alive()) return;
+    }
+    await drawn(r, alive);
+    if (!alive()) return;
+
+    this.ready = true;
+    this.last = this.lastDraw = performance.now();
+    this.warmup = 25;
+    this.invalid = true;
+    r.shadowMap.needsUpdate = true;
+    r.domElement.style.transition = this.calm ? '' : 'opacity .35s';
+    this.schedule();
+  }
+
+  private reflect(target: WebGLRenderTarget): void {
+    this.reflections?.dispose();
+    this.reflections = target;
+    this.scene.environment = target.texture;
+    this.pot.setRoom(target.texture);
+  }
 
   private readonly visibility = (): void => {
     if (document.hidden) {
@@ -279,7 +366,7 @@ export class Table implements TableScene, Stage {
   };
 
   private schedule(): void {
-    if (!this.raf && this.root && !document.hidden) this.raf = requestAnimationFrame(this.frame);
+    if (this.ready && !this.raf && this.root && !document.hidden) this.raf = requestAnimationFrame(this.frame);
   }
 
   private resize(): void {
@@ -298,12 +385,38 @@ export class Table implements TableScene, Stage {
     this.tea.place(this.board, this.view.seats.map((s) => s.angle), this.root.clientHeight > this.root.clientWidth);
   }
 
-  private setQuality(level: number): void {
-    this.quality = level;
+  /** The parts of a quality level that change the shader programs. */
+  private dress(level: number): void {
     const q = QUALITY[level]!;
     this.pieces.setFancy(q.fancy);
     this.renderer.shadowMap.enabled = q.shadow > 0;
     this.key.castShadow = q.shadow > 0;
+  }
+
+  /** Changes the level in the middle of a game: first gets the programs for it, with the table still in its old dress. */
+  private async stepQuality(level: number): Promise<void> {
+    const run = this.preparing;
+    const alive = () => run === this.preparing && !this.disposed;
+    this.stepping = true;
+    for (const part of [...this.scene.children]) {
+      // The second time puts the present programs back, or the next frame would wait for the new ones.
+      for (const l of [level, this.quality]) {
+        this.dress(l);
+        this.renderer.compile(part, this.rig.camera, this.scene);
+      }
+      await pause();
+      if (!alive()) break;
+    }
+    await programsBuilt(this.renderer, alive);
+    await programsRead(this.renderer, alive);
+    this.stepping = false;
+    if (alive()) this.setQuality(level);
+  }
+
+  private setQuality(level: number): void {
+    this.quality = level;
+    this.dress(level);
+    const q = QUALITY[level]!;
     if (q.shadow && this.key.shadow.mapSize.x !== q.shadow) {
       this.key.shadow.mapSize.set(q.shadow, q.shadow);
       this.key.shadow.map?.dispose();
@@ -355,7 +468,7 @@ export class Table implements TableScene, Stage {
     }
     this.view = view;
     this.invalid = true;
-    if (document.hidden || !this.root) {
+    if (document.hidden || !this.root || !this.ready) {
       this.jump(view);
       return;
     }
@@ -388,7 +501,7 @@ export class Table implements TableScene, Stage {
   onBeat(cb: (beat: Beat) => void): void { this.beatCbs.push(cb); }
 
   toScreen(cell: CellId): { x: number; y: number } {
-    return this.rig.project(this.board.x[cell] ?? 0, 0, this.board.z[cell] ?? 0);
+    return this.rig.project(this.board?.x[cell] ?? 0, 0, this.board?.z[cell] ?? 0);
   }
 
   setReducedMotion(on: boolean): void {
@@ -463,9 +576,13 @@ export class Table implements TableScene, Stage {
 
   private show(view: GameView): void {
     if (!this.board || !this.view || !sameBoard(this.view, view)) {
-      this.board?.dispose();
-      this.marks?.dispose();
+      for (const old of [this.board, this.marks]) {
+        if (!old) continue;
+        (old === this.marks ? this.marks.mesh : this.board.group).removeFromParent();
+        this.retired.push(old);
+      }
       this.board = new BoardModel(view.board, this.uniforms);
+      this.depths.use(this.board.group);
       this.marks = new Marks(this.uniforms, this.board.shapes);
       this.scene.add(this.board.group, this.marks.mesh);
       this.rig.setBoard(this.board.outline, this.board.frame, this.board.pieceSize);
@@ -476,6 +593,7 @@ export class Table implements TableScene, Stage {
     this.layTable();
     this.pot.group.scale.setScalar(Math.min(1.45, Math.max(1, this.board.roomAt(view.potCells) / 0.66)));
     this.fuses.clear();
+    this.burning.clear();
     this.actors.clear();
     this.jump(view);
   }
@@ -595,7 +713,7 @@ export class Table implements TableScene, Stage {
   // ---- picking ----
 
   private updateHover(): void {
-    const cell = this.hoverX < 0 || this.attract ? null : this.pick(this.hoverX, this.hoverY, false);
+    const cell = this.hoverX < 0 || this.attract || !this.ready ? null : this.pick(this.hoverX, this.hoverY, false);
     const n = cell ?? -1;
     if (n === this.hovered) return;
     this.hovered = n;
@@ -728,17 +846,17 @@ export class Table implements TableScene, Stage {
       this.warmup--;
       return;
     }
-    if (this.locked) return;
+    if (this.locked || this.stepping) return;
     this.sampleSum += gap;
     if (++this.samples < 50) return;
     const mean = this.sampleSum / this.samples;
     this.samples = this.sampleSum = 0;
     if (this.slowBefore && mean > this.slowBefore * 0.88) {
       this.locked = true;
-      this.setQuality(this.quality - 1);
+      void this.stepQuality(this.quality - 1);
     } else if (mean > 22 && this.quality < QUALITY.length - 1) {
       this.slowBefore = mean;
-      this.setQuality(this.quality + 1);
+      void this.stepQuality(this.quality + 1);
     } else this.slowBefore = 0;
   }
 
@@ -813,6 +931,15 @@ export class Table implements TableScene, Stage {
   }
 
   private draw(dt: number, moved: boolean): void {
+    this.compose(dt, moved);
+    this.renderer.render(this.scene, this.rig.camera);
+    if (this.retired.length) for (const old of this.retired.splice(0)) old.dispose();
+    const { style } = this.renderer.domElement;
+    if (style.opacity !== '1') style.opacity = '1';
+  }
+
+  /** Writes everything that is on the table into the instances. */
+  private compose(dt: number, moved: boolean): void {
     const view = this.view!;
     const { uniforms } = this;
     if (!this.calm) uniforms.uTime!.value = (uniforms.uTime!.value + dt / 1000) % 3600;
@@ -855,7 +982,6 @@ export class Table implements TableScene, Stage {
     this.fill.intensity = 0.22 * (1 - 0.3 * dark);
 
     if (moved || cells || pot) this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.render(this.scene, this.rig.camera);
   }
 
   private readonly pushActor = (a: Actor): void => {
@@ -948,7 +1074,7 @@ export class Table implements TableScene, Stage {
       this.at(Mark.Last, this.lastMove.to, c, 1, 0.017);
     }
     this.bombs.forEach(this.pushDanger);
-    this.drawChecks();
+    this.drawChecks(dt);
     this.actors.forEach(this.pushLanding);
 
     if (sel) {
@@ -980,7 +1106,7 @@ export class Table implements TableScene, Stage {
   }
 
   /** Red brackets on the attackers, arrowheads running to the king, teeth around it and the time it has left. */
-  private drawChecks(): void {
+  private drawChecks(dt: number): void {
     const m = this.marks!;
     const now = this.now();
     let own = false;
@@ -1029,8 +1155,12 @@ export class Table implements TableScene, Stage {
       this.at(Mark.Check, at ? at.cell : c.fallen!, ALARM, strong ? 1 : 0.85, 0.027, 0, strong && !this.calm ? 1 : 0.35);
       if (c.until === null) continue;
       const left = Math.max(0, c.until - now);
+      // While a rescuer is in the air the deadline moves back: the ring fills up again instead of jumping.
+      const before = this.burning.get(c.seat) ?? c.until;
+      const until = this.calm || c.until <= before ? c.until : before + (c.until - before) * (1 - Math.exp(-dt / 140));
+      this.burning.set(c.seat, until);
       const r = (mine ? 0.74 : 0.68) * this.board.pieceSize;
-      m.push(Mark.Fuse, x, 0.036, z, r + 0.12, left < 2000 ? ALARM_LATE : ALARM_TIME, 1, Math.min(1, left / REALTIME.checkMs), r);
+      m.push(Mark.Fuse, x, 0.036, z, r + 0.12, left < 2000 ? ALARM_LATE : ALARM_TIME, 1, Math.min(1, Math.max(0, until - now) / REALTIME.checkMs), r);
       const v = this.rig.seatAngle;
       const up = this.flat > 0.5 ? 0.6 : (at?.height ?? 1.7) + 0.32;
       const away = this.flat > 0.5 ? -0.62 : 0;
@@ -1038,6 +1168,7 @@ export class Table implements TableScene, Stage {
         Math.min(9, Math.ceil(left / 1000)));
     }
     if (this.siren) this.siren.style.opacity = own ? '1' : '0';
+    this.burning.forEach((_, seat) => { if (!this.checks.some((c) => c.seat === seat && c.until !== null)) this.burning.delete(seat); });
   }
 
   private readonly pushDanger = (b: BombActor): void => {

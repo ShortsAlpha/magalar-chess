@@ -137,12 +137,12 @@ const demo = {
     const c = centre();
     const king = place(of(seat, 'K')[0] ?? add('K', seat, c), c);
     const foe = (seat + 1) % view.seats.length;
-    const far = view.board.cells.find((x) => distance(view.board, x.id, c) === 4 && lined(x.id, c) && !on(x.id))!.id;
+    const far = view.board.cells.find((x) => distance(view.board, x.id, c) === 4 && lined(x.id, c) && !on(x.id))?.id ?? free(2)[0]!;
     const near = view.board.cells.filter((x) => distance(view.board, x.id, c) === 2 && !lined(x.id, c) && !on(x.id));
     const rook = place(of(foe, 'R')[0] ?? add('R', foe, far), far);
     const by = [rook];
     if (near[1]) by.push(place(of(foe, 'N')[0] ?? add('N', foe, near[1].id), near[1].id));
-    const until = MODES[view.config.mode].tempo === 'realtime' ? Date.now() + 6000 : null;
+    const until = MODES[view.config.mode].tempo === 'realtime' ? Date.now() + REALTIME.checkMs : null;
     view.checks = view.checks.filter((x) => x.seat !== seat);
     scene.load(structuredClone(view), me);
     view.checks.push({ seat, by: by.map((x) => x.id), until });

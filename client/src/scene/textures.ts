@@ -38,8 +38,11 @@ function tileNoise(px: number, py: number, seed: number): (u: number, v: number)
   };
 }
 
-/** One tiling texture for every surface: R wood grain (along v), G crack distance, B clouds, A felt fibre. */
-export function surfaceTexture(size = 256): Texture {
+/**
+ * One tiling texture for every surface: R wood grain (along v), G crack distance, B clouds, A felt fibre.
+ * It takes a while to fill: every `next()` does a few rows, and it counts once the last one is done.
+ */
+export function surfaceTexture(size = 256): { texture: Texture; work: Iterator<void> } {
   const data = new Uint8Array(size * size * 4);
   const warp = tileNoise(3, 2, 11);
   const bands = tileNoise(14, 2, 12);
@@ -51,44 +54,47 @@ export function surfaceTexture(size = 256): Texture {
   const rand = rng(41);
   const points = Array.from({ length: n * n }, () => [rand(), rand()] as const);
 
-  for (let j = 0; j < size; j++) {
-    for (let i = 0; i < size; i++) {
-      const u = i / size;
-      const v = j / size;
-      const w = u + (warp(u, v) - 0.5) * 0.12;
-      const pore = pores(u, v);
-      let grain = bands(w, v) * 0.55 + fibres(w, v) * 0.45;
-      if (pore > 0.86) grain -= (pore - 0.86) * 2.6;
+  const rows = function* (): Generator<void> {
+    for (let j = 0; j < size; j++) {
+      if (j && j % 16 === 0) yield;
+      for (let i = 0; i < size; i++) {
+        const u = i / size;
+        const v = j / size;
+        const w = u + (warp(u, v) - 0.5) * 0.12;
+        const pore = pores(u, v);
+        let grain = bands(w, v) * 0.55 + fibres(w, v) * 0.45;
+        if (pore > 0.86) grain -= (pore - 0.86) * 2.6;
 
-      let near = 9;
-      let next = 9;
-      const ci = Math.floor(u * n);
-      const cj = Math.floor(v * n);
-      for (let b = cj - 1; b <= cj + 1; b++) {
-        for (let a = ci - 1; a <= ci + 1; a++) {
-          const p = points[(((b % n) + n) % n) * n + (((a % n) + n) % n)]!;
-          const d = Math.hypot(u * n - a - p[0], v * n - b - p[1]);
-          if (d < near) { next = near; near = d; } else if (d < next) next = d;
+        let near = 9;
+        let next = 9;
+        const ci = Math.floor(u * n);
+        const cj = Math.floor(v * n);
+        for (let b = cj - 1; b <= cj + 1; b++) {
+          for (let a = ci - 1; a <= ci + 1; a++) {
+            const p = points[(((b % n) + n) % n) * n + (((a % n) + n) % n)]!;
+            const d = Math.hypot(u * n - a - p[0], v * n - b - p[1]);
+            if (d < near) { next = near; near = d; } else if (d < next) next = d;
+          }
         }
-      }
-      const cloud = clouds[0]!(u, v) * 0.5 + clouds[1]!(u, v) * 0.27 + clouds[2]!(u, v) * 0.15 + clouds[3]!(u, v) * 0.08;
-      const felt = wool[0]!(u, v) * 0.3 + wool[1]!(u, v) * 0.35 + wool[2]!(u, v) * 0.35;
+        const cloud = clouds[0]!(u, v) * 0.5 + clouds[1]!(u, v) * 0.27 + clouds[2]!(u, v) * 0.15 + clouds[3]!(u, v) * 0.08;
+        const felt = wool[0]!(u, v) * 0.3 + wool[1]!(u, v) * 0.35 + wool[2]!(u, v) * 0.35;
 
-      const k = (j * size + i) * 4;
-      data[k] = Math.max(0, Math.min(1, grain)) * 255;
-      data[k + 1] = Math.min(1, next - near) * 255;
-      data[k + 2] = cloud * 255;
-      data[k + 3] = felt * 255;
+        const k = (j * size + i) * 4;
+        data[k] = Math.max(0, Math.min(1, grain)) * 255;
+        data[k + 1] = Math.min(1, next - near) * 255;
+        data[k + 2] = cloud * 255;
+        data[k + 3] = felt * 255;
+      }
     }
-  }
+    t.needsUpdate = true;
+  };
   const t = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
   t.wrapS = t.wrapT = RepeatWrapping;
   t.magFilter = LinearFilter;
   t.minFilter = LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
+  return { texture: t, work: rows() };
 }
 
 function canvas(w: number, h: number): CanvasRenderingContext2D {

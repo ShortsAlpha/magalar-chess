@@ -588,8 +588,11 @@ class Script {
     const mine = seat === s.mySeat;
     track.cue(this.c, () => {
       s.beat('check', a && a.cell >= 0 ? a.cell : undefined, mine ? 1 : 0.6);
+      // A newer view may have moved the deadline back already.
+      const known = s.checks.find((c) => c.seat === seat && c.fallen === null)?.until ?? null;
+      const until = e.until === null || known === null ? e.until : Math.max(e.until, known);
       s.checks = s.checks.filter((c) => c.seat !== seat || c.fallen !== null);
-      s.checks.push({ seat, by: e.by ?? [], until: e.until ?? null, fallen: null });
+      s.checks.push({ seat, by: e.by, until, fallen: null });
       if (a && a.cell >= 0) s.stamp(Mark.Shock, a.cell, mine ? 3 : 1.7, RED, 620, 1);
       if (mine) s.alarm();
     });

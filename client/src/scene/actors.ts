@@ -1,7 +1,8 @@
 import {
-  DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Raycaster, ShaderMaterial, Sphere, SphereGeometry, Vector3,
+  BufferGeometry, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Raycaster,
+  ShaderMaterial, Sphere, SphereGeometry, Vector3,
 } from 'three';
-import type { BufferGeometry, MeshStandardMaterial, Texture } from 'three';
+import type { MeshStandardMaterial, Texture } from 'three';
 import type { Owner, Piece, PieceType } from '@shared';
 import { overlayBlend, pieceMaterial } from './materials';
 import type { Uniforms } from './materials';
@@ -106,6 +107,12 @@ class Instanced {
     return a.array as Float32Array;
   }
 
+  /** Takes over the vertices of a geometry that was built later. */
+  shape(from: BufferGeometry): void {
+    for (const [name, a] of Object.entries(from.attributes)) this.mesh.geometry.setAttribute(name, a);
+    this.mesh.geometry.setIndex(from.index);
+  }
+
   flush(): void {
     this.mesh.count = this.n;
     this.mesh.visible = this.n > 0;
@@ -136,6 +143,8 @@ export class PieceLayer {
   private readonly fancy: MeshStandardMaterial;
   private readonly plain: MeshStandardMaterial;
   private readonly extra: { dispose(): void }[] = [];
+  /** The shapes of the pieces still to be made. */
+  private readonly carving: (() => void)[] = [];
   /** Direction from the table's centre to the viewer, as an angle. */
   viewAngle = Math.PI / 2;
   /** 0 = turned pieces, 1 = flat tokens. */
@@ -147,7 +156,8 @@ export class PieceLayer {
     this.extra.push(this.fancy, this.plain);
     for (const horde of [false, true]) {
       for (const t of TYPES) {
-        const inst = new Instanced(horde ? hordeGeometry(t, 20) : pieceGeometry(t, t === 'P' ? 22 : 26), this.fancy, horde ? 64 : CAPACITY);
+        const inst = new Instanced(new BufferGeometry(), this.fancy, horde ? 64 : CAPACITY);
+        this.carving.push(() => inst.shape(horde ? hordeGeometry(t, 20) : pieceGeometry(t, t === 'P' ? 22 : 26)));
         inst.mesh.castShadow = inst.mesh.receiveShadow = true;
         const height = inst.attr('iHeight', 1);
         height.fill(PIECE_HEIGHT[t]);
@@ -250,6 +260,12 @@ void main() {
     this.shields.mesh.renderOrder = 7;
     this.extra.push(iceMat, shMat);
     this.group.add(this.symbols.mesh, this.tokens.mesh, this.ice.mesh, this.shields.mesh);
+  }
+
+  /** Makes the next shape. False when all are there. */
+  carve(): boolean {
+    this.carving.shift()?.();
+    return this.carving.length > 0;
   }
 
   setFancy(on: boolean): void {

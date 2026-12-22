@@ -1,8 +1,8 @@
 import {
   AddEquation, BackSide, BoxGeometry, Color, CustomBlending, DoubleSide, Mesh, MeshBasicMaterial, MeshPhysicalMaterial,
-  MeshStandardMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry,
+  MeshStandardMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, Scene, ShaderMaterial,
 } from 'three';
-import type { IUniform, Texture, WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { Camera, IUniform, Texture, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { DARK } from './palette';
 
 export type Uniforms = Record<string, IUniform>;
@@ -245,32 +245,56 @@ export function overlayBlend(m: ShaderMaterial): ShaderMaterial {
 }
 
 /** What the lacquer reflects: a dark room, the lamp overhead, a few small lights further off. */
-export function roomReflections(renderer: WebGLRenderer): WebGLRenderTarget {
-  const room = new Scene();
-  const junk: { dispose(): void }[] = [];
-  const add = (geo: BoxGeometry | SphereGeometry, color: Color, x: number, y: number, z: number, back = false) => {
-    const mat = new MeshBasicMaterial({ color, side: back ? BackSide : DoubleSide });
-    const mesh = new Mesh(geo, mat);
-    mesh.position.set(x, y, z);
-    room.add(mesh);
-    junk.push(geo, mat);
-    return mesh;
-  };
-  const glow = (hex: string, k: number) => new Color(hex).multiplyScalar(k);
-  add(new BoxGeometry(40, 24, 40), glow('#2A211A', 1.1), 0, 4, 0, true);
-  add(new BoxGeometry(40, 0.1, 40), glow(DARK, 1.2), 0, -7, 0);
-  add(new BoxGeometry(6, 0.2, 6), glow('#FFE0B4', 22), 0, 13, -3);
-  add(new BoxGeometry(16, 0.2, 16), glow('#8A5A30', 1.6), 0, 15, -2);
-  for (const [x, z, k] of [[-15, -14, 9], [16, -10, 7], [-17, 9, 6], [14, 15, 7], [0, -18, 5]] as const) {
-    add(new BoxGeometry(1.6, 3.4, 1.6), glow('#FFB566', k), x, 5, z);
+export class RoomReflections {
+  private readonly room = new Scene();
+  private readonly junk: { dispose(): void }[] = [];
+  private readonly generator: PMREMGenerator;
+  /** While rehearsing, the generator only requests its shader programs and draws nothing. */
+  private rehearsing = true;
+
+  constructor(renderer: WebGLRenderer) {
+    this.furnish();
+    const compile = (scene: Scene, camera: Camera) => { renderer.compile(scene, camera); };
+    this.generator = new PMREMGenerator(new Proxy(renderer, {
+      get: (r, key) => (key === 'render' && this.rehearsing ? compile : Reflect.get(r, key) as unknown),
+    }));
   }
-  // A cool sliver of window behind the players gives dark lacquer an outline.
-  add(new BoxGeometry(12, 5, 0.2), glow('#9DB8D8', 2.4), 6, 6, 19);
-  const pmrem = new PMREMGenerator(renderer);
-  const rt = pmrem.fromScene(room, 0.025);
-  pmrem.dispose();
-  for (const j of junk) j.dispose();
-  return rt;
+
+  /** An empty texture of the right kind, good for requesting the programs of everything that reflects. */
+  draft(): WebGLRenderTarget {
+    this.rehearsing = true;
+    return this.generator.fromScene(this.room, 0.025);
+  }
+
+  draw(): WebGLRenderTarget {
+    this.rehearsing = false;
+    return this.generator.fromScene(this.room, 0.025);
+  }
+
+  dispose(): void {
+    this.generator.dispose();
+    for (const j of this.junk) j.dispose();
+  }
+
+  private furnish(): void {
+    const add = (geo: BoxGeometry, color: Color, x: number, y: number, z: number, back = false) => {
+      const mat = new MeshBasicMaterial({ color, side: back ? BackSide : DoubleSide });
+      const mesh = new Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      this.room.add(mesh);
+      this.junk.push(geo, mat);
+    };
+    const glow = (hex: string, k: number) => new Color(hex).multiplyScalar(k);
+    add(new BoxGeometry(40, 24, 40), glow('#2A211A', 1.1), 0, 4, 0, true);
+    add(new BoxGeometry(40, 0.1, 40), glow(DARK, 1.2), 0, -7, 0);
+    add(new BoxGeometry(6, 0.2, 6), glow('#FFE0B4', 22), 0, 13, -3);
+    add(new BoxGeometry(16, 0.2, 16), glow('#8A5A30', 1.6), 0, 15, -2);
+    for (const [x, z, k] of [[-15, -14, 9], [16, -10, 7], [-17, 9, 6], [14, 15, 7], [0, -18, 5]] as const) {
+      add(new BoxGeometry(1.6, 3.4, 1.6), glow('#FFB566', k), x, 5, z);
+    }
+    // A cool sliver of window behind the players gives dark lacquer an outline.
+    add(new BoxGeometry(12, 5, 0.2), glow('#9DB8D8', 2.4), 6, 6, 19);
+  }
 }
 
 export const surfaceUniforms = (surface: Texture): Uniforms => ({ uSurface: { value: surface }, uTime: { value: 0 } });

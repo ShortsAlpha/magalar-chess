@@ -2,9 +2,9 @@ import {
   AdditiveBlending, BufferAttribute, BufferGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, DoubleSide,
   DynamicDrawUsage, ExtrudeGeometry, Group, InstancedBufferAttribute, InstancedMesh, LatheGeometry, Matrix4, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, PlaneGeometry, QuadraticBezierCurve3, Quaternion, ShaderMaterial,
-  Shape, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3,
+  Shape, SphereGeometry, Texture, TorusGeometry, TubeGeometry, Vector2, Vector3,
 } from 'three';
-import type { Material, Texture } from 'three';
+import type { Material } from 'three';
 import type { TileId } from '@shared';
 import { FELT_Y } from './board';
 import type { BoardModel } from './board';
@@ -512,7 +512,8 @@ export class OkeyTile {
       depth: 0.14, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 3, curveSegments: 6,
     }).translate(0, 0, -0.07));
     const slab = new Mesh(body, own.add(new MeshStandardMaterial({ color: '#F3E9D2', roughness: 0.28, envMapIntensity: 1 })));
-    this.face = own.add(new MeshStandardMaterial({ roughness: 0.3, envMapIntensity: 0.8 }));
+    // Blank until the first tile is shown, but with a picture: without one it would need another shader program.
+    this.face = own.add(new MeshStandardMaterial({ roughness: 0.3, envMapIntensity: 0.8, map: own.add(new Texture()) }));
     const front = new Mesh(own.add(new PlaneGeometry(0.94, 1.3).translate(0, 0, 0.107)), this.face);
     slab.castShadow = true;
     this.group.add(slab, front);
@@ -522,10 +523,7 @@ export class OkeyTile {
   show(tile: TileId): void {
     let t = this.faces.get(tile);
     if (!t) this.faces.set(tile, t = this.own.add(tileFace(tile)));
-    if (this.face.map !== t) {
-      this.face.map = t;
-      this.face.needsUpdate = true;
-    }
+    this.face.map = t;
     this.group.visible = true;
   }
 

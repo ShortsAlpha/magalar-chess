@@ -91,6 +91,25 @@ function cellGeometry(sides: number): BufferGeometry {
   return g;
 }
 
+/** Never drawn: keeps the programs for four- and six-sided cells at hand, whichever board comes next. */
+export function cellSpares(uniforms: Uniforms): { group: Group; dispose(): void } {
+  const group = new Group();
+  const meshes = [4, 6].map((sides) => new InstancedMesh(cellGeometry(sides), cellMaterial(uniforms, sides), 1));
+  for (const m of meshes) m.receiveShadow = true;
+  group.visible = false;
+  group.add(...meshes);
+  return {
+    group,
+    dispose: () => {
+      for (const m of meshes) {
+        m.geometry.dispose();
+        m.material.dispose();
+        m.dispose();
+      }
+    },
+  };
+}
+
 /** Everything that stays put, plus the cells, which are separate bodies and can shake, crack and fall. */
 export class BoardModel {
   readonly group = new Group();
