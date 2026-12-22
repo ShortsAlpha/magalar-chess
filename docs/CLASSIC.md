@@ -89,7 +89,7 @@ Where it is weak, and where ours has to be better: its texts are generic and oft
 | `blunder` | Ağır hata | ?? | loss > 20, or walking into a forced mate, or losing a won game |
 | `forced` | Zorunlu | | only legal move |
 
-- Performance estimate ("bu oyundaki gücün") from accuracy, average loss and opponent, shown as a rounded range and labelled as an estimate.
+- No performance rating: tried and dropped, because accuracy does not separate weak from strong players well enough (a 400 bot scored higher than a 1200 bot).
 - Openings: names and moves from the CC0 `lichess-org/chess-openings` table, compiled into a compact lookup; Turkish names for the common openings, original names otherwise.
 
 ### 4.3 Explanations
@@ -106,7 +106,7 @@ Turkish: natural, short, "sen", correct suffixes on squares and pieces ("e5'teki
 
 ### 4.4 Screen
 
-1. **Özet.** Result, both players with accuracy, performance estimate, counts per class side by side, and accuracy for opening, middlegame and endgame. **Oyunun hikâyesi**: four to six sentences on how the game went: opening and where it left the book, who stood better when, the turning points, how it ended. Below it the three to five **dönüm noktası** cards with a small board, one line each, tap to go there.
+1. **Özet.** Result, both players with accuracy, counts per class side by side, and accuracy for opening, middlegame and endgame. **Oyunun hikâyesi**: four to six sentences on how the game went: opening and where it left the book, who stood better when, the turning points, how it ended. Below it the three to five **dönüm noktası** cards with a small board, one line each, tap to go there.
 2. **Hamle hamle.** Large board with evaluation bar, the class symbol on the moved piece, arrows for the played and the better move. Coach panel with the explanation and the buttons "Neden?" (plays the refutation or the idea step by step), "Daha iyisi" (shows the better move and its line), "Dene" (find it yourself). Move list with symbols; clickable evaluation graph with phase shading and marked moments; second lane with time used per move when the game had a clock. Keys: arrows, Home/End, F to flip, space for the next key moment.
 3. **Hatalarını düzelt.** Your mistakes, blunders and misses as puzzles from your own game: find the better move, near-equal moves count, two hints (piece, then square), then the idea. A short summary at the end.
 4. **Serbest tahta.** From any position: play your own moves, variations as a tree, live engine with up to three lines, "Ne tehdit ediyor?" (what the other side would play if you passed), copy FEN and PGN, back to the game.

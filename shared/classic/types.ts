@@ -84,14 +84,15 @@ export interface PlyReview {
 export type Phase = 'opening' | 'middlegame' | 'endgame';
 export interface SideReview {
   accuracy: number;
-  /** Rounded playing strength, `null` when the game is too short to say. */
+  /** Always `null` since version 2: one game says too little about it. */
   strength: { low: number; high: number } | null;
   counts: Partial<Record<MoveClass, number>>;
   phases: Partial<Record<Phase, number>>;
 }
 export interface OpeningInfo { eco: string; name: string; /** Half-moves that were still in the table. */ plies: number }
 
-export const REVIEW_VERSION = 1;
+/** 2: habits and classes by the stricter coach. Older ones are renewed from their own lines, see `renew`. */
+export const REVIEW_VERSION = 2;
 export interface Review {
   version: number;
   /** Which engine build made it, for the "Hakkında" line. */

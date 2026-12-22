@@ -5,7 +5,7 @@ import {
 } from '@shared/classic/net';
 import type { ClassicGame, Color, Review } from '@shared/classic/types';
 import { nameOf, PLAYER_HEADER, roster, type Env } from '../env';
-import { briefOf, checkGame, checkReview, depthOf, movesOf } from './checks';
+import { briefOf, checkGame, checkReview, depthOf, movesOf, startOf } from './checks';
 
 const K = 32;
 /** Per person; what friends play against each other is always kept. */
@@ -232,13 +232,15 @@ export class Archive extends DurableObject<Env> {
   /** Keeps the better of two reviews: the newer format, then the one that looked deeper. */
   private review(id: string, body: unknown): Response {
     const row = this.rowOf(id);
-    const { pgn: _, ...game } = JSON.parse(row.game) as ClassicGame;
-    const review = checkReview(body, row.moves.split(' '));
+    const review = checkReview(body, startOf(JSON.parse(row.game) as ClassicGame), row.moves.split(' '));
     if (!review) throw new Refusal(400, 'Bu analiz maça uymuyor.');
     const depth = depthOf(review);
-    const old = this.sql.exec<{ version: number; depth: number }>('SELECT version, depth FROM reviews WHERE id = ?', game.id).toArray()[0];
-    if (old && (review.version < old.version || (review.version === old.version && depth <= old.depth))) {
-      return Response.json({ stored: false } satisfies ReviewResponse);
+    const [stored] = this.sql.exec<{ review: string }>('SELECT review FROM reviews WHERE id = ?', id).toArray();
+    if (stored) {
+      const old = JSON.parse(stored.review) as Review;
+      if (review.version < old.version || (review.version === old.version && depth <= depthOf(old))) {
+        return Response.json({ stored: false } satisfies ReviewResponse);
+      }
     }
     const listed: Listed = {
       ...(JSON.parse(row.summary) as Listed),

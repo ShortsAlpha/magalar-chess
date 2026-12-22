@@ -90,6 +90,7 @@ export function parsePgn(text: string): PgnResult {
     if (/^(\$\d+|[!?]+|e\.p\.|\d+\.*|\.+)$/.test(token)) continue;
     const written = token.replace(/^\d+\.+/, '').replace(/[!?]+$/, '');
     if (!written) continue;
+    if (moves.length === 600) return { ok: false, error: 'Bu maç çok uzun, en çok 300 hamle olabilir.' }; // MAX_PLIES in net.ts
     const san = [...written].map((c) => FIGURINES[c] ?? c).join('').replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O').replace(/^([KQRBN])\1/, '$1');
     try {
       moves.push(played(chess.move(san, { strict: false })));

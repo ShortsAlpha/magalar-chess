@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { causeOf, discoveries, forkBy, loose, matePattern, offer, outcome, passed, pinsBy, skewersBy, tacticIn, trapped } from '@shared/classic/motifs';
+import { causeOf, discoveries, forkBy, loose, matePattern, netOf, offer, outcome, passed, pinsBy, skewersBy, tacticIn, trapped } from '@shared/classic/motifs';
 import { at, Pos, walk } from '@shared/classic/pos';
 
 /** Every motif with positions where it is there and look-alikes where it is not. */
@@ -9,7 +9,7 @@ const line = (fen: string, moves: string) => {
   const list = moves.split(' ');
   const steps = walk(start, list);
   if (steps.length !== list.length) throw new Error(`illegal: ${list[steps.length]}`);
-  return { start, steps, tactic: tacticIn(steps, outcome(start, steps, start.turn)) };
+  return { start, steps, tactic: tacticIn(steps) };
 };
 const after = (fen: string, move: string) => line(fen, move).steps[0]!;
 
@@ -146,5 +146,34 @@ describe('pawns', () => {
     expect(passed(Pos.from('4k3/8/8/3P4/8/8/8/4K3 w - - 0 1'), at('d5'))).toBe(true);
     expect(passed(Pos.from('4k3/2p5/8/3P4/8/8/8/4K3 w - - 0 1'), at('d5'))).toBe(false);
     expect(passed(Pos.from('4k3/8/8/2pP4/8/8/8/4K3 w - - 0 1'), at('d5'))).toBe(true);
+  });
+});
+
+describe('material', () => {
+  it('counts captures from before the move, and a queened pawn as a pawn', () => {
+    // White queens, the new queen is taken, and White takes back.
+    const race = line('8/P5k1/8/8/8/8/7r/K7 w - - 0 1', 'a7a8q h2h3 a8g8 g7g8').steps;
+    expect(netOf(race, 'w')).toMatchObject({ taken: -1, value: -1, lost: ['p'], made: [] });
+    expect(netOf(race.slice(0, 1), 'b')).toMatchObject({ taken: 0, value: -8, lost: [], theirs: ['q'] });
+  });
+  it('an even trade is even whichever side began it', () => {
+    const { steps } = line('4k3/1p6/n7/8/8/8/8/4KB2 w - - 0 1', 'f1a6 b7a6');
+    expect(netOf(steps, 'w')).toMatchObject({ taken: 0, won: [], lost: [] });
+    // Seen from the reply alone it looks like a won bishop; the move before it says otherwise.
+    expect(tacticIn(steps.slice(1), steps[0])).toBeNull();
+    expect(tacticIn(steps.slice(1))).toMatchObject({ kind: 'take' });
+  });
+  it('does not name what falls late in the line', () => {
+    const { tactic } = line('4k3/pp6/8/8/7n/8/PP5R/4K3 w - - 0 1', 'a2a3 a7a6 b2b3 b7b6 e1e2 b6b5 h2h4');
+    expect(tactic).toBeNull();
+  });
+  it('sees a queen fall even when a pawn hangs somewhere else', () => {
+    const { tactic } = line('4k3/6p1/8/4b2P/8/4P3/3n4/Q3K3 b - - 0 1', 'e5a1 e1d2 g7g6 h5g6');
+    expect(tactic).toMatchObject({ kind: 'take', prey: { s: at('a1') } });
+  });
+  it('a line settles where nothing more is to be won', () => {
+    const { steps } = line('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1', 'e4d5 e8e7 e1e2');
+    expect(outcome(steps, 'w')).toMatchObject({ net: { taken: 1 } });
+    expect(outcome(steps, 'w', 0)).toBeNull();
   });
 });

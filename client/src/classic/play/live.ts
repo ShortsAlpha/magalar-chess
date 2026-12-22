@@ -1,6 +1,6 @@
 import { computed, signal } from '@preact/signals';
-import type { DrinkKind } from '@shared';
-import { clockLeft, type ClassicClientMsg, type ClassicRoomView, type ClassicServerMsg } from '@shared/classic/net';
+import type { ClassicReserved, ClassicRoomMsg, DrinkKind } from '@shared';
+import { clockLeft, type ClassicRoomView, type ClassicServerMsg } from '@shared/classic/net';
 import { legalTargets, tryMove, type PlayedMove } from '@shared/classic/rules';
 import type { BoardMove, Color } from '@shared/classic/types';
 import { hint, pong, resetClock, serverNow } from '../../net/clock';
@@ -11,7 +11,7 @@ import * as hear from '../sounds';
 
 /** The live game against a friend. The server decides; my own move only shows a moment early. */
 
-export const table = signal<ClassicRoomView | null>(null);
+export const table = signal<(ClassicRoomView & ClassicReserved) | null>(null);
 /** My move, on its way. */
 export const sent = signal<{ game: number; ply: number; move: PlayedMove } | null>(null);
 export const premove = signal<BoardMove | null>(null);
@@ -34,8 +34,10 @@ export const current = computed(() => {
 
 const PING_MS = 10_000;
 let beats = 0;
-export const link = new Link<ClassicServerMsg, ClassicClientMsg | { t: 'ping' }>({
+export const link = new Link<ClassicServerMsg, ClassicRoomMsg | { t: 'ping' }>({
   onOpen() {
+    // The next state may be missing a move of mine that never got out.
+    fresh = true;
     resetClock();
     beats = 0;
     ordered = false;
@@ -91,7 +93,7 @@ function runPremove(): void {
   play(tryMove(t.fen, p) ? p : { ...p, promotion: 'q' });
 }
 
-export function tell(msg: ClassicClientMsg): boolean {
+export function tell(msg: ClassicRoomMsg): boolean {
   if (link.send(msg)) return true;
   say('Bağlantı yok. Gelince yeniden dene.');
   return false;

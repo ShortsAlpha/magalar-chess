@@ -28,7 +28,7 @@ export function look(pos: Pos, lines: readonly EngineLine[], sight: Sight, last:
   const seen = lines.filter((l) => !/[rbn]$/.test(l.pv[0] ?? '') || lines.length < 3).map((l) => {
     const steps = walk(pos, l.pv);
     const mate = mateFor(l.score, side);
-    const net = mate === null ? outcome(pos, steps, side) : null;
+    const net = mate === null ? outcome(steps, side) : null;
     return { steps, mate, net, real: cp(l, side) };
   }).filter((x) => x.steps.length);
   if (!seen.length) return [];
@@ -85,6 +85,14 @@ function habit(pos: Pos, move: Move, last: Uci | null, mine: Uci | null): number
   return x;
 }
 
+/** With so few men left every club player knows the way; the others muddle through. */
+const knowsEnding = (bot: Bot, pos: Pos): boolean => !!bot.sight && bot.rating >= 1200 && pos.board.filter(Boolean).length <= 5;
+/** What to ask the engine for this bot's move. */
+export function work(bot: Bot, pos: Pos): { lines: number; nodes?: number } {
+  if (!bot.sight) return { lines: 2 };
+  return knowsEnding(bot, pos) ? { lines: 1, nodes: 300_000 } : { lines: Math.min(bot.sight.width, pos.moves().length), nodes: bot.sight.nodes };
+}
+
 export interface Choice { move: Uci; /** How long a person would sit over it, 0-1. */ effort: number }
 
 /** Picks the move. `lines` come from a search with `sight.width` lines. */
@@ -95,7 +103,7 @@ export function decide(bot: Bot, pos: Pos, lines: readonly EngineLine[], last: U
   const only = lines.length === 1;
   // Close decisions and checks take longer than taking back.
   const effort = only ? 0.05 : takes ? 0.15 : Math.min(1, 0.35 + 0.65 * Math.exp(-Math.abs(best - second) / 8));
-  if (!bot.sight) return { move: lines[0].pv[0], effort };
+  if (!bot.sight || knowsEnding(bot, pos)) return { move: lines[0].pv[0], effort };
   const thoughts = look(pos, lines, bot.sight, last, mine, random);
   return thoughts[0] ? { move: thoughts[0].uci, effort } : { move: lines[0].pv[0], effort };
 }

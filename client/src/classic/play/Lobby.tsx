@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { BOT_TIMES, DEFAULT_TIME, FRIEND_TIMES, TIME_LABELS, type ClassicSummary, type ClassicTable, type ColorWish, type GameSummary, type TimeId } from '@shared/classic/net';
+import type { ClassicReserved } from '@shared';
 import { parsePgn } from '@shared/classic/rules';
 import { timeText } from '@shared/classic/tr';
 import type { Color } from '@shared/classic/types';
@@ -17,6 +18,7 @@ import { botOf, BOTS, timeTile, type BotId } from './bots';
 import { Frame } from './Frame';
 import { paths } from './paths';
 
+type OpenGame = ClassicSummary & ClassicReserved;
 type Rival = { kind: 'link' } | { kind: 'friend'; id: string } | { kind: 'bot'; id: BotId };
 interface Wish { rival: Rival; friendTime: TimeId; botTime: TimeId; color: ColorWish }
 const KEY = 'klasik-secim';
@@ -33,7 +35,7 @@ const choose = (w: Partial<Wish>) => {
   try { localStorage.setItem(KEY, JSON.stringify(wish.value)); } catch { /* private mode */ }
 };
 
-export function ClassicLobby({ games }: { /** Open games between friends, from the lobby. */ games: ClassicSummary[] }) {
+export function ClassicLobby({ games }: { /** Open games between friends, from the lobby. */ games: OpenGame[] }) {
   useEffect(() => { void deliver(); }, []);
   const link = lobbyLink.state.value;
   return (
@@ -67,7 +69,7 @@ function Unfinished() {
   );
 }
 
-function OpenGames({ games }: { games: ClassicSummary[] }) {
+function OpenGames({ games }: { games: OpenGame[] }) {
   const shown = games.filter((g) => g.status !== 'over');
   if (!shown.length) return null;
   const mine = me.value?.id;
@@ -82,7 +84,7 @@ function OpenGames({ games }: { games: ClassicSummary[] }) {
               <button type="button" class="tepsi" onClick={() => go(paths.live(g.code))}>
                 <span class="k-sure-tasi tas"><b>{timeTile(g.time).big}</b><small>{timeTile(g.time).small}</small></span>
                 <span class="tepsi-yazi">
-                  <b>{g.white && g.black ? `${g.white.name} – ${g.black.name}` : inside ? 'Senin oyunun' : `${g.host.name} rakip arıyor`}</b>
+                  <b>{g.white && g.black ? `${g.white.name} – ${g.black.name}` : inside ? (g.reserved ? `${g.reserved.name} ile oyunun` : 'Senin oyunun') : g.reserved ? `${g.host.name} seni bekliyor` : `${g.host.name} rakip arıyor`}</b>
                   <span>{g.status === 'waiting' ? (inside ? 'Rakip bekleniyor' : g.color === 'random' ? 'Renkler kurayla' : `Sen ${g.color === 'w' ? 'siyah' : 'beyaz'} oynarsın`) : 'Oyun sürüyor'}</span>
                 </span>
                 <span class="cagri">{inside ? 'Oyuna dön' : g.status === 'waiting' ? 'Otur' : 'İzle'}</span>
@@ -120,7 +122,7 @@ function NewGame() {
       go(paths.live(code));
       // The server lets me call only from inside the game, so give the door a moment.
       if (friend?.online) setTimeout(() => { if (location.pathname === paths.live(code)) callFriend(friend.id); }, 900);
-    });
+    }, friend?.id);
   };
   // Starting over throws an unfinished game away, so it asks once.
   const [asked, setAsked] = useState('');

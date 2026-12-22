@@ -7,6 +7,7 @@ import { go } from '../../net/route';
 import { me, say } from '../../net/store';
 import { Icon } from '../../ui/art';
 import { Button, Stop } from '../../ui/bits';
+import { Guard } from '../review/Guard';
 import { PersonalReport } from '../review/Report';
 import { FreeScreen, ReviewScreen } from '../review/ReviewScreen';
 import { archive, whyNot } from './archive';
@@ -53,7 +54,10 @@ export function AnalysisScreen({ id }: { id: string }) {
   }
   if (!found) return <main class="durak"><p class="bekleme" role="status">Maç açılıyor…</p></main>;
   return (
-    <ReviewScreen
+    <Guard
+      title="Bu inceleme açılamadı" text="Saklanan inceleme bozuk görünüyor. Maç duruyor; motor ona yeniden bakabilir."
+      again="Yeniden incele" onAgain={() => { setAt(null); setFound({ ...found, review: null }); }}
+    ><ReviewScreen
       game={found.game} review={found.review} me={sideOf(found, me.value?.id)} at={at} onBack={out}
       onAt={(n) => { history.replaceState(history.state, '', location.pathname + location.search + (n === null ? '' : `#${n}`)); setAt(n); }}
       onReviewed={(review) => {
@@ -61,7 +65,7 @@ export function AnalysisScreen({ id }: { id: string }) {
         archive.review(id, review).catch((e: unknown) => say(`İnceleme kaydedilemedi. ${whyNot(e)}`));
       }}
       tools={<CopyAddress />}
-    />
+    /></Guard>
   );
 }
 

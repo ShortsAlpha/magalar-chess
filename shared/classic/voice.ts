@@ -1,5 +1,5 @@
 import { chanceFor, mateFor } from './maths';
-import { forkBy, netOf, quiet, targets, type Man, type Net, type Outcome, type Tactic } from './motifs';
+import { forkBy, netOf, quiet, targets, type Man, type Net, type Tactic } from './motifs';
 import { other, sq, uciOf, type Piece, type Played, type Pos } from './pos';
 import * as tr from './tr';
 import type { Color, EngineLine, PieceType, Square, Uci } from './types';
@@ -43,7 +43,7 @@ export class Voice {
 
 // ---- pieces won and lost ----
 
-function pieces(ts: readonly PieceType[], c: tr.Case, whose: tr.Whose, article: boolean): string {
+export function pieces(ts: readonly PieceType[], c: tr.Case, whose: tr.Whose, article: boolean): string {
   return tr.list((['q', 'r', 'b', 'n', 'p'] as const).flatMap((t) => {
     const n = ts.filter((x) => x === t).length;
     if (!n) return [];
@@ -75,12 +75,17 @@ export function tell(v: Voice, t: Tactic, steps: readonly Played[], tense: Tense
   const hits = w('saldırır', 'saldırırdı', 'saldırıyor');
   const name = tr.cap(tr.piece(t.prey.piece.t));
   const cell = tr.the(sq(t.prey.s));
-  const prey = (c: tr.Case) => v.man(key.after, t.prey, c);
-  const plain = (c: tr.Case) => v.at(key.after, t.prey, c, true);
+  // A piece that only gets there on the way is named without its square: nobody finds it on the board in front of him.
+  const here = (m: Man) => t.key === 0 || steps[0]!.before.board[m.s] === m.piece;
+  const man = (m: Man, c: tr.Case) => (here(m) ? v.man(key.after, m, c) : v.own(m.piece, c));
+  const prey = (c: tr.Case) => man(t.prey, c);
+  const plain = (c: tr.Case) => (here(t.prey) ? v.at(key.after, t.prey, c, true) : tr.piece(t.prey.piece.t, c));
+  const by = (c: tr.Case) => (here(t.by) ? v.at(key.after, t.by, c, true) : tr.piece(t.by.piece.t, c));
+  const guard = (pos: Pos, c: tr.Case) => (here(t.guard!) ? v.man(pos, t.guard!, c) : v.own(t.guard!.piece, c));
   switch (t.kind) {
     case 'fork': {
       // One "rakibin" is enough for both.
-      const both = [v.man(key.after, t.second!, 'dat'), prey('dat')];
+      const both = [man(t.second!, 'dat'), prey('dat')];
       const same = both.every((x) => x.startsWith('rakibin '));
       return {
         head: `${tr.cap(tr.piece(t.by.piece.t))} çatalı`,
@@ -98,21 +103,21 @@ export function tell(v: Voice, t: Tactic, steps: readonly Played[], tense: Tense
       return { head: 'Şiş', text: `${lead} ${v.man(key.after, t.second!, 'dat')} ${hits}; o çekilince arkasındaki ${plain('nom')} ${falls}.` };
     case 'discovered':
       if (t.check === 'double') return { head: 'Çifte şah', text: `${lead} ile iki taş birden şah ${w('çeker', 'çekerdi', 'çekiyor')}; ardından ${prey('nom')} ${falls}.` };
-      if (t.check) return { head: 'Açarak şah', text: `${lead} oynanınca ${v.at(key.after, t.by, 'nom', true)} şah ${w('çeker', 'çekerdi', 'çekiyor')}; ardından ${prey('nom')} ${falls}.` };
-      return { head: 'Açarak saldırı', text: `${lead} ile ${tr.piece(key.move.piece.t)} yoldan ${w('çekilir', 'çekilirdi', 'çekiliyor')}, ${v.at(key.after, t.by, 'nom', true)} de ${prey('dat')} ${hits}.` };
+      if (t.check) return { head: 'Açarak şah', text: `${lead} oynanınca ${by('nom')} şah ${w('çeker', 'çekerdi', 'çekiyor')}; ardından ${prey('nom')} ${falls}.` };
+      return { head: 'Açarak saldırı', text: `${lead} ile ${tr.piece(key.move.piece.t)} yoldan ${w('çekilir', 'çekilirdi', 'çekiliyor')}, ${by('nom')} de ${prey('dat')} ${hits}.` };
     case 'trapped':
       return { head: `${name} kapana kısıldı`, text: `${lead} ${prey('dat')} ${hits}; onun güvenli kaçış karesi ${w('yok', 'yoktu')}.` };
     case 'guardTaken':
-      return { head: 'Koruyan taş gidiyor', text: `${lead} ${v.at(key.before, t.guard!, 'acc')} ${w('alır', 'alırdı', 'alıyor')}. ${tr.cap(cell)} koruyan oydu; ardından ${plain('nom')} ${falls}.` };
+      return { head: 'Koruyan taş gidiyor', text: `${lead} ${guard(key.before, 'acc')} ${w('alır', 'alırdı', 'alıyor')}. ${here(t.prey) ? tr.cap(cell) : tr.cap(tr.piece(t.prey.piece.t, 'acc'))} koruyan oydu; ardından ${here(t.prey) ? plain('nom') : 'o'} ${falls}.` };
     case 'guardLured':
-      return { head: 'Koruyan taş çekiliyor', text: `${lead} ${v.at(key.after, t.guard!, 'acc')} yerinden ${w('oynatır', 'oynatırdı', 'oynatıyor')}. ${tr.cap(cell)} koruyan oydu; ardından ${plain('nom')} ${falls}.` };
+      return { head: 'Koruyan taş çekiliyor', text: `${lead} ${guard(key.after, 'acc')} yerinden ${w('oynatır', 'oynatırdı', 'oynatıyor')}. ${here(t.prey) ? tr.cap(cell) : tr.cap(tr.piece(t.prey.piece.t, 'acc'))} koruyan oydu; ardından ${here(t.prey) ? plain('nom') : 'o'} ${falls}.` };
     case 'take': {
       const it = (c: tr.Case) => v.at(fall.before, t.prey, c);
       if (t.key > 0) return { head: `${name} düşüyor`, text: `${sanOf(steps[0]!)} ile başlayan yolda ${sanOf(key)} ${it('acc')} ${w('alır', 'alırdı')}.` };
       const takes = you ? w('alırsın', 'alabilirdin', 'alıyorsun') : w('alır', 'alabilirdi', 'alıyor');
-      if (t.why === 'free') return { head: `Korumasız ${tr.piece(t.prey.piece.t)}`, text: `${lead} ile ${it('acc')} bedavaya ${takes}.` };
-      if (t.why === 'pinnedGuard') return { head: 'Koruyan taş açmazda', text: `${lead} ile ${it('acc')} ${takes}; ${v.at(key.after, t.guard!, 'nom')} şahına bağlı olduğu için geri ${w('alamaz', 'alamazdı', 'alamıyor')}.` };
-      if (t.why === 'cheaper') return { head: `${name} hedefte`, text: `${lead} ile ${it('acc')} ${takes}; karşılığında en fazla bir ${tr.piece(t.by.piece.t)} ${w('gider', 'giderdi')}.` };
+      if (t.why === 'pinnedGuard') return { head: 'Koruyan taş açmazda', text: `${lead} ile ${it('acc')} ${takes}; ${guard(key.after, 'nom')} şahına bağlı olduğu için geri ${w('alamaz', 'alamazdı', 'alamıyor')}.` };
+      if (t.given.length) return { head: `${name} hedefte`, text: `${lead} ile ${it('acc')} ${takes}; karşılığında ${pieces(t.given, 'nom', 'bare', true)} ${w('gider', 'giderdi', 'gidiyor')}.` };
+      if (t.why === 'free' || t.why === 'cheaper') return { head: `Korumasız ${tr.piece(t.prey.piece.t)}`, text: `${lead} ile ${it('acc')} bedavaya ${takes}.` };
       return { head: `${name} yeterince korunmuyor`, text: `${lead} ile ${it('acc')} ${takes}; ${cell} koruyanlar ${w('yetmez', 'yetmezdi', 'yetmiyor')}.` };
     }
   }
@@ -151,36 +156,40 @@ export function caption(v: Voice, step: Played, prev: Played | undefined): strin
   const fork = forkBy(after, move.to);
   if (fork) return line(`${who}hem ${tr.piece(fork.prey[0]!.piece.t, 'dat')} hem ${tr.piece(fork.prey[1]!.piece.t, 'dat')} ${y('saldırır', 'saldırırsın')}: çatal`);
   if (castles(step)) return line(`${who}rok ${y('yapar', 'yaparsın')}${check}`);
-  if (before.checked()) return move.piece.t === 'k' ? line(`${y('rakibin şahı', 'şahın')} ${tr.to(to)} kaçar`) : line(`${who}şahı ${tr.piece(move.piece.t, 'ins')} ${y('kapatır', 'kapatırsın')}`);
+  if (before.checked()) return move.piece.t === 'k' ? line(`${y('rakibin şahı', 'şahın')} ${tr.to(to)} kaçar`) : line(`${who}araya ${tr.piece(move.piece.t, 'acc')} ${y('koyar', 'koyarsın')}`);
   if (check) return line(move.piece.t === 'p' ? `${who}piyonla şah ${y('çeker', 'çekersin')}` : `${who}${tr.on(to)} şah ${y('çeker', 'çekersin')}`);
   const aim = targets(after, move.to)[0];
   if (aim) return line(`${who}${tr.piece(move.piece.t, 'ins')} ${tr.onWhich(sq(aim.s))} ${tr.piece(aim.piece.t, 'dat')} ${y('saldırır', 'saldırırsın')}`);
   return line(`${who}${tr.piece(move.piece.t, 'acc')} ${tr.to(to)} ${move.piece.t === 'p' ? y('sürer', 'sürersin') : y('oynar', 'oynarsın')}`);
 }
 
-/** The line up to the point where it has made its point, seen from `side`. */
-export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color, line: EngineLine | undefined, result: Outcome | null): Demo | undefined {
+/**
+ * A line to play through. `prior` is the move that led here, so that the balance at the end counts from before it;
+ * `plies` is where the line has made its point.
+ */
+export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color, line: EngineLine | undefined, plies = 0, prior?: Played): Demo | undefined {
   if (!steps.length) return undefined;
   const mated = steps.at(-1)!.after.mated();
-  const need = result?.net.value ? result.plies : 0;
-  const shown = mated ? steps : steps.slice(0, Math.max(need, Math.min(steps.length, 5)));
+  let to = mated ? steps.length : Math.min(steps.length, Math.max(plies, 5));
+  // Not in the middle of an exchange, if a calm moment is near.
+  if (!mated && !quiet(steps[to - 1]!.after, steps[to]?.move)) for (let i = to + 1; i <= Math.min(steps.length, to + 4); i++) if (quiet(steps[i - 1]!.after, steps[i]?.move)) { to = i; break; }
+  const shown = steps.slice(0, to);
   const mine = v.mine(side);
   const w = line ? chanceFor(line.score, side) : 50;
   const mate = line ? mateFor(line.score, side) : null;
   let end = '';
   if (!mated && mate !== null) end = mine === mate > 0 ? 'Buradan sonrası mat.' : 'Buradan sonrası mat; kaçışın yok.';
   else if (!mated) {
-    const calm = quiet(shown.at(-1)!.after, steps[shown.length]?.move);
     // Told from the reader's side: "you lost a rook" says more than "the opponent won a rook".
-    const reader = mine ? side : other(side);
-    const net = calm ? netOf(start, shown.at(-1)!.after, reader) : undefined;
-    const now = NOW[standing(mine ? w : 100 - w)]![1];
-    if (net && net.value >= 1) end = `Sonuç: ${winning(net)} kazandın; ${now}.`;
-    else if (net && net.value <= -1) end = `Sonuç: ${losing(net, true)} kaybettin; ${now}.`;
-    else end = `Sonuç: ${now}.`;
+    const net = quiet(shown.at(-1)!.after, steps[to]?.move) ? netOf(prior ? [prior, ...shown] : shown, mine ? side : other(side)) : null;
+    const said = !net ? [] : [
+      net.taken >= 1 ? `${winning(net)} kazandın` : net.taken <= -1 ? `${losing(net, true)} kaybettin` : '',
+      net.made.length ? `${tr.piece(net.made[0]!)} çıktın` : '', net.theirs.length ? `rakip ${tr.piece(net.theirs[0]!)} çıktı` : '',
+    ].filter(Boolean);
+    end = `Sonuç: ${[...said, NOW[standing(mine ? w : 100 - w)]![1]].join('; ')}.`;
   }
   return {
     startFen: start.fen(), end,
-    steps: shown.map((s, i): DemoStep => ({ uci: uciOf(s.move), san: s.before.san(s.move), fen: s.after.fen(), caption: caption(v, s, shown[i - 1]) })),
+    steps: shown.map((s, i): DemoStep => ({ uci: uciOf(s.move), san: s.before.san(s.move), fen: s.after.fen(), caption: caption(v, s, shown[i - 1] ?? prior) })),
   };
 }

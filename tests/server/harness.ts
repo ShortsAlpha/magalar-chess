@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -7,9 +8,16 @@ import {
   type Action, type ClientMsg, type GameEvent, type GameView, type LobbyClientMsg, type LobbyServerMsg, type RoomView, type ServerMsg,
 } from '@shared';
 
-export const PORT = 8797;
+/** A free port for every test file, so that two runs on one machine never talk to each other's server. */
+export const PORT = await new Promise<number>((done, failed) => {
+  const probe = createServer().once('error', failed).listen(0, '127.0.0.1', () => {
+    const { port } = probe.address() as AddressInfo;
+    probe.close(() => done(port));
+  });
+});
 export const BASE = `http://127.0.0.1:${PORT}`;
-export const CODE = 'test-kodu';
+/** Different for every test file: whoever accepts it is the server started here. */
+export const CODE = `test-${crypto.randomUUID().slice(0, 8)}`;
 export const NAMES = ['Ada', 'Işıl', 'Gökçe', 'Şule', 'Ömer', 'Çağrı'];
 export const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -38,7 +46,9 @@ export class Server {
     this.child.stderr!.on('data', (x) => (this.log += x));
     for (let i = 0; i < 160; i++) {
       if (this.child.exitCode !== null) break;
-      if (await fetch(`${BASE}/api/me`).then((r) => r.status === 401, () => false)) return;
+      const status = await post('/api/login', { code: CODE }).then((r) => r.status, () => 0);
+      if (status === 200) return;
+      if (status === 401) throw new Error(`another server is listening on port ${PORT}`);
       await sleep(500);
     }
     throw new Error(`wrangler dev did not start:\n${this.log}`);

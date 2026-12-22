@@ -61,29 +61,7 @@ export function phaseStarts(positions: readonly Pos[]): { middlegame: number | n
 export const phaseAt = (ply: number, middlegame: number | null, endgame: number | null): Phase =>
   endgame !== null && ply >= endgame ? 'endgame' : middlegame !== null && ply >= middlegame ? 'middlegame' : 'opening';
 
-/** Accuracy -> strength, a rule of thumb read off rapid games; hence a wide range and the word "tahmin" next to it. */
-const CURVE: [number, number][] = [[30, 200], [45, 400], [55, 650], [65, 950], [72, 1200], [78, 1450], [84, 1750], [89, 2050], [93, 2350], [96, 2600], [99, 2900]];
-function onCurve(x: number): number {
-  if (x <= CURVE[0]![0]) return CURVE[0]![1];
-  for (let i = 1; i < CURVE.length; i++) {
-    const [x0, y0] = CURVE[i - 1]!, [x1, y1] = CURVE[i]!;
-    if (x <= x1) return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
-  }
-  return CURVE.at(-1)![1];
-}
-export function strength(accuracy: number, losses: readonly number[], opponent?: number): SideReview['strength'] {
-  if (losses.length < 8) return null;
-  const own = onCurve(accuracy);
-  const byLoss = clamp(2700 - 310 * mean(losses), 200, 2800);
-  let guess = 0.7 * own + 0.3 * byLoss;
-  // Whom you play says something about you too, just not much.
-  if (opponent) guess = 0.8 * guess + 0.2 * opponent;
-  const half = losses.length < 15 ? 200 : losses.length < 30 ? 150 : 100;
-  const round = (x: number) => Math.round(clamp(x, 100, 3000) / 50) * 50;
-  return { low: round(guess - half), high: round(guess + half) };
-}
-
-export function sideReview(plies: readonly PlyReview[], c: Color, first: Color, marks: { middlegame: number | null; endgame: number | null }, opponent?: number): SideReview {
+export function sideReview(plies: readonly PlyReview[], c: Color, first: Color, marks: { middlegame: number | null; endgame: number | null }): SideReview {
   const own = plies.map((ply, i) => ({ ply, i })).filter(({ i }) => (i % 2 === 0) === (c === first));
   const accuracyOf = (picks: typeof own) => gameAccuracy(picks.map(({ ply }) => ply.accuracy));
   const counts: SideReview['counts'] = {};
@@ -93,6 +71,6 @@ export function sideReview(plies: readonly PlyReview[], c: Color, first: Color, 
     const picks = own.filter(({ i }) => phaseAt(i, marks.middlegame, marks.endgame) === phase);
     if (picks.length >= 2) phases[phase] = accuracyOf(picks);
   }
-  const accuracy = accuracyOf(own);
-  return { accuracy, strength: strength(accuracy, own.map(({ ply }) => ply.loss), opponent), counts, phases };
+  // No playing strength: measured against bots of known strength, one game says next to nothing about it.
+  return { accuracy: accuracyOf(own), strength: null, counts, phases };
 }

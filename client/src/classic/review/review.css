@@ -25,6 +25,9 @@
 .k-calisma p { flex: none; max-width: 100%; font-variant-numeric: tabular-nums; }
 .k-calisma[role='alert'] { padding: 10px 14px; border-radius: 6px; background: rgb(4 20 15 / 0.55); }
 .k-calisma[role='alert'] p { flex: 1; }
+.k-derin { padding: 9px 14px; border-radius: 6px; background: rgb(4 20 15 / 0.45); }
+.k-derin p { flex: 0 1 auto; }
+.k-derin .dugme { min-height: 40px; }
 .k-dolum { flex: 1; height: 8px; border-radius: 4px; overflow: hidden; background: rgb(4 20 15 / 0.6); }
 .k-dolum i { display: block; height: 100%; background: linear-gradient(#efc266, #c58d30); transform-origin: left; transition: transform 0.4s linear; }
 
@@ -156,10 +159,8 @@
 .k-oyuncu-alt { display: block; margin-top: 8px; font-weight: 600; line-height: 1.2; color: #6d5436; }
 .k-isabet b { font: 400 2.1rem/1.25 var(--tabela); }
 .k-isabet th { font-size: 1.02rem; }
-.k-guc td { font-size: 0.98rem; }
-.k-guc small { display: block; font-weight: 500; color: #6d5436; line-height: 1.2; }
-.k-guc > * { padding-bottom: 12px; }
-.k-guc + tr > * { border-top: 1px solid rgb(120 84 40 / 0.28); padding-top: 11px; }
+.k-isabet > * { padding-bottom: 12px; }
+.k-isabet + tr > * { border-top: 1px solid rgb(120 84 40 / 0.28); padding-top: 11px; }
 .k-evre-satiri th { font-weight: 500; }
 .k-evre-satiri.ilk > * { border-top: 1px solid rgb(120 84 40 / 0.28); padding-top: 10px; }
 .k-karne tr:has(+ .k-evre-satiri.ilk) > * { padding-bottom: 10px; }
@@ -305,3 +306,6 @@
   .k-uyari { margin-top: 20px; padding: 20px 18px 22px; }
   .k-rapor { padding: 18px 16px 22px; }
 }
+
+/* The hint about slow 3D graphics belongs to the arcade. Here there is no 3D, and it would lie on the board. */
+body:has(.k-sayfa) .yavas-not { display: none; }

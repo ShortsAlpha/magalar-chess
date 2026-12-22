@@ -36,7 +36,8 @@ export interface ReviewOptions {
   analyse: Analyse;
   engine: string;
   book?: Book | null;
-  ratings?: { white?: number | undefined; black?: number | undefined };
+  /** For slow machines: the same depth, whatever time it takes. */
+  patient?: boolean;
   /** How many positions may be worked on at once. */
   width?: number;
   signal?: Cancel;
@@ -169,6 +170,8 @@ function regains(after: Pos, take: Move, side: Color): boolean {
 
 export async function makeReview(o: ReviewOptions): Promise<Review> {
   const { startFen, moves, analyse, book, signal, onProgress } = o;
+  const patience = o.patient ? 6 : 1;
+  const quick = { ...PASS1, ms: PASS1.ms * patience }, slow = { ...PASS2, ms: PASS2.ms * patience };
   const { positions, steps } = replay(startFen, moves);
   const n = steps.length;
   const lines: (EngineLine[] | undefined)[] = positions.map((p) => (choices(p) ? undefined : []));
@@ -203,8 +206,8 @@ export async function makeReview(o: ReviewOptions): Promise<Review> {
       version: REVIEW_VERSION, engine: o.engine, madeAt, startFen, plies,
       lines: lines.map((l) => l ?? []),
       opening, ...marks,
-      white: sideReview(plies, 'w', first, marks, o.ratings?.black),
-      black: sideReview(plies, 'b', first, marks, o.ratings?.white),
+      white: sideReview(plies, 'w', first, marks),
+      black: sideReview(plies, 'b', first, marks),
       moments: moments(plies, steps),
     };
   };
@@ -228,7 +231,7 @@ export async function makeReview(o: ReviewOptions): Promise<Review> {
   };
 
   await run(lines.flatMap((l, i) => (l ? [] : [i])), async (i) => {
-    lines[i] = trim(await analyse({ startFen, moves: moves.slice(0, i), ...PASS1 }, signal));
+    lines[i] = trim(await analyse({ startFen, moves: moves.slice(0, i), ...quick }, signal));
     done += PASS1.nodes;
     part = 0.3 * (done / total);
     report(1);
@@ -250,14 +253,14 @@ export async function makeReview(o: ReviewOptions): Promise<Review> {
     if (take) {
       const accept = judged[i]?.gift;
       if (accept) taken[i] = await answer(i, accept);
-    } else lines[i] = trim(await analyse({ startFen, moves: moves.slice(0, i), ...PASS2 }, signal));
+    } else lines[i] = trim(await analyse({ startFen, moves: moves.slice(0, i), ...slow }, signal));
     done++;
     part = 0.3 + 0.7 * (done / total);
     report(2);
   });
   async function answer(i: number, accept: Uci): Promise<EngineLine | undefined> {
     const after = [...moves.slice(0, i + 1), accept];
-    const [line] = trim(await analyse({ startFen, moves: after, lines: 1, nodes: PASS2.nodes / 2, ms: PASS2.ms / 2 }, signal));
+    const [line] = trim(await analyse({ startFen, moves: after, lines: 1, nodes: PASS2.nodes / 2, ms: slow.ms / 2 }, signal));
     if (line) return { ...line, pv: [accept, ...line.pv] };
     // Taking ends the game at once.
     const end = replay(startFen, after).positions.at(-1)!;
@@ -298,6 +301,26 @@ export function moments(plies: readonly PlyReview[], steps: readonly Played[]): 
   const last = steps.length - 1;
   if (picks.length < 5 && last >= 0 && steps[last]!.after.mated() && !picks.includes(last) && plies.length === steps.length) picks.push(last);
   return picks.sort((a, b) => a - b);
+}
+
+/** The engine had too little time for this one: a slow or busy machine. A normal review looks 13 or more half-moves deep. */
+export function shallow(review: Review): boolean {
+  const depths = review.lines.flatMap((l) => (l[0] && l[0].score.mate === undefined ? [l[0].depth] : [])).sort((a, b) => a - b);
+  return depths.length >= 6 && depths[depths.length >> 1]! < 11;
+}
+/** A review of an older version, judged again from the engine lines it already has. */
+export function renew(old: Review, book: Book | null): Promise<Review> {
+  const moves = old.plies.map((p) => p.uci);
+  return makeReview({
+    startFen: old.startFen, moves, engine: old.engine, book,
+    analyse: async (job) => {
+      const i = job.moves.length;
+      // One line is asked for only to see what follows when a sacrifice is taken.
+      const taken = job.lines === 1 ? old.plies[i - 2]?.taken : undefined;
+      if (job.lines === 1) return taken && taken.pv[0] === job.moves[i - 1] ? [{ ...taken, pv: taken.pv.slice(1) }] : [];
+      return old.lines[i] ?? [];
+    },
+  }).then((r) => ({ ...r, madeAt: old.madeAt }));
 }
 
 export const colorOf = (review: Review, ply: number): Color => {

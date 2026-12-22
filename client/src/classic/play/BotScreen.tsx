@@ -3,7 +3,7 @@ import { TIMES } from '@shared/classic/net';
 import { timeText } from '@shared/classic/tr';
 import type { Color } from '@shared/classic/types';
 import { tick } from '../../net/clock';
-import { go } from '../../net/route';
+import { go, path } from '../../net/route';
 import { me } from '../../net/store';
 import { Button } from '../../ui/bits';
 import { engineState } from '../engine';
@@ -11,6 +11,7 @@ import { arrive, begin, canTakeBack, deliver, forget, giveUp, leftOf, match, min
 import { botOf } from './bots';
 import { choose, drink, myKind } from './cups';
 import { Duel, Sure, useMoves, type Player } from './Duel';
+import { AboutButton } from '../review/About';
 import { Frame } from './Frame';
 import { paths } from './paths';
 import { Fortune, howItEnded, ResultSlip } from './Result';
@@ -19,7 +20,8 @@ export function BotScreen() {
   const m = match.value;
   useEffect(() => arrive(), []);
   // Nothing on the board: choose somebody in the lobby.
-  useEffect(() => { if (!m) go(paths.lobby); }, [!m]);
+  // Replaced, so that the back button does not lead here again.
+  useEffect(() => { if (!m) { history.replaceState(null, '', paths.lobby + (import.meta.env.DEV ? location.search : '')); path.value = paths.lobby; } }, [!m]);
   return m ? <Playing m={m} /> : null;
 }
 
@@ -65,7 +67,7 @@ function Playing({ m }: { m: BotMatch }) {
   }
 
   return (
-    <Frame title={`${bot.name} ile, ${timeText(time)}`} back={out} backLabel="Klasik’e dön" wide>
+    <Frame title={`${bot.name} ile, ${timeText(time)}`} back={out} backLabel="Klasik’e dön" wide tools={<AboutButton />}>
       <Duel
         key={m.key} moves={moves} orientation={m.side} white={player('w')} black={player('b')} movable={!m.result && turn === m.side}
         base={time?.base ?? null} onMove={playMine} panel={panel}

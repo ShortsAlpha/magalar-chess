@@ -118,10 +118,10 @@ export function createRoom(mode: ModeId, done: (code: string) => void): void {
   if (!lobbyLink.send({ t: 'create', mode })) say(NO_LINE);
 }
 
-/** A game of Klasik against a friend; `done` gets its code. */
-export function createClassic(time: TimeId, color: ColorWish, done: (code: string) => void): void {
+/** A game of Klasik; `done` gets its code. With `friend` the seat is kept for that player. */
+export function createClassic(time: TimeId, color: ColorWish, done: (code: string) => void, friend?: string): void {
   onCreatedClassic = done;
-  if (!lobbyLink.send({ t: 'createClassic', time, color })) say(NO_LINE);
+  if (!lobbyLink.send({ t: 'createClassic', time, color, ...(friend ? { friend } : {}) })) say(NO_LINE);
 }
 
 // ---- room ----

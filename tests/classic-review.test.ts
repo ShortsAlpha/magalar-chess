@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { explain, hints, isError, sceneOf, withMotifs, type Coach, type Demo, type Say, type Scene } from '@shared/classic/coach';
 import { chance, gameAccuracy, mateFor, moveAccuracy, scoreText } from '@shared/classic/maths';
 import { openBook } from '@shared/classic/openings';
-import { at, other } from '@shared/classic/pos';
+import { at } from '@shared/classic/pos';
 import { colorOf, makeReview, plyNumber } from '@shared/classic/review';
 import { parsePgn, splitUci } from '@shared/classic/rules';
 import { storyOf } from '@shared/classic/story';
 import * as tr from '@shared/classic/tr';
 import { START_FEN, type Color, type EngineLine, type PieceType, type Review } from '@shared/classic/types';
+import { CASES, coachOn } from './classic/positions';
+import { lies, untold } from './classic/truth';
 import { CLUB, FAMOUS, fromRecord, recorded } from './classic/games';
 
 const cache = new Map<string, Promise<Scene>>();
@@ -159,7 +161,6 @@ describe('numbers', () => {
   it('orders players by how well they played', async () => {
     const good = (await game('opera')).review.white, weak = (await game('acemi1')).review.white;
     expect(good.accuracy).toBeGreaterThan(weak.accuracy + 15);
-    expect(good.strength!.low).toBeGreaterThan(weak.strength!.high);
   });
   it('a long game has all its phases', async () => {
     const { review } = await game('maraton');
@@ -184,6 +185,7 @@ function checkText(text: string, where: string): void {
   expect(text, where).not.toMatch(/undefined|null|NaN|\[object| {2}|\.\.|,\.|;\.| [.,;:]/);
   expect(text, where).toMatch(/^(\[\[|[a-h][1-8]'|%|\d+\. |[A-ZÇĞİÖŞÜ])/);
   expect(text, where).toMatch(/[.!]$/);
+  expect(text, where).not.toMatch(/(?:[aıou][^aeıioöuü\s]*) de |(?:[eiöü][^aeıioöuü\s]*) da /);
   for (const [, square, ending] of text.matchAll(/(?<!\[\[[^\]]*)\b([a-h][1-8])'(\p{L}+)/gu)) expect(ENDINGS[square![1]!], `${where}: ${square}'${ending}`).toContain(ending);
 }
 /** "X'teki <taş>" in the text must be one of the recorded claims, and each claim must hold on chess.js's board. */
@@ -198,31 +200,6 @@ function checkSay(say: Say, reader: Color, where: string): void {
     if (c.piece.c === reader) expect(say.text, where).not.toMatch(new RegExp(`rakibin ${spot}`, 'i'));
   }
 }
-const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const balance = (fen: string, c: Color) => new Chess(fen).board().flat().reduce((sum, p) => sum + (p ? (p.color === c ? 1 : -1) * VALUE[p.type]! : 0), 0);
-const NUMBER: Record<string, number> = { bir: 1, iki: 2, üç: 3, dört: 4, beş: 5, altı: 6, yedi: 7, sekiz: 8 };
-/** The worth of "bir kale ve iki piyon" or "vezirini ve bir piyonunu". */
-function worth(words: string): number {
-  let sum = 0, n = 1;
-  for (const w of words.toLocaleLowerCase('tr').split(/[\s,]+/)) {
-    if (w in NUMBER) { n = NUMBER[w]!; continue; }
-    const t = PIECE_WORD.find(([re]) => re.test(w))?.[1];
-    if (t) { sum += n * VALUE[t]!; n = 1; }
-  }
-  return sum;
-}
-/** "… karşılığında … kaybedersin": the same difference must appear on the board somewhere along the line. */
-function checkMaterial(text: string, startFen: string, fens: string[], reader: Color, where: string): void {
-  const m = /^(rakip )?(?:(.+?) karşılığında )?([^;.]+?) (kaybedersin|kaybeder|kaybettin|kaybetti|kazanırsın|kazanır|kazandın|kazandı)(?!\p{L})/iu.exec(text.replace(/^.*(yolda |sonunda |Sonuç: )/u, ''));
-  if (!m) return;
-  const [, foe, given, got, verb] = m;
-  const who = foe ? other(reader) : reader;
-  expect(/n$/.test(verb!), `${where}: person in "${text}"`).toBe(!foe);
-  const sign = verb!.startsWith('kayb') ? -1 : 1;
-  const claimed = sign * (worth(got!) - (given ? worth(given) : 0));
-  const seen = fens.map((f) => balance(f, who) - balance(startFen, who));
-  expect(seen, `${where}: "${text}"`).toContain(claimed);
-}
 function checkDemo(demo: Demo, reader: Color, where: string): void {
   const chess = new Chess(demo.startFen);
   for (const step of demo.steps) {
@@ -233,7 +210,7 @@ function checkDemo(demo: Demo, reader: Color, where: string): void {
     expect(chess.fen(), w).toBe(step.fen);
     checkText(step.caption, w);
     if (chess.isCheckmate()) { expect(step.caption, w).toBe('Şah mat.'); continue; }
-    if (!/çatal|kaçar|kapat/.test(step.caption)) expect(/ şah çek/.test(step.caption), w).toBe(chess.isCheck());
+    if (!/çatal|kaçar|araya/i.test(step.caption)) expect(/ şah çek/.test(step.caption), w).toBe(chess.isCheck());
     expect(/^Raki[pb]/.test(step.caption), w).toBe(!me);
     const takes = /([a-h][1-8])'[td][ea]ki (\p{L}+) alır/u.exec(step.caption);
     if (takes) {
@@ -249,7 +226,6 @@ function checkDemo(demo: Demo, reader: Color, where: string): void {
   }
   if (demo.end) {
     checkText(demo.end, `${where} end`);
-    checkMaterial(demo.end, demo.startFen, [demo.steps.at(-1)!.fen], reader, `${where} end`);
   }
 }
 /** Every move written in a text must come from the game or from an engine line of this moment. */
@@ -271,8 +247,6 @@ function checkCoach(s: Scene, ply: number, reader: Color): Coach {
   const where = `${label(s, ply)} (${reader})`;
   const says = [...c.body, ...(c.cost ? [c.cost] : []), ...(c.better ? [c.better] : [])];
   const known = sansOf(s, ply);
-  const start = s.positions[ply]!.fen();
-  const reply = [s.positions[ply + 1]!.fen(), ...(c.why?.steps.map((x) => x.fen) ?? [])];
   for (const say of says) {
     checkSay(say, reader, where);
     for (const [, san] of say.text.matchAll(/\[\[(.+?)\]\]/g)) expect(known, `${where}: ${san} in "${say.text}"`).toContain(san);
@@ -282,14 +256,39 @@ function checkCoach(s: Scene, ply: number, reader: Color): Coach {
       expect(all.map((n) => tr.count(n)), where).toContain(mate[1]!.toLocaleLowerCase('tr'));
     }
   }
-  const full = (pv: string[], from: number) => { const chess = new Chess(s.positions[from]!.fen()); const out = [chess.fen()]; for (const u of pv) { try { chess.move(splitUci(u)); out.push(chess.fen()); } catch { break; } } return out; };
-  const roads = [...reply, ...full(s.review.lines[ply + 1]?.[0]?.pv ?? [], ply + 1), ...full(s.review.plies[ply]!.taken?.pv ?? [], ply + 1)];
-  for (const say of [...c.body, ...(c.cost ? [c.cost] : [])]) checkMaterial(say.text, start, roads, reader, where);
+  // Material, distance, place and evaluation of every claim, counted independently.
+  expect(lies(s, ply, reader, c), where).toEqual([]);
   if (c.head) expect(c.head.length, where).toBeLessThanOrEqual(34);
   if (c.why) checkDemo(c.why, reader, `${where} neden`);
   if (c.best) checkDemo(c.best, reader, `${where} iyisi`);
   return c;
 }
+
+describe('where an earlier coach was wrong', () => {
+  const text = (c: Coach) => [c.head, ...c.body.map((b) => b.text), c.cost?.text ?? '', c.better?.text ?? '', c.lesson ?? '', c.why?.end ?? '', c.best?.end ?? ''].join(' | ');
+  it.each(CASES.map((c) => c.name))('%s', async (name) => {
+    const { scene, ply, side } = await coachOn(name);
+    for (const reader of ['w', 'b'] as const) expect(lies(scene, ply, reader, explain(scene, ply, reader)), side).toEqual([]);
+  });
+  it.each<[string, RegExp | null, RegExp | null]>([
+    ['phantom queen after Rf2+', /kaleni kaybedersin/i, /vezirini/],
+    ['promotion, Ka7', /d6'daki piyonu durdurulamıyor/, /vezirini kaybe/],
+    ['even trade on a6', null, /kaybedersin/],
+    ['quiet g3', null, /kaybedersin|alırdı/],
+    ['quiet c5', null, /kaybedersin|alırdı/],
+    ['Bc4 is no lost bishop', null, /kaybedersin/],
+    ['one knight on f2', /Bir piyon karşılığında atını kaybedersin/, /iki atını kaybedersin/],
+    ['Nbd2', null, /piyonunu kaybedersin/],
+    ['Rotlewi e5', /\[\[Bb6\+\]\] şah çeker, ardından \[\[Ng4\]\]/, /kaybedersin/],
+    ['d5 shuts the line', /b7'deki filinin yolunu kapatıyordu/, null],
+    ['queen trade on e7', /vezirini kaybedersin.*vezirleri değiştirmek/, /koruyordu/],
+    ['d5 with the king at home', null, /önünü açtın|önü açıldı/],
+  ])('%s: says what is true and not what is not', async (name, says, never) => {
+    const t = text((await coachOn(name)).coach);
+    if (says) expect(t).toMatch(says);
+    if (never) expect(t).not.toMatch(never);
+  });
+});
 
 describe('texts are true', () => {
   it.each([...Object.keys(FAMOUS), ...CLUB])('%s', async (name) => {
@@ -324,6 +323,7 @@ describe('texts are true', () => {
         const played = new Set(s.review.plies.map((p) => p.san));
         for (const line of story) {
           checkText(line, `${name}: ${line}`);
+          expect(untold(s, line)).toBeNull();
           for (const [, san] of line.matchAll(/\[\[(.+?)\]\]/g)) expect(played, line).toContain(san);
         }
       }
@@ -335,6 +335,7 @@ describe('Turkish', () => {
   it('endings on squares and names', () => {
     expect([tr.onWhich('e5'), tr.to('f7'), tr.the('g6'), tr.from('a3'), tr.of('h1')]).toEqual(["e5'teki", "f7'ye", "g6'yı", "a3'ten", "h1'in"]);
     expect([tr.dative('Ayşe'), tr.dative('Umut'), tr.dative('Ali'), tr.dative('Oğuz')]).toEqual(["Ayşe'ye", "Umut'a", "Ali'ye", "Oğuz'a"]);
+    expect(['atını', 'vezirini', 'piyonunu', 'kaleni'].map(tr.too)).toEqual(['da', 'de', 'da', 'de']);
     expect([tr.piece('r', 'acc'), tr.piece('r', 'acc', 'yours'), tr.piece('n', 'gen', 'theirs')]).toEqual(['kaleyi', 'kaleni', 'atının']);
   });
 });

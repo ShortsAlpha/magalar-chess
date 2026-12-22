@@ -1,5 +1,5 @@
 import { chances, explain, isError, type Scene } from './coach';
-import { offer } from './motifs';
+import { netOf, offer, quiet, type Net } from './motifs';
 import { colorOf } from './review';
 import * as tr from './tr';
 import type { Color, EndReason, GameResult, GamePlayer } from './types';
@@ -9,6 +9,17 @@ import { losing, mv, standing } from './voice';
 export interface Ending { white: Pick<GamePlayer, 'name'>; black: Pick<GamePlayer, 'name'>; result: GameResult; reason: EndReason }
 
 const moveNumber = (s: Scene, ply: number) => s.positions[ply]!.full;
+/** What the coach says a move costs is said as a fact only if the game really went that way. */
+function reallyLost(s: Scene, ply: number, claim: Net | undefined): Net | null {
+  if (!claim || claim.taken >= 0) return null;
+  const side = colorOf(s.review, ply);
+  for (let i = ply + 1; i < Math.min(s.steps.length, ply + 8); i++) {
+    if (!quiet(s.steps[i]!.after, s.steps[i + 1]?.move)) continue;
+    const net = netOf(s.steps.slice(ply, i + 1), side);
+    if (net.taken <= Math.min(-1, claim.taken + 1) && net.lost.length && !net.theirs.length) return net;
+  }
+  return null;
+}
 
 export function storyOf(s: Scene, end: Ending): string[] {
   const { review, steps } = s;
@@ -53,7 +64,8 @@ export function storyOf(s: Scene, end: Ending): string[] {
     }
     const coach = explain(s, i, c);
     const mated = coach.motif === 'mate' || coach.motif === 'backRank';
-    const what = coach.net && coach.net.value <= -1 && !mated ? ` ${losing(coach.net, false)} kaybetti` : mated ? ' mat ağına girdi' : p.cls === 'miss' ? ' eline geçen fırsatı geri verdi' : p.cls === 'blunder' ? ' büyük bir hata yaptı' : p.cls === 'mistake' ? ' hata yaptı' : ' küçük bir hata yaptı';
+    const gone = mated ? null : reallyLost(s, i, coach.net);
+    const what = gone ? ` ${losing(gone, false)} kaybetti` : mated ? ' mat ağına girdi' : p.cls === 'miss' ? ' eline geçen fırsatı geri verdi' : p.cls === 'blunder' ? ' büyük bir hata yaptı' : p.cls === 'mistake' ? ' hata yaptı' : ' küçük bir hata yaptı';
     const then = mated ? '' : was > 0 && is < 0 ? `; üstünlük ${tr.dative(name(foe))} geçti`
       : was > 0 && is === 0 ? '; üstünlüğü eridi' : was > 0 ? '; yine de önde kaldı'
         : was === 0 && is < 0 ? `; ${name(foe)} öne geçti` : is <= -2 ? `; ${name(foe)} farkı açtı` : '';
@@ -104,7 +116,8 @@ export function momentLine(s: Scene, ply: number, end: Pick<Ending, 'white' | 'b
   if (coach.motif === 'mate' || coach.motif === 'backRank') return `${name} mat ağına girdi.`;
   if (coach.motif === 'missedMate') return `${name} matı kaçırdı.`;
   if (coach.motif === 'stalemate') return `${name} rakibini patta bıraktı.`;
-  if (coach.net && coach.net.value <= -1) return `${name} ${losing(coach.net, false)} kaybetti.`;
+  const gone = reallyLost(s, ply, coach.net);
+  if (gone) return `${name} ${losing(gone, false)} kaybetti.`;
   if (p.cls === 'miss') return `${name} fırsatı kaçırdı.`;
   return `${name} için kazanma şansı %${tr.ablative(String(Math.round(p.before)))} %${tr.dative(String(Math.round(p.after)))} indi.`;
 }

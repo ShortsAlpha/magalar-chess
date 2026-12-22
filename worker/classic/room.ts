@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { DrinkKind } from '@shared';
+import type { ClassicReserved, ClassicRoomMsg, DrinkKind } from '@shared';
 import {
   PING, PONG,
-  type ClassicClientMsg, type ClassicRoomView, type ClassicServerMsg, type ClassicSummary, type ColorWish, type RatingChange, type TimeId,
+  type ClassicRoomView, type ClassicServerMsg, type ClassicSummary, type ColorWish, type RatingChange, type TimeId,
 } from '@shared/classic/net';
 import { turnOf } from '@shared/classic/rules';
 import { START_FEN, type ClassicGame, type Color } from '@shared/classic/types';
@@ -27,6 +27,8 @@ const SIP_GAP_MS = 3_000;
 interface State {
   code: string;
   hostId: string;
+  /** The friend the other seat is kept for. */
+  reserved?: string | null;
   time: TimeId;
   color: ColorWish;
   /** Counts the games. */
@@ -66,10 +68,10 @@ export class ClassicRoom extends DurableObject<Env> {
   // ---- called by the lobby ----
 
   /** Returns once the lobby lists the game, so a second click there finds it. */
-  async open(code: string, hostId: string, time: TimeId, color: ColorWish): Promise<void> {
+  async open(code: string, hostId: string, time: TimeId, color: ColorWish, reserved: string | null): Promise<void> {
     if (this.state) return;
     this.state = {
-      code, hostId, time, color, no: 0, game: null, rematch: null, saved: null, unsaved: [], emptySince: Date.now(), alarmAt: null, told: '',
+      code, hostId, reserved, time, color, no: 0, game: null, rematch: null, saved: null, unsaved: [], emptySince: Date.now(), alarmAt: null, told: '',
     };
     await this.commit(Date.now());
   }
@@ -142,12 +144,13 @@ export class ClassicRoom extends DurableObject<Env> {
 
   // ---- messages ----
 
-  private handle(id: string, msg: Exclude<ClassicClientMsg, { t: 'sync' | 'sip' | 'drink' }>, now: number): null | string | typeof live.SAME {
+  private handle(id: string, msg: Exclude<ClassicRoomMsg, { t: 'sync' | 'sip' | 'drink' }>, now: number): null | string | typeof live.SAME {
     const state = this.state!;
     const { game } = state;
     if (msg.t === 'join') {
       if (game) return live.sideOf(game, id) ? live.SAME : 'Bu oyunun iki oyuncusu da belli, izleyebilirsin.';
       if (id === state.hostId) return 'Rakibini bekliyorsun. Linki ona gönder.';
+      if (state.reserved && state.reserved !== id) return `Bu yer ${nameOf(this.env, state.reserved)} için ayrıldı.`;
       const hostIsWhite = state.color === 'random' ? crypto.getRandomValues(new Uint8Array(1))[0]! < 128 : state.color === 'w';
       this.begin(hostIsWhite ? state.hostId : id, hostIsWhite ? id : state.hostId, now);
       return null;
@@ -157,6 +160,12 @@ export class ClassicRoom extends DurableObject<Env> {
       if (id !== state.hostId) return 'Bunu yalnız oyunu kuran yapabilir.';
       this.ctx.waitUntil(this.vanish());
       return live.SAME;
+    }
+    if (msg.t === 'open') {
+      if (game || !state.reserved) return live.SAME;
+      if (id !== state.hostId) return 'Bunu yalnız oyunu kuran yapabilir.';
+      state.reserved = null;
+      return null;
     }
     if (!game) return 'Oyun daha başlamadı.';
     const side = live.sideOf(game, id);
@@ -268,9 +277,10 @@ export class ClassicRoom extends DurableObject<Env> {
     const state = this.state!;
     const { game } = state;
     const friend = (id: string) => ({ id, name: nameOf(this.env, id) });
-    const summary: ClassicSummary = {
+    const summary: ClassicSummary & ClassicReserved = {
       code: state.code, status: this.status, time: state.time, color: state.color, host: friend(state.hostId),
       white: game && friend(game.w), black: game && friend(game.b), present: this.present(leaving),
+      reserved: this.reserved,
     };
     const news = JSON.stringify(summary);
     if (news === state.told) return null;
@@ -286,6 +296,11 @@ export class ClassicRoom extends DurableObject<Env> {
   private get status(): ClassicRoomView['status'] {
     const game = this.state!.game;
     return !game ? 'waiting' : game.result ? 'over' : 'playing';
+  }
+
+  private get reserved(): ClassicReserved['reserved'] {
+    const { reserved, game } = this.state!;
+    return reserved && !game ? { id: reserved, name: nameOf(this.env, reserved) } : null;
   }
 
   private get keepMs(): number {
@@ -314,7 +329,11 @@ export class ClassicRoom extends DurableObject<Env> {
     if (!state) return;
     state.alarmAt = null;
     const now = Date.now();
-    this.advance(now);
+    if (this.advance(now)) {
+      // The game is over just now: it has to be recorded, and whoever comes back finds the result for a while.
+      if (!this.sockets().length) state.emptySince = now;
+      return void this.commit(now);
+    }
     for (const ws of this.sockets()) if (now - this.lastHeard(ws) >= SILENT_MS) hangUp(ws, 4408);
     const empty = !this.sockets().length;
     if (empty && state.emptySince !== null && now - state.emptySince >= this.keepMs) {
@@ -343,13 +362,13 @@ export class ClassicRoom extends DurableObject<Env> {
 
   // ---- views ----
 
-  private view(leaving?: WebSocket): ClassicRoomView {
+  private view(leaving?: WebSocket): ClassicRoomView & ClassicReserved {
     const { game, ...state } = this.state!;
     const present = this.present(leaving);
     const friend = (id: string) => ({ id, name: nameOf(this.env, id) });
     const seat = (id: string) => ({ ...friend(id), online: present.includes(id), drink: this.drinkOf(id) });
     return {
-      code: state.code, status: this.status, host: friend(state.hostId), time: state.time, color: state.color, game: state.no,
+      code: state.code, status: this.status, host: friend(state.hostId), time: state.time, color: state.color, reserved: this.reserved, game: state.no,
       white: game && seat(game.w), black: game && seat(game.b),
       fen: game?.fen ?? START_FEN, turn: turnOf(game?.fen ?? START_FEN), moves: game?.moves ?? [],
       clock: game && live.clockOf(game), firstMoveBy: game && live.firstMoveBy(game, live.FIRST_MOVE_MS * this.scale),

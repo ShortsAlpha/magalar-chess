@@ -1,12 +1,14 @@
 import { useEffect, useMemo } from 'preact/hooks';
 import { TIMES, type ClassicRoomView } from '@shared/classic/net';
+import type { ClassicReserved } from '@shared';
 import { timeText } from '@shared/classic/tr';
 import type { Color } from '@shared/classic/types';
 import { serverNow, tick } from '../../net/clock';
 import { go } from '../../net/route';
 import { me } from '../../net/store';
-import { andList, genitive } from '../../ui/ek';
+import { accusative, andList, genitive } from '../../ui/ek';
 import { Button, Stop } from '../../ui/bits';
+import { callTurn } from '../../ui/turn';
 import { myKind } from './cups';
 import { Duel, Sure, useMoves, type Player } from './Duel';
 import { Frame } from './Frame';
@@ -37,10 +39,11 @@ export function LiveScreen({ code }: { code: string }) {
   return t.status === 'waiting' ? <Waiting t={t} out={out} online={state === 'open'} /> : <Playing t={t} out={out} online={state === 'open'} />;
 }
 
-function Waiting({ t, out, online }: { t: ClassicRoomView; out: () => void; online: boolean }) {
+function Waiting({ t, out, online }: { t: ClassicRoomView & ClassicReserved; out: () => void; online: boolean }) {
   const host = t.host.id === me.value?.id;
+  const kept = t.reserved ?? null, mine = !kept || kept.id === me.value?.id;
   useEffect(() => {
-    if (host || accepted.value !== paths.live(t.code)) return;
+    if (host || !mine || accepted.value !== paths.live(t.code)) return;
     accepted.value = '';
     tell({ t: 'join' });
   }, []);
@@ -53,22 +56,23 @@ function Waiting({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
       <section class="kagit k-bekleyen">
         {host ? (
           <>
-            <h2>Rakibini bekliyorsun</h2>
-            <p>{time}. {color} Oyun, biri oturunca başlar.</p>
-            <CallFriends here={[t.host.id]} />
+            <h2>{kept ? `${accusative(kept.name)} bekliyorsun` : 'Rakibini bekliyorsun'}</h2>
+            <p>{time}. {color} {kept ? `Karşındaki yer ${kept.name} için ayrıldı; başkası oturamaz.` : 'Oyun, biri oturunca başlar.'}</p>
+            <CallFriends here={[t.host.id]} only={kept?.id} />
             <div class="dugmeler">
               <ShareLink kind="ana" path={paths.live(t.code)} text={`${t.host.name} seni satranca çağırıyor (${timeText(TIMES[t.time])}). Gel:`}>Oyunun linkini gönder</ShareLink>
+              {kept && <Button kind="ikincil" disabled={!online} onClick={() => tell({ t: 'open' })}>Herkese aç</Button>}
               <Button kind="ikincil" onClick={() => { if (tell({ t: 'close' })) out(); }}>Vazgeç</Button>
             </div>
             {t.watchers.length > 0 && <p>{andList(t.watchers.map((w) => w.name))} oyuna bakıyor.</p>}
           </>
         ) : (
           <>
-            <h2>{t.host.name} seni bekliyor</h2>
-            <p>{time}. {color}</p>
+            <h2>{mine ? `${t.host.name} seni bekliyor` : `${t.host.name} ile ${kept!.name} oynayacak`}</h2>
+            <p>{mine ? `${time}. ${color}` : `Boş yer ${kept!.name} için ayrıldı. Oyun başlayınca buradan izleyebilirsin.`}</p>
             <div class="dugmeler">
-              <Button disabled={!online} onClick={() => tell({ t: 'join' })}>Otur ve oyna</Button>
-              <Button kind="ikincil" onClick={out}>Şimdi olmaz</Button>
+              {mine && <Button disabled={!online} onClick={() => tell({ t: 'join' })}>Otur ve oyna</Button>}
+              <Button kind="ikincil" onClick={out}>{mine ? 'Şimdi olmaz' : 'Klasik’e dön'}</Button>
             </div>
           </>
         )}
@@ -85,6 +89,20 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
   const playing = t.status === 'playing';
   const mine = playing && side !== null && shown.turn === side;
   const time = TIMES[t.time];
+  const names = { w: t.white!.name, b: t.black!.name };
+
+  // The chime, the title and, if I am elsewhere, a notification.
+  const calls = mine && !sent.value;
+  useEffect(() => {
+    if (!calls) return;
+    const last = t.moves.at(-1);
+    return callTurn({
+      title: 'Sıra sende', body: last ? `${names[side === 'w' ? 'b' : 'w']} oynadı: ${last.san}` : 'İlk hamle senin.',
+      // Half of what is left spent on one move is worth a reminder.
+      left: () => left(side!), total: left(side!) ?? 0,
+      acted: () => !!sent.peek(),
+    });
+  }, [calls, t.game, t.moves.length]);
 
   // The flag falls on the server, but only when somebody asks.
   void tick.value;
@@ -101,7 +119,6 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
       left: t.clock ? () => left(c) : null, running: playing && running === c && !(shown.ahead && c === side),
     };
   };
-  const names = { w: t.white!.name, b: t.black!.name };
   const title = `${side ? `${names[side === 'w' ? 'b' : 'w']} ile` : `${names.w} – ${names.b}`}, ${timeText(time)}`;
   const base = { game: t.game, ply: t.moves.length };
 

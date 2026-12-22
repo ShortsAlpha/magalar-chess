@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { withMotifs } from '@shared/classic/coach';
-import { clockLeft, MAX_REVIEW, type TimeId } from '@shared/classic/net';
+import { clockLeft, MAX_PLIES, MAX_REVIEW, type TimeId } from '@shared/classic/net';
 import { openBook } from '@shared/classic/openings';
 import { makeReview } from '@shared/classic/review';
 import { parsePgn, timeSpent } from '@shared/classic/rules';
 import { REVIEW_VERSION, START_FEN, type Color, type Review } from '@shared/classic/types';
-import { briefOf, checkGame, checkReview } from '../worker/classic/checks';
+import { briefOf, checkGame, checkReview, depthOf } from '../worker/classic/checks';
 import { abandon, advance, canMate, clockOf, draw, dueAt, move, newGame, record, resign, SAME, takeback, type LiveGame } from '../worker/classic/game';
 import { CLUB, FAMOUS, fromRecord, recorded } from './classic/games';
 
@@ -206,6 +206,14 @@ describe('what the archive takes', () => {
     expect(read.ok && [read.game.white, read.game.black, read.game.date]).toEqual([{ name: 'Ali' }, { name: 'Siyah' }, undefined]);
     const long = `1. ${'Nf3 Nf6 Ng1 Ng8 '.repeat(151)}*`;
     expect(checkGame({ source: 'import', pgn: long }, 'x', me)).toMatchObject({ error: expect.stringContaining('çok uzun') });
+    // As long as a PGN may be, and nothing but moves: reading stops at the limit instead of blocking everyone.
+    const endless = 'Nf3 Nf6 Ng1 Ng8 '.repeat(4_000);
+    const start = performance.now();
+    expect(parsePgn(endless)).toMatchObject({ ok: false, error: expect.stringContaining('çok uzun') });
+    expect(performance.now() - start).toBeLessThan(10_000);
+    const most = 'Nf3 Nf6 Ng1 Ng8 '.repeat(MAX_PLIES / 4);
+    expect(parsePgn(most)).toMatchObject({ ok: true });
+    expect(parsePgn(`${most} e4`).ok).toBe(false);
     expect(checkGame({ source: 'import', pgn: `1. e4 {${'x'.repeat(70_000)}} *` }, 'x', me)).toMatchObject({ error: expect.stringContaining('KB') });
   });
 
@@ -217,11 +225,18 @@ describe('what the archive takes', () => {
       version: REVIEW_VERSION, engine: 'test', madeAt: 'now', startFen: START_FEN, plies: [ply] as Review['plies'], lines: [[line], [line]],
       opening: null, middlegame: null, endgame: null, white: side, black: side, moments: [0],
     };
-    expect(checkReview({ ...review, extra: 1 }, ['e2e4'])).toEqual(review);
-    expect(checkReview(review, ['d2d4'])).toBeNull();
-    expect(checkReview({ ...review, lines: [[line]] }, ['e2e4'])).toBeNull();
-    expect(checkReview({ ...review, version: 99 }, ['e2e4'])).toBeNull();
-    expect(checkReview({ ...review, lines: [[{ ...line, score: {} }], []] }, ['e2e4'])).toBeNull();
+    expect(checkReview({ ...review, extra: 1 }, START_FEN, ['e2e4'])).toEqual(review);
+    expect(checkReview(review, START_FEN, ['d2d4'])).toBeNull();
+    expect(checkReview({ ...review, lines: [[line]] }, START_FEN, ['e2e4'])).toBeNull();
+    expect(checkReview({ ...review, version: 99 }, START_FEN, ['e2e4'])).toBeNull();
+    expect(checkReview({ ...review, startFen: '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1' }, START_FEN, ['e2e4'])).toBeNull();
+    for (const moments of [[1], [-1], [0, 0], [0.5]]) expect(checkReview({ ...review, moments }, START_FEN, ['e2e4'])).toBeNull();
+    expect(checkReview({ ...review, middlegame: 2 }, START_FEN, ['e2e4'])).toBeNull();
+    const deep = (depth: number) => ({ ...review, lines: [[{ ...line, depth }], [line]] });
+    expect(checkReview(deep(300), START_FEN, ['e2e4'])).toBeNull();
+    // What Stockfish reports in a decided position is allowed, but does not make a review better.
+    expect(depthOf(checkReview(deep(245), START_FEN, ['e2e4'])!)).toBe(21);
+    expect(checkReview({ ...review, lines: [[{ ...line, score: {} }], []] }, START_FEN, ['e2e4'])).toBeNull();
   });
 
   it.each([...Object.keys(FAMOUS), ...CLUB])('takes the real review of %s whole', async (name) => {
@@ -231,7 +246,7 @@ describe('what the archive takes', () => {
     const moves = parsed.game.moves.map((m) => m.uci);
     const review = withMotifs(await makeReview({ startFen: parsed.game.startFen, moves, engine: 'recorded', book: openBook(), analyse: fromRecord(r) }));
     const sent = JSON.stringify(review);
-    expect(checkReview(JSON.parse(sent), moves)).toEqual(JSON.parse(sent));
+    expect(checkReview(JSON.parse(sent), parsed.game.startFen, moves)).toEqual(JSON.parse(sent));
     const brief = JSON.stringify(briefOf(review));
     expect(brief.length).toBeLessThan(sent.length / 2);
     // Room for games several times as long.

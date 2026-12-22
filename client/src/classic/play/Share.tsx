@@ -21,10 +21,11 @@ export function ShareLink({ path, text, children, kind = 'ikincil', plain }: { p
 }
 
 /** Friends on the site, one tap to call them to this page. */
-export function CallFriends({ here }: { here: readonly string[] }) {
+export function CallFriends({ here, only }: { here: readonly string[]; /** The seat is kept for this one. */ only?: string | undefined }) {
   const data = lobby.value;
   if (!data || lobbyLink.state.value !== 'open') return null;
-  const around = data.players.filter((p) => p.online && p.id !== me.value?.id && !here.includes(p.id));
+  const around = data.players.filter((p) => p.online && p.id !== me.value?.id && !here.includes(p.id) && (!only || p.id === only));
+  if (!around.length && only) return <p class="k-kimse">Şu an sitede değil. Linki gönder, açınca doğrudan bu oyuna gelir.</p>;
   if (!around.length) return <p class="k-kimse">Şu an sitede başka kimse yok. Linki gönder, açan doğrudan bu oyuna gelir.</p>;
   return (
     <ul class="k-cagir">

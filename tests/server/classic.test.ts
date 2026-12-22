@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { LobbyServerMsg } from '@shared';
+import type { ClassicReserved, LobbyServerMsg } from '@shared';
 import {
   clockLeft, MAX_REVIEW, PING,
   type ClassicClientMsg, type ClassicRoomView, type ClassicServerMsg, type ClassicTable, type ColorWish, type GameDetail, type GamePage,
@@ -54,9 +54,9 @@ class Seat extends Peer<ClassicServerMsg, ClassicClientMsg> {
   }
 }
 
-async function create(host: string, time: TimeId, color: ColorWish = 'w'): Promise<string> {
+async function create(host: string, time: TimeId, color: ColorWish = 'w', friend?: string): Promise<string> {
   const l = lobby(cookies[host]!);
-  l.ws.onopen = () => l.send({ t: 'createClassic', time, color });
+  l.ws.onopen = () => l.send({ t: 'createClassic', time, color, ...(friend ? { friend } : {}) });
   const made = await l.until((m) => m.t === 'createdClassic');
   l.close();
   return (made as Extract<LobbyServerMsg, { t: 'createdClassic' }>).code;
@@ -151,6 +151,64 @@ describe('all at once', () => {
     const first = black.got.find((m) => m.t === 'state' && m.room.status === 'over');
     expect(first!.t === 'state' && first!.now - due).toBeGreaterThanOrEqual(0);
     expect(first!.t === 'state' && first!.now - due).toBeLessThan(1_500);
+  });
+
+  it.concurrent('a flag that falls long after everyone has left still counts', { timeout: 240_000 }, async () => {
+    // Two minutes on the clock, and an empty room is cleared away after one.
+    const [white, black] = await pair('p1', 'p4', '20+0');
+    await play(white, black, 'e2e4 e7e5');
+    white.close();
+    black.close();
+    const kept = async () => (await api<GamePage>('GET', 'games?player=p1&opponent=p4', 'p1')).body.games.filter((g) => g.timeControl?.base === 1_200);
+    for (let i = 0; i < 160 && !(await kept()).length; i++) await sleep(1_000);
+    const games = await kept();
+    expect(games).toHaveLength(1);
+    expect(games[0]).toMatchObject({ result: '0-1', reason: 'time', plies: 2 });
+    // It was rated, and whoever comes back finds the result.
+    expect(games[0]!.white.rating).toBeGreaterThan(0);
+    const back = new Seat('p1', white.code);
+    const { result, saved } = await back.when((r) => r.saved !== null);
+    expect([result, saved!.id]).toEqual([{ result: '0-1', reason: 'time' }, games[0]!.id]);
+    const { w } = saved!.rating!;
+    expect(w[1]).toBeLessThan(w[0]);
+  });
+
+  it.concurrent('a seat kept for a friend is theirs until the host opens it', async () => {
+    const [mine, friend, other] = [lobby(cookies.p3!), lobby(cookies.p4!), lobby(cookies.p2!)];
+    peers.push(mine, friend, other);
+    const code = await create('p3', '30+0', 'w', 'p4');
+    const sees = (l: typeof mine) => l.until((m) => m.t === 'lobby' && !!m.classic?.some((g) => g.code === code));
+    const shown = await sees(friend);
+    expect(shown.t === 'lobby' && shown.classic!.find((g) => g.code === code)!.reserved).toEqual({ id: 'p4', name: NAMES[3] });
+    await sees(mine);
+    // The same wish again finds the same game; without the friend it is another one.
+    expect(await create('p3', '30+0', 'w', 'p4')).toBe(code);
+    const hers = new Seat('p3', code);
+    expect(await hers.when(() => true)).toMatchObject({ status: 'waiting', reserved: { id: 'p4' } });
+    const stranger = new Seat('p2', code);
+    await stranger.when(() => true);
+    await stranger.refused({ t: 'join' }, `${NAMES[3]} için ayrıldı`);
+    stranger.ws.send('{"t":"open"}');
+    await stranger.until((m) => m.t === 'error' && m.error.includes('oyunu kuran'));
+    await mine.until((m) => m.t === 'lobby' && !!m.classic?.some((g) => g.code === code && g.present.includes('p3')));
+    mine.send({ t: 'invite', playerId: 'p2', path: `/klasik/oyun/${code}` });
+    await mine.until((m) => m.t === 'error' && m.error.includes('herkese aç'));
+    expect(other.got.some((m) => m.t === 'lobby' && m.classic!.some((g) => g.code === code))).toBe(false);
+
+    hers.ws.send('{"t":"open"}');
+    expect(await stranger.when((r) => !(r as ClassicReserved).reserved)).toMatchObject({ status: 'waiting' });
+    await sees(other);
+    stranger.send({ t: 'join' });
+    expect(await hers.when((r) => r.status === 'playing')).toMatchObject({ white: { id: 'p3' }, black: { id: 'p2' }, reserved: null });
+
+    // The friend it is kept for just sits down.
+    const second = await create('p3', '30+0', 'b', 'p4');
+    const guest = new Seat('p4', second);
+    await guest.when(() => true);
+    guest.send({ t: 'join' });
+    expect(await guest.when((r) => r.status === 'playing')).toMatchObject({ white: { id: 'p4' } });
+    mine.ws.send('{"t":"createClassic","time":"5+0","color":"w","friend":"p9"}');
+    await mine.until((m) => m.t === 'error' && m.error.includes('listede yok'));
   });
 
   it.concurrent('a flag against a bare king is a draw', { timeout: 150_000 }, async () => {
@@ -400,6 +458,11 @@ describe('the archive', () => {
     expect((await put(review(20), 'p2')).body).toEqual({ stored: true });
     expect((await put(review(20, ['e2e4', 'e7e5', 'f1c4']))).status).toBe(400);
     expect((await put({ ...review(20), version: 99 })).status).toBe(400);
+    // Not deeper than an engine goes, and only about this very game.
+    expect((await put(review(300))).status).toBe(400);
+    expect((await put({ ...review(30), startFen: '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1' })).status).toBe(400);
+    expect((await put({ ...review(30), moments: [3] })).status).toBe(400);
+    expect((await put({ ...review(30), lines: review(30).lines.slice(1) })).status).toBe(400);
     expect((await put({ ...review(20), junk: 'x'.repeat(MAX_REVIEW) })).status).toBe(413);
     const { body: kept } = await api<GameDetail>('GET', `games/${id}`, 'p5');
     expect([kept.mine, kept.review!.lines[0]![0]!.depth, kept.summary.accuracy, kept.summary.opening]).toEqual([true, 20, { w: 88.5, b: 88.5 }, 'Şah atı açılışı']);

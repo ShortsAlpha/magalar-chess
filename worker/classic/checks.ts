@@ -1,7 +1,7 @@
 import { BOT_TIMES, MAX_PGN, MAX_PLIES, TIMES } from '@shared/classic/net';
 import { gameFromPgn, gameStatus, parsePgn, writePgn } from '@shared/classic/rules';
 import {
-  MOVE_CLASSES, REVIEW_VERSION,
+  MOVE_CLASSES, REVIEW_VERSION, START_FEN,
   type ClassicGame, type Color, type EndReason, type GameResult, type PlyReview, type Review, type TimeControl,
 } from '@shared/classic/types';
 
@@ -23,6 +23,11 @@ export function movesOf(game: ClassicGame): string[] {
   const parsed = parsePgn(game.pgn);
   if (!parsed.ok) throw new Error(`cannot read the game back: ${parsed.error}`);
   return parsed.game.moves.map((m) => m.uci);
+}
+
+export function startOf(game: ClassicGame): string {
+  const parsed = parsePgn(game.pgn);
+  return parsed.ok ? parsed.game.startFen : START_FEN;
 }
 
 /** Endings that do not show on the board. */
@@ -105,13 +110,18 @@ function clocksOf(x: unknown, plies: number): (number | null)[] | null | undefin
 
 // ---- reviews ----
 
+/** Stockfish counts no further; it gets there where a position is decided. */
+const MAX_DEPTH = 245;
+/** Beyond this a greater depth says nothing about how good the review is. */
+const DEEP = 30;
+
 const isScore = (x: unknown): boolean =>
   isRaw(x) && (x.mate === undefined ? isNumber(x.cp, -1e6, 1e6) : isInt(x.mate, -1_000, 1_000));
 const isMove = (x: unknown): boolean => typeof x === 'string' && /^([a-h][1-8]){2}[qrbn]?$/.test(x);
 const isLine = (x: unknown): boolean =>
-  isRaw(x) && isScore(x.score) && isInt(x.depth, 0, 300) && Array.isArray(x.pv) && x.pv.length <= 300 && x.pv.every(isMove);
+  isRaw(x) && isScore(x.score) && isInt(x.depth, 0, MAX_DEPTH) && Array.isArray(x.pv) && x.pv.length <= 300 && x.pv.every(isMove);
 const isPercent = (x: unknown): boolean => isNumber(x, 0, 100);
-const isPly = (x: unknown): boolean => isInt(x, 0, 10_000);
+const isCount = (x: unknown): boolean => isInt(x, 0, MAX_PLIES);
 
 function isPlyReview(x: unknown, uci: string): x is PlyReview {
   return isRaw(x) && x.uci === uci && isText(x.san, 12) && (MOVE_CLASSES as readonly unknown[]).includes(x.cls)
@@ -121,17 +131,18 @@ function isPlyReview(x: unknown, uci: string): x is PlyReview {
 function isSideReview(x: unknown): boolean {
   if (!isRaw(x) || !isPercent(x.accuracy) || !isRaw(x.counts) || !isRaw(x.phases)) return false;
   const strength = x.strength === null || (isRaw(x.strength) && isNumber(x.strength.low, 0, 9_999) && isNumber(x.strength.high, 0, 9_999));
-  return strength && Object.values(x.counts).every(isPly) && Object.values(x.phases).every(isPercent);
+  return strength && Object.values(x.counts).every(isCount) && Object.values(x.phases).every(isPercent);
 }
 
-/** Friends open stored reviews, so one that would break their screen must not get in. Only known fields are kept. */
-export function checkReview(x: unknown, moves: readonly string[]): Review | null {
-  if (!isRaw(x) || !isInt(x.version, 1, REVIEW_VERSION) || !isText(x.engine, 100) || !isText(x.madeAt, 40) || !isText(x.startFen, 100)) return null;
+/** Friends open stored reviews, so one that is not about this game or would break their screen must not get in. Only known fields are kept. */
+export function checkReview(x: unknown, start: string, moves: readonly string[]): Review | null {
+  if (!isRaw(x) || !isInt(x.version, 1, REVIEW_VERSION) || !isText(x.engine, 100) || !isText(x.madeAt, 40) || x.startFen !== start) return null;
   const { plies, lines, moments, opening } = x;
+  const isPly = (n: unknown): boolean => isInt(n, 0, moves.length);
   if (!Array.isArray(plies) || plies.length !== moves.length || !plies.every((p, i) => isPlyReview(p, moves[i]!))) return null;
   if (!Array.isArray(lines) || lines.length !== moves.length + 1) return null;
   if (!lines.every((l) => Array.isArray(l) && l.length <= 5 && l.every(isLine))) return null;
-  if (!Array.isArray(moments) || moments.length > 20 || !moments.every(isPly)) return null;
+  if (!Array.isArray(moments) || moments.length > 20 || new Set(moments).size !== moments.length || !moments.every((i) => isInt(i, 0, moves.length - 1))) return null;
   if (opening !== null && !(isRaw(opening) && isText(opening.eco, 10) && isText(opening.name, 200) && isPly(opening.plies))) return null;
   if (![x.middlegame, x.endgame].every((p) => p === null || isPly(p)) || !isSideReview(x.white) || !isSideReview(x.black)) return null;
   const { version, engine, madeAt, startFen, middlegame, endgame, white, black } = x;
@@ -149,9 +160,9 @@ export function briefOf(review: Review): Review {
   };
 }
 
-/** How deep the engine looked on average. */
+/** How deep the engine looked on average, decided positions not counting for more than `DEEP`. */
 export function depthOf(review: Review): number {
-  const depths = review.lines.flatMap((l) => (l[0] ? [l[0].depth] : []));
+  const depths = review.lines.flatMap((l) => (l[0] ? [Math.min(DEEP, l[0].depth)] : []));
   return depths.reduce((a, b) => a + b, 0) / Math.max(1, depths.length);
 }
 

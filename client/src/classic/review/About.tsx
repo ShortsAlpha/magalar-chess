@@ -1,7 +1,18 @@
+import { useState } from 'preact/hooks';
 import { Button, Dialog } from '../../ui/bits';
 import { STOCKFISH } from '../engine';
 
-/** Licence duties for the engine, reachable from every review. */
+export function AboutButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" class="yuvarlak" aria-label="Motor hakkında" title="Motor hakkında" onClick={() => setOpen(true)}><b class="k-i" aria-hidden="true">i</b></button>
+      <About open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+/** Licence duties for the engine, reachable wherever it works. */
 export function About({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Dialog open={open} onClose={onClose} label="Motor hakkında">

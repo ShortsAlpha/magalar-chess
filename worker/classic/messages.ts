@@ -1,4 +1,5 @@
-import { TIMES, type ClassicClientMsg, type ColorWish, type TimeId } from '@shared/classic/net';
+import type { ClassicRoomMsg } from '@shared';
+import { TIMES, type ColorWish, type TimeId } from '@shared/classic/net';
 
 export const MAX_MESSAGE = 300;
 const isInt = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
@@ -7,7 +8,7 @@ export const isTime = (x: unknown): x is TimeId => typeof x === 'string' && Obje
 export const isWish = (x: unknown): x is ColorWish => x === 'w' || x === 'b' || x === 'random';
 
 /** Copies only known fields; null for anything we do not understand. */
-export function parseMessage(text: string): ClassicClientMsg | { t: 'ping' } | null {
+export function parseMessage(text: string): ClassicRoomMsg | { t: 'ping' } | null {
   let m: Record<string, unknown> | null;
   try {
     m = JSON.parse(text) as typeof m;
@@ -20,6 +21,7 @@ export function parseMessage(text: string): ClassicClientMsg | { t: 'ping' } | n
   switch (t) {
     case 'join':
     case 'close':
+    case 'open':
     case 'ping':
     case 'sip':
       return { t };

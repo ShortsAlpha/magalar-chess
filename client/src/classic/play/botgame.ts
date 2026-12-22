@@ -8,7 +8,7 @@ import { say } from '../../net/store';
 import { Engine } from '../engine';
 import { archive } from './archive';
 import { botOf, type BotId } from './bots';
-import { decide, pause } from './brain';
+import { decide, pause, work } from './brain';
 import { drink } from './cups';
 import * as hear from '../sounds';
 
@@ -53,8 +53,20 @@ function put(m: BotMatch | null): void {
 /** What this side has left now. The clock runs on while the page is closed, as in every other game. */
 export function leftOf(m: BotMatch, side: Color): number | null {
   if (!m.left) return null;
-  const running = !m.result && m.moves.length >= 2 && turnOfMatch(m) === side;
+  // Before the screen is up nobody has looked after the bot's clock yet, see `awake`.
+  const running = !m.result && m.moves.length >= 2 && turnOfMatch(m) === side && (present || side === m.side);
   return Math.max(0, m.left[side] - (running ? Date.now() - m.at : 0));
+}
+
+/** The last moment this page was seen running. */
+let alive = 0;
+/** A sleeping phone or a closed page stops the bot from thinking, so that time is not charged to it. My own clock runs on. */
+const GAP = 1500, AT_MOST = 3000;
+function awake(): void {
+  const now = Date.now(), gap = now - alive;
+  alive = now;
+  const m = match.value;
+  if (gap > GAP && m?.left && !m.result && turnOfMatch(m) !== m.side) put({ ...m, at: Math.min(now, m.at + gap - GAP) });
 }
 
 export function begin(bot: BotId, side: Color, time: TimeId): void {
@@ -125,6 +137,8 @@ function canMate(fen: string, side: Color): boolean {
 }
 /** Looks at the flags; called by the screen as the clocks tick. */
 export function watchClocks(): void {
+  if (!present) return;
+  awake();
   const m = match.value;
   if (!m?.left || m.result) return;
   const side = turnOfMatch(m);
@@ -152,14 +166,15 @@ export function think(): void {
   void (async () => {
     const bot = botOf(m.bot)!;
     const began = performance.now();
+    // Timers of a sleeping page stand still; this one tells afterwards how long that was.
+    const beat = setInterval(awake, 500);
     try {
       engine ??= Engine.start('one', { threads: 1 });
       const pos = Pos.from(fenOf(m));
       const left = leftOf(m, turnOfMatch(m));
       const e = await engine;
       const { lines } = await e.search({
-        startFen: START_FEN, moves: m.moves, lines: bot.sight ? Math.min(bot.sight.width, pos.moves().length) : 2,
-        ...(bot.sight ? { nodes: bot.sight.nodes } : {}), ms: Math.max(80, Math.min(bot.sight ? 2500 : 1500, left === null ? Infinity : left / 25)),
+        startFen: START_FEN, moves: m.moves, ...work(bot, pos), ms: Math.max(80, Math.min(bot.sight ? 2500 : 1500, left === null ? Infinity : left / 25)),
       }, stop.signal);
       const choice = decide(bot, pos, lines, m.moves.at(-1) ?? null, m.moves.at(-2) ?? null);
       if (!choice) throw new Error('no move from the engine');
@@ -178,16 +193,17 @@ export function think(): void {
       engine = null;
       thinking = null;
       mind.value = 'broken';
-    }
+    } finally { clearInterval(beat); }
   })();
 }
 
 /** The screen is open: only then the bot thinks. */
 export function arrive(): () => void {
-  present = true;
   const m = match.value;
-  // Nobody wins by closing the page on the bot: for its own move it is charged only as long as it would have thought.
-  if (m?.left && !m.result && turnOfMatch(m) !== m.side) put({ ...m, at: Math.max(m.at, Date.now() - 3000) });
+  // Nobody wins by closing the page on the bot.
+  if (m?.left && !m.result && turnOfMatch(m) !== m.side) put({ ...m, at: Math.max(m.at, Date.now() - AT_MOST) });
+  alive = Date.now();
+  present = true;
   watchClocks();
   const elsewhere = (e: StorageEvent) => {
     if (e.key !== KEY) return;

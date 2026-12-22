@@ -7,7 +7,7 @@ import { Icon } from '../../ui/art';
 import { cx, MuteButton } from '../../ui/bits';
 import * as hear from '../sounds';
 import { engineState } from '../engine';
-import { About } from './About';
+import { AboutButton } from './About';
 import { FreeBoard, type FreeStart } from './FreeBoard';
 import { MoveByMove } from './MoveByMove';
 import { Retry } from './Retry';
@@ -94,6 +94,13 @@ export function ReviewScreen({ game, review: stored, me = null, at: wanted = nul
       )}
     >
       {!state.done && <Working part={state.part} pass={state.pass} failed={state.failed} total={total} ready={review?.plies.length ?? 0} onRetry={state.retry} />}
+      {tab === 'ozet' && (state.deeper !== null || state.thin) && (
+        <div class="k-calisma k-derin" role="status">
+          {state.deeper !== null
+            ? <><p>Daha derin bakılıyor…</p><span class="k-dolum"><i style={{ transform: `scaleX(${0.03 + state.deeper * 0.97})` }} /></span></>
+            : <><p>Bu inceleme yavaş ya da meşgul bir cihazda yapılmış, motor kısa bakabilmiş.</p><button type="button" class="dugme ikincil" onClick={state.deepen}>Daha derin incele</button></>}
+        </div>
+      )}
       {tab === 'ozet' && (
         <Summary
           game={game} scene={scene} done={state.done} curve={curve} total={total} reader={reader} me={me} mistakes={mistakes.length}
@@ -135,7 +142,6 @@ export function FreeScreen({ fen, onBack }: { fen?: string; onBack?(): void }) {
 }
 
 export function Page({ title, onBack, nav, tools, children }: { title: string; onBack?: (() => void) | undefined; nav?: ComponentChildren; tools?: ComponentChildren; children: ComponentChildren }) {
-  const [about, setAbout] = useState(false);
   return (
     <main class="k-sayfa">
       <header class="k-ust">
@@ -145,11 +151,10 @@ export function Page({ title, onBack, nav, tools, children }: { title: string; o
         <div class="k-ust-son">
           {tools}
           <MuteButton />
-          <button type="button" class="yuvarlak" aria-label="Motor hakkında" title="Motor hakkında" onClick={() => setAbout(true)}><b class="k-i" aria-hidden="true">i</b></button>
+          <AboutButton />
         </div>
       </header>
       {children}
-      <About open={about} onClose={() => setAbout(false)} />
     </main>
   );
 }

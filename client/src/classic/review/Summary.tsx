@@ -58,9 +58,6 @@ export function Summary({ game, scene, done, curve, total, reader, me, mistakes,
             <tr class="k-isabet">
               <td><Big side={white} /></td><th scope="row">İsabet</th><td><Big side={black} /></td>
             </tr>
-            <tr class="k-guc">
-              <td><Strength side={white} done={done} /></td><th scope="row">Bu oyundaki güç <small>(tahmin)</small></th><td><Strength side={black} done={done} /></td>
-            </tr>
             {ROWS.map((cls) => {
               const w = white?.counts[cls] ?? 0, b = black?.counts[cls] ?? 0;
               if (!w && !b && (cls === 'forced' || cls === 'book' || cls === 'miss')) return null;
@@ -134,6 +131,3 @@ function Player({ player, side, mine }: { player: GamePlayer; side: Color; mine:
   );
 }
 const Big = ({ side }: { side: SideReview | undefined }) => (side && Object.keys(side.counts).length ? <b>{decimal(side.accuracy)}</b> : <b class="k-yok">–</b>);
-const Strength = ({ side, done }: { side: SideReview | undefined; done: boolean }) => (
-  !done ? <span class="k-yok">…</span> : side?.strength ? <span>{side.strength.low}–{side.strength.high}</span> : <span class="k-yok" title="Tahmin için oyun çok kısa">oyun kısa</span>
-);
