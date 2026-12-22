@@ -159,12 +159,14 @@ class Lesson {
       return { ...base, head: 'Şah mat', body: [this.say(`${mv(p.san)} ile oyun bitti${how}.`)] };
     }
     const played = p.uci === this.bestLine?.pv[0];
-    const bestDemo = played ? undefined : demo(v, this.before, this.best, this.side, this.bestLine, this.chance?.plies, this.prev?.move.captured && this.best[0]?.move.to === this.prev.move.to ? this.prev : undefined);
+    // Both lines count from the same moment: when something was just taken and may be taken back, from before that.
+    const since = this.prev?.move.captured && [this.best[0]?.move.to, this.step.move.to].includes(this.prev.move.to) ? [this.prev] : [];
+    const bestDemo = played ? undefined : demo(v, this.before, this.best, this.side, this.bestLine, this.chance?.plies, since);
     if (!isError(p.cls)) return { ...base, ...this.praise(), ...(bestDemo && p.loss > 0.4 && p.cls !== 'book' ? { best: bestDemo } : {}) };
 
     const e = this.error();
     const better = played || !this.best[0] ? undefined : this.better(e.motif);
-    const why = demo(v, this.after, this.reply, this.foe, this.replyLine, this.blow?.plies, this.step);
+    const why = demo(v, this.after, this.reply, this.foe, this.replyLine, this.blow?.plies, [...since, this.step]);
     return {
       ...base, ...e, ...(better ? { better } : {}), ...(why ? { why } : {}), ...(bestDemo ? { best: bestDemo } : {}),
       ...(e.motif && LESSONS[e.motif] && this.you ? { lesson: LESSONS[e.motif]! } : {}),
@@ -411,7 +413,7 @@ class Lesson {
     const and = keeps && ` ve ${keeps}`;
     if (b.after.checked()) return pack(`${m} önce şah çekerdi${and}.`);
     if (develops(b) && !caught) return pack(`${m} yeni bir taşı oyuna sokardı${and}.`);
-    if (step.move.from === b.move.from) return pack(`${tr.piece(b.move.piece.t)} ${tr.on(sq(to))} daha iyi dururdu: ${m}.`);
+    if (step.move.from === b.move.from && !back) return pack(`${tr.piece(b.move.piece.t)} ${tr.on(sq(to))} daha iyi dururdu: ${m}.`);
     return pack(keeps ? `${m} ${keeps}.` : `Motorun ilk tercihi ${m}.`);
   }
 
@@ -446,7 +448,7 @@ class Lesson {
       if (alt) {
         body.push(this.say(`${w >= 75 ? 'Kazandıran' : w >= 58 ? 'Üstünlüğü koruyan' : 'Dengeyi tutan'} tek hamle buydu: sıradaki en iyi ${sanOf(alt)} ile ${y('rakibin kazanma şansı', 'kazanma şansın')} %${Math.round(w)} yerine %${Math.round(chanceFor(second.score, side))} olurdu.`));
       }
-      const why = demo(v, before, line, side, this.replyLine, won?.plies, this.prev?.move.captured && this.prev.move.to === step.move.to ? this.prev : undefined);
+      const why = demo(v, before, line, side, this.replyLine, won?.plies, this.prev?.move.captured && this.prev.move.to === step.move.to ? [this.prev] : []);
       return { head, body, ...(why ? { why } : {}) };
     }
     if ((p.cls === 'good' || p.cls === 'excellent') && this.best[0] && p.uci !== this.bestLine?.pv[0] && p.loss > 1) body.push(this.say(`${sanOf(this.best[0])} biraz daha iyiydi.`));

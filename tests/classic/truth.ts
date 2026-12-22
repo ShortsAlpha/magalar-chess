@@ -142,7 +142,7 @@ export function lies(s: Scene, ply: number, reader: Color, c: Coach): string[] {
   // ---- lessons
   if (c.lesson?.startsWith('Taşı bırakmadan') && !(reply[0]?.captured)) out.push(`the lesson is about a direct capture, ${reply[0]?.san} is none`);
   // ---- where the lines end
-  const ends: [string, Demo | undefined, Move[][]][] = [['why', c.why, bad ? [[played!]] : [prior, []]], ['best', c.best, [prior, []]]];
+  const ends: [string, Demo | undefined, Move[][]][] = [['why', c.why, bad ? [[played!], [...prior, played!]] : [prior, []]], ['best', c.best, [prior, []]]];
   for (const [name, d, before] of ends) {
     const claimed = d && claimOf(d.end);
     if (!d) continue;

@@ -167,7 +167,7 @@ export function caption(v: Voice, step: Played, prev: Played | undefined): strin
  * A line to play through. `prior` is the move that led here, so that the balance at the end counts from before it;
  * `plies` is where the line has made its point.
  */
-export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color, line: EngineLine | undefined, plies = 0, prior?: Played): Demo | undefined {
+export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color, line: EngineLine | undefined, plies = 0, prior: readonly Played[] = []): Demo | undefined {
   if (!steps.length) return undefined;
   const mated = steps.at(-1)!.after.mated();
   let to = mated ? steps.length : Math.min(steps.length, Math.max(plies, 5));
@@ -181,7 +181,9 @@ export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color
   if (!mated && mate !== null) end = mine === mate > 0 ? 'Buradan sonrası mat.' : 'Buradan sonrası mat; kaçışın yok.';
   else if (!mated) {
     // Told from the reader's side: "you lost a rook" says more than "the opponent won a rook".
-    const net = quiet(shown.at(-1)!.after, steps[to]?.move) ? netOf(prior ? [prior, ...shown] : shown, mine ? side : other(side)) : null;
+    const last = shown.at(-1)!.after;
+    // Nothing may hang for either side, or the sum changes with the next move.
+    const net = quiet(last, steps[to]?.move) && (last.pass().bestCapture()?.gain ?? 0) < 2 ? netOf([...prior, ...shown], mine ? side : other(side)) : null;
     const said = !net ? [] : [
       net.taken >= 1 ? `${winning(net)} kazandın` : net.taken <= -1 ? `${losing(net, true)} kaybettin` : '',
       net.made.length ? `${tr.piece(net.made[0]!)} çıktın` : '', net.theirs.length ? `rakip ${tr.piece(net.theirs[0]!)} çıktı` : '',
@@ -190,6 +192,6 @@ export function demo(v: Voice, start: Pos, steps: readonly Played[], side: Color
   }
   return {
     startFen: start.fen(), end,
-    steps: shown.map((s, i): DemoStep => ({ uci: uciOf(s.move), san: s.before.san(s.move), fen: s.after.fen(), caption: caption(v, s, shown[i - 1] ?? prior) })),
+    steps: shown.map((s, i): DemoStep => ({ uci: uciOf(s.move), san: s.before.san(s.move), fen: s.after.fen(), caption: caption(v, s, shown[i - 1] ?? prior.at(-1)) })),
   };
 }

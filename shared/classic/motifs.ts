@@ -348,7 +348,7 @@ function named(steps: readonly Played[], falls: number, prior: Played | undefine
       if (!before.attackers(victim.s, move.piece.c).includes(move.from) && after.attacks(move.to).includes(victim.s) && trapped(after, victim.s)) return { ...base, kind: 'trapped', by: man(after, move.to) };
       // The protector went first.
       const taken = move.captured ? move.capturedAt! : -1;
-      const wasSafe = (before.turn === move.piece.c ? before : before.pass()).exchange(victim.s) <= 0;
+      const wasSafe = hit.before.gain(hit.move) > 0 && (before.turn === move.piece.c ? before : before.pass()).exchange(victim.s) <= 0;
       if (wasSafe && taken >= 0 && before.attacks(taken).includes(victim.s)) return { ...base, kind: 'guardTaken', by: man(after, move.to), guard: man(before, taken) };
       if (wasSafe && after.attacks(reply.move.from).includes(victim.s) && !reply.after.attacks(reply.move.to).includes(victim.s) && ((reply.move.captured && reply.move.to === move.to) || after.checked())) {
         return { ...base, kind: 'guardLured', by: man(after, move.to), guard: man(after, reply.move.from) };
