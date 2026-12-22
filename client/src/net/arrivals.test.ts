@@ -61,4 +61,17 @@ describe('who is here', () => {
     see(lobby([0, 1]));
     expect(call.value).toBeNull();
   });
+  it('knows games of Klasik: offers them, keeps a call while they are open, and drops it when they are gone', () => {
+    const game = (status: 'waiting' | 'playing' = 'waiting', host = 'p1') => ({ classic: [{ code: 'CAYD', status, time: '10+0' as const, color: 'random' as const, host: { id: host, name: 'Deniz' }, white: null, black: null, present: [host] }] });
+    see(lobby([0, 1]));
+    expect(see({ ...lobby([0, 1]), ...game() })).toBe(true);
+    expect(news.value).toEqual({ kind: 'classic', host: 'Deniz', time: '10+0', code: 'CAYD' });
+    called({ from: { id: 'p1', name: 'Deniz' }, path: '/klasik/oyun/CAYD', time: '10+0' });
+    see({ ...lobby([0, 1]), ...game() });
+    expect(call.value?.time).toBe('10+0');
+    see({ ...lobby([0, 1]), ...game('playing') });
+    expect(news.value).toBeNull();
+    see(lobby([0, 1]));
+    expect(call.value).toBeNull();
+  });
 });

@@ -1,5 +1,7 @@
 import { useSignal } from '@preact/signals';
 import { MODES } from '@shared';
+import { TIME_LABELS } from '@shared/classic/net';
+import { accepted } from '../classic/play/quiet';
 import { call, clearNews, news } from '../net/arrivals';
 import { go, inviteUrl } from '../net/route';
 import { asked, callFriend, inviteToken, lobby, lobbyLink, me, room, say } from '../net/store';
@@ -70,12 +72,12 @@ export function CallOver() {
 export function Visitors() {
   const c = call.value;
   const n = news.value;
-  const join = (path: string) => { clearNews(); go(path); };
+  const join = (path: string) => { clearNews(); accepted.value = path; go(path); };
   return (
     <div class="haberci" role="status" aria-live="polite">
       {c ? (
         <div key={`c${c.from.id}${c.path}`} class="kagit haberci-kagit">
-          <p><b>{c.from.name}</b> seni masaya çağırıyor: {MODES[c.mode].name}</p>
+          <p><b>{c.from.name}</b> seni masaya çağırıyor: {c.mode ? MODES[c.mode].name : `Klasik, ${TIME_LABELS[c.time!]}`}</p>
           <Button onClick={() => join(c.path)}>Katıl</Button>
           <Button kind="sade" onClick={() => { call.value = null; }}>Şimdi olmaz</Button>
         </div>
@@ -83,6 +85,11 @@ export function Visitors() {
         <div key={n.code} class="kagit haberci-kagit">
           <p><b>{n.host}</b> masa kurdu: {MODES[n.mode].name}</p>
           <Button onClick={() => join(`/masa/${n.code}`)}>Katıl</Button>
+        </div>
+      ) : n?.kind === 'classic' ? (
+        <div key={n.code} class="kagit haberci-kagit">
+          <p><b>{n.host}</b> satranca rakip arıyor: {TIME_LABELS[n.time]}</p>
+          <Button onClick={() => join(`/klasik/oyun/${n.code}`)}>Katıl</Button>
         </div>
       ) : n && <div key="geldi" class="kagit haberci-kagit"><p><b>{andList(n.names)}</b> geldi</p></div>}
     </div>

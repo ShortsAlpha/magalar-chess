@@ -1,11 +1,14 @@
 import { signal } from '@preact/signals';
 import type { LobbyServerMsg, ModeId, PlayerRef } from '@shared';
+import type { TimeId } from '@shared/classic/net';
 
 type LobbyState = Extract<LobbyServerMsg, { t: 'lobby' }>;
 
 /** Friends who came in, or a table one of them opened. */
-export type News = { kind: 'came'; names: string[] } | { kind: 'table'; host: string; mode: ModeId; code: string };
-export interface Call { from: PlayerRef; path: string; mode: ModeId }
+export type News = { kind: 'came'; names: string[] } | { kind: 'table'; host: string; mode: ModeId; code: string }
+  | { kind: 'classic'; host: string; time: TimeId; code: string };
+/** `mode` for a table of the arcade, `time` for a game of Klasik. */
+export interface Call { from: PlayerRef; path: string; mode?: ModeId; time?: TimeId }
 
 /** Someone who reloads the page or changes screens has not left. */
 const AWAY_MS = 60_000;
@@ -36,10 +39,12 @@ export function compare(next: LobbyState, now = Date.now()): boolean {
   // Those who just left count as seen until now.
   for (const p of next.players) if (p.online || was?.players.some((x) => x.id === p.id && x.online)) seen.set(p.id, now);
 
-  const open = (code: string) => next.rooms.some((r) => r.code === code && r.status === 'waiting');
+  const games = next.classic ?? [];
+  const open = (code: string) => [...next.rooms, ...games].some((r) => r.code === code && r.status === 'waiting');
   const shown = news.value;
-  if (shown?.kind === 'table' && !open(shown.code)) news.value = null;
-  if (call.value && !next.rooms.some((r) => call.value!.path === `/masa/${r.code}`)) call.value = null;
+  if ((shown?.kind === 'table' || shown?.kind === 'classic') && !open(shown.code)) news.value = null;
+  const there = [...next.rooms.map((r) => `/masa/${r.code}`), ...games.map((g) => `/klasik/oyun/${g.code}`)];
+  if (call.value && !there.includes(call.value.path)) call.value = null;
   if (!was) return false;
 
   const table = next.rooms.find((r) => r.status === 'waiting' && r.hostName !== next.me.name && !was.rooms.some((x) => x.code === r.code));
@@ -47,8 +52,13 @@ export function compare(next: LobbyState, now = Date.now()): boolean {
     show({ kind: 'table', host: table.hostName, mode: table.mode, code: table.code }, TABLE_MS);
     return true;
   }
+  const game = games.find((g) => g.status === 'waiting' && g.host.id !== next.me.id && !was.classic?.some((x) => x.code === g.code));
+  if (game) {
+    show({ kind: 'classic', host: game.host.name, time: game.time, code: game.code }, TABLE_MS);
+    return true;
+  }
   // An open table is worth more than someone at the door.
-  if (!came.length || news.value?.kind === 'table') return false;
+  if (!came.length || (news.value && news.value.kind !== 'came')) return false;
   const names = came.map((p) => p.name);
   show({ kind: 'came', names: news.value ? [...new Set([...news.value.names, ...names])] : names }, CAME_MS);
   return false;
