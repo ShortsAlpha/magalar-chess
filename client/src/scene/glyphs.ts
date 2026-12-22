@@ -1,4 +1,4 @@
-import type { PieceType } from '@shared';
+import type { Owner, PieceType } from '@shared';
 
 export const GLYPH_ORDER: readonly PieceType[] = ['P', 'N', 'B', 'R', 'Q', 'K'];
 
@@ -18,3 +18,28 @@ export const GLYPHS: Record<PieceType, readonly [fill: string, cut: string]> = {
   ],
   K: [`${base} M29 73 C10 58 18 36 34 36 C44 36 49 43 50 50 C51 43 56 36 66 36 C82 36 90 58 71 73 Z M45 4 H55 V12 H63 V21 H55 V38 H45 V21 H37 V12 H45 Z`, 'M33 65 Q50 59 67 65'],
 };
+
+const TAU = Math.PI * 2;
+
+/** The seat's symbol, so that nobody has to go by colour alone. Drawn around 0, 0 about one unit wide. */
+export function symbol(owner: Owner): Path2D {
+  const p = new Path2D();
+  const poly = (pts: readonly (readonly [number, number])[]) => {
+    pts.forEach(([x, y], i) => { if (i) p.lineTo(x, y); else p.moveTo(x, y); });
+    p.closePath();
+  };
+  switch (owner) {
+    case 0: poly([[0, -0.42], [0.42, 0.34], [-0.42, 0.34]]); break;
+    case 1: p.arc(0, 0, 0.36, 0, TAU); break;
+    case 2: poly([[-0.32, -0.32], [0.32, -0.32], [0.32, 0.32], [-0.32, 0.32]]); break;
+    case 3: poly([[0, -0.46], [0.37, 0], [0, 0.46], [-0.37, 0]]); break;
+    case 4: poly(Array.from({ length: 10 }, (_, i) => {
+      const r = i % 2 ? 0.2 : 0.47;
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      return [Math.cos(a) * r, Math.sin(a) * r] as const;
+    })); break;
+    case 5: p.rect(-0.14, -0.4, 0.28, 0.8); p.rect(-0.4, -0.14, 0.8, 0.28); break;
+    default: break;
+  }
+  return p;
+}

@@ -275,6 +275,19 @@ export function crownCap(x: number, z: number): BufferGeometry[] {
   ];
 }
 
+// ---- faces ----
+
+/** A round brass frame around the origin, radius 1, open towards +z, with the loop of a medal on top. */
+export function portraitFrame(): BufferGeometry {
+  const brass = '#E8B048';
+  const turn = (g: BufferGeometry) => g.rotateX(Math.PI / 2);
+  return merge([
+    part(turn(lathe([[-0.07, 0], [-0.07, 0.9], [-0.05, 0.96], [0.0, 1.0], [0.05, 0.985], [0.075, 0.95], [0.06, 0.915], [0.02, 0.89], [0.0, 0.87]], 56)), brass, 0.3, 0.75, 0.15),
+    part(new TorusGeometry(0.885, 0.014, 6, 56).translate(0, 0, 0.035), '#6B3F16', 0.5, 0.4),
+    part(new TorusGeometry(0.075, 0.022, 8, 18).translate(0, 1.06, 0), brass, 0.28, 0.8),
+  ]);
+}
+
 // ---- things that fly ----
 
 /** A felt house slipper, toe at +x. */

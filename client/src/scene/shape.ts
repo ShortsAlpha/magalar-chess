@@ -184,9 +184,9 @@ export const WATER_AT = 0.86;
 export interface Beside { water: Pt; simit: Pt; tray: Pt; land: Pt }
 
 /** What else has a place beside a drink: water, a simit, a tray, and whatever is thrown. It goes where there is most room. */
-export function besideDrink(frame: Pt[], tableRadius: number, spots: readonly Pt[], seat: number, viewer: number): Beside {
+export function besideDrink(frame: Pt[], tableRadius: number, spots: readonly Pt[], seat: number, viewer: number, faces: Faces): Beside {
   const [x, z] = spots[seat]!;
-  const taken: { at: Pt; r: number }[] = [];
+  const taken = faces.at.map((at) => ({ at, r: faces.r }));
   const find = (far: number, r: number, low = 0): Pt => {
     let best: Pt = [x, z];
     let most = -Infinity;
@@ -209,4 +209,89 @@ export function besideDrink(frame: Pt[], tableRadius: number, spots: readonly Pt
     return best;
   };
   return { water: find(WATER_AT, 0.17), simit: find(1.1, 0.47), tray: find(1.3, 0.58), land: find(1.2, 0.3, 0.6) };
+}
+
+/** The pictures of the players: one size for all, and where the middle of each lies on the felt as the viewer sees it. */
+export interface Faces { r: number; at: Pt[] }
+
+export interface Eye {
+  /** The viewer's angle around the table. */
+  angle: number;
+  /** How much further back something reaches on the felt that faces the viewer: 1 from straight above. */
+  slant: number;
+  /** What a drink covers: circles at a distance behind its place, in sizes as they are seen. */
+  glass: readonly { behind: number; r: number }[];
+  /** How far inside the free part of the picture a point of the felt lies. */
+  inside: (x: number, z: number) => number;
+}
+
+const LARGEST = 0.8;
+const SMALLEST = 0.4;
+/** A seat that finds no more room than this within the view gets a place outside of it. */
+const POOR = 0.5;
+
+/**
+ * Finds places beside the drinks where a round picture that faces the viewer covers neither board nor glass and lies
+ * within the view. All have the same size; it is worth some distance from the drink, but not any.
+ */
+export function faceSpots(frame: Pt[], outline: Pt[], tableRadius: number, spots: readonly Pt[], eye: Eye): Faces {
+  const [vx, vz] = [Math.cos(eye.angle), Math.sin(eye.angle)];
+  // As the viewer sees it: to the side, and towards them, shortened by the view. There a picture is a circle.
+  const flat = ([x, z]: Pt): Pt => [x * vz - z * vx, (x * vx + z * vz) / eye.slant];
+  const raise = ([u, w]: Pt): Pt => [u * vz + w * eye.slant * vx, -u * vx + w * eye.slant * vz];
+  const rim = frame.map(flat);
+  const cells = outline.map(flat);
+  const holds = (loop: Pt[], [u, w]: Pt) => reachOf(loop, Math.atan2(w, u)) > Math.hypot(u, w);
+  const glasses = spots.map(flat);
+  const seats = glasses.map(([u, w]) => {
+    const list: { at: Pt; room: number; seen: number; cost: number }[] = [];
+    for (let far = 0.85; far < 9; far *= 1.14) {
+      const steps = far < 2 ? 32 : 48;
+      for (let k = 0; k < steps; k++) {
+        const to = (k / steps) * Math.PI * 2;
+        const at: Pt = [u + Math.cos(to) * far, w + Math.sin(to) * far];
+        const [x, z] = raise(at);
+        let room = Math.min(LARGEST, (tableRadius + 0.1 - Math.hypot(x, z)) * 1.6);
+        for (const g of glasses) for (const c of eye.glass) room = Math.min(room, Math.hypot(at[0] - g[0], at[1] - g[1] + c.behind) - c.r);
+        if (room < SMALLEST || holds(rim, at)) continue;
+        room = Math.min(room, clearance(rim, ...at) - 0.03);
+        if (room < SMALLEST) continue;
+        // Nearer to somebody else's glass it would seem to be theirs. Pieces on the last rows would stand in front of it.
+        const stranger = glasses.some((g) => Math.hypot(at[0] - g[0], at[1] - g[1]) < far - 0.01);
+        const hidden = eye.slant > 1 && holds(cells, [at[0], at[1] + 1]);
+        list.push({ at, room, seen: Math.min(room, eye.inside(x, z) + 0.05), cost: far + (hidden ? 0.8 : 0) + (stranger ? 4 : 0) });
+      }
+    }
+    if (Math.max(0, ...list.map((c) => c.seen)) < POOR) {
+      for (const c of list) {
+        // As much of it as possible should be seen.
+        c.cost += (c.room - c.seen) * 9;
+        c.seen = c.room;
+      }
+    }
+    return list.sort((a, b) => a.cost - b.cost);
+  });
+
+  let best: Faces | null = null;
+  let most = -Infinity;
+  for (let r = LARGEST; r > SMALLEST - 0.01; r -= 0.04) {
+    const placed: Pt[] = [];
+    let cost = 0;
+    for (const list of seats) {
+      const c = list.find((c) => c.seen >= r && placed.every((p) => Math.hypot(p[0] - c.at[0], p[1] - c.at[1]) > r * 2 + 0.1));
+      if (!c) break;
+      placed.push(c.at);
+      cost = Math.max(cost, c.cost);
+    }
+    // Below two thirds of a cell every bit counts.
+    const score = Math.min(r, 0.66) * 14 + r * 3 - cost * 0.7;
+    if (placed.length < spots.length || score <= most) continue;
+    most = score;
+    best = { r, at: placed.map(raise) };
+  }
+  // Without any room they stand outside, behind the drinks.
+  return best ?? { r: SMALLEST, at: spots.map(([x, z]): Pt => {
+    const l = Math.hypot(x, z) || 1;
+    return [x + (x / l) * 1.1, z + (z / l) * 1.1];
+  }) };
 }

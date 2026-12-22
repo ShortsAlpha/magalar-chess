@@ -291,6 +291,60 @@ export function drawDrink(g: Ctx, d: DrinkLook, only?: 'under' | 'vessel'): void
   g.restore();
 }
 
+/** A round picture in a brass frame, radius 1. `picture` paints it as large as it is told to. */
+export function drawFrame(g: Ctx, picture: (r: number) => void, look: { out: boolean; glow: string | null; juice: number }): void {
+  const disc = (r: number, fill: string | CanvasGradient, x = 0, y = 0) => {
+    g.beginPath();
+    g.arc(x, y, r, 0, TAU);
+    g.fillStyle = fill;
+    g.fill();
+  };
+  if (look.glow) {
+    const halo = g.createRadialGradient(0, 0, 0.9, 0, 0, 1.7);
+    halo.addColorStop(0, look.glow);
+    halo.addColorStop(0.3, `${look.glow}90`);
+    halo.addColorStop(1, `${look.glow}00`);
+    disc(1.7, halo);
+  }
+  disc(1.03, 'rgba(0,14,8,0.45)', 0.03, 0.09);
+  const brass = g.createLinearGradient(-0.7, -0.8, 0.7, 0.8);
+  for (const [at, bright, dull] of [[0, '#FFE7A8', '#8E8878'], [0.4, '#D9A441', '#6B675C'], [0.7, '#9A6A22', '#4E4B43'], [1, '#F0C566', '#7A7568']] as const) {
+    brass.addColorStop(at, look.out ? dull : bright);
+  }
+  g.beginPath();
+  g.arc(0, -1.06, 0.085, 0, TAU);
+  g.lineWidth = 0.05;
+  g.strokeStyle = look.out ? '#7A7568' : '#E0AE4C';
+  g.stroke();
+  disc(1, brass);
+  disc(0.9, look.out ? '#2E2C28' : '#5A3412');
+  g.save();
+  picture(0.86);
+  g.restore();
+  g.beginPath();
+  g.arc(0, 0, 0.86, 0, TAU);
+  g.clip();
+  if (look.out) {
+    g.globalCompositeOperation = 'saturation';
+    g.fillStyle = '#808080';
+    g.fillRect(-1, -1, 2, 2);
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = 'rgba(12,16,15,0.45)';
+    g.fillRect(-1, -1, 2, 2);
+  }
+  if (look.juice <= 0) return;
+  g.globalAlpha = look.juice;
+  g.beginPath();
+  for (let i = 0; i <= 40; i++) {
+    const a = (i / 40) * TAU;
+    const r = 0.56 * (1 + 0.2 * Math.sin(a * 5) + 0.13 * Math.sin(a * 9 + 2));
+    g.lineTo(0.05 + Math.cos(a) * r, 0.02 + Math.sin(a) * r);
+  }
+  g.fillStyle = '#C4200F';
+  g.fill();
+  for (let i = 0; i < 9; i++) disc(0.035, '#F5C04A', Math.cos(i * 2.4) * 0.14 * Math.sqrt(i + 1), Math.sin(i * 2.4) * 0.14 * Math.sqrt(i + 1));
+}
+
 /** A simit on its plate from above, about 1 unit wide. */
 export function drawSimit(g: Ctx, left: number): void {
   const ring = (r: number, w: number, color: string) => {

@@ -12,8 +12,8 @@ import {
 } from './materials';
 import type { Inside, Uniforms } from './materials';
 import { merge, tagged } from './pieces';
-import { besideDrink, drinkSpots, reachOf, WATER_AT } from './shape';
-import type { Pt } from './shape';
+import { besideDrink, reachOf, WATER_AT } from './shape';
+import type { Faces, Pt } from './shape';
 import { Copies, crumbs, plate, simitBite, tray } from './solids';
 import { PAINT_PLAIN, porcelainPainting } from './textures';
 import { ease } from './timeline';
@@ -202,16 +202,13 @@ export class Drinks {
     this.trays = copies(tray, MAX_SEATS);
   }
 
-  place(board: BoardModel, angles: readonly number[], upright: boolean, viewer: number): void {
+  place(board: BoardModel, angles: readonly number[], spots: readonly Pt[], viewer: number, faces: Faces): void {
     const { frame, tableRadius } = board;
     this.viewer = viewer;
-    const spots = drinkSpots(board.board, frame, tableRadius, angles, upright);
     angles.forEach((a, i) => {
       [this.x[i], this.z[i]] = spots[i]!;
       this.angle[i] = a;
-
-
-      const beside = besideDrink(frame, tableRadius, spots, i, viewer);
+      const beside = besideDrink(frame, tableRadius, spots, i, viewer, faces);
       this.aside[i] = Math.atan2(beside.water[1] - this.z[i]!, beside.water[0] - this.x[i]!);
       this.simitAt[i] = beside.simit;
       this.trayAt[i] = beside.tray;

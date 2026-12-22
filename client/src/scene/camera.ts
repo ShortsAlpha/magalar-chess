@@ -27,6 +27,8 @@ export class CameraRig {
   private readonly goal: Pose = { az: Math.PI / 2, el: 1, dist: 30, x: 0, z: 0, y: 0 };
   private readonly now: Pose = { ...this.goal };
   private readonly fit: Pose = { ...this.goal };
+  /** The fit of the seat view, also while the view is another. */
+  private readonly seat: Pose = { ...this.goal };
   private outline: Pt[] = [];
   private frame: Pt[] = [];
   private reach = 8;
@@ -103,6 +105,14 @@ export class CameraRig {
     }
     this.camera.setViewOffset(width, height, Math.round(width / 2 - f.cx), Math.round(height / 2 - f.cy), width, height);
     const top = this.shot === 'top';
+    Object.assign(this.fit, this.solve(f, top));
+    Object.assign(this.seat, top ? this.solve(f, false) : this.fit);
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The pose from which the whole board just fits into the free part of the picture. */
+  private solve(f: { w: number; h: number }, top: boolean): Pose {
+    const { height } = this;
     const tall = Math.min(1, Math.max(0, (1.25 - f.w / f.h) / 0.6));
     const el = top ? 90 * DEG : (52 + 11 * tall) * DEG;
     const az = this.seatAngle;
@@ -146,8 +156,24 @@ export class CameraRig {
       measure(dist, shift);
       shift += (((span.hi + span.lo) / 2) * dist) / se;
     }
-    Object.assign(this.fit, { az, el, dist, x: -vx * shift, z: -vz * shift, y: 0 });
-    this.camera.updateProjectionMatrix();
+    return { az, el, dist, x: -vx * shift, z: -vz * shift, y: 0 };
+  }
+
+  /** The angle at which the seat view looks down at the table. */
+  get seatTilt(): number {
+    return this.seat.el;
+  }
+
+  /** How far inside the free part of the seat view a point of the table lies, in cells. */
+  inside(x: number, z: number): number {
+    const { seat, height } = this;
+    const f = this.free();
+    const t = Math.tan((FOV * DEG) / 2) / height;
+    const [vx, vz] = [Math.cos(seat.az), Math.sin(seat.az)];
+    const toward = (x - seat.x) * vx + (z - seat.z) * vz;
+    const side = (x - seat.x) * vz - (z - seat.z) * vx;
+    const depth = seat.dist - toward * Math.cos(seat.el);
+    return Math.min(t * f.w * depth - Math.abs(side), t * f.h * depth - Math.abs(toward) * Math.sin(seat.el));
   }
 
   /** Drag by CSS pixels. */

@@ -84,6 +84,11 @@ export interface TableScene {
   clink?(a: Seat, b: Seat): void;
   /** `to` only counts for what is thrown at somebody. Lands after about 0.9 s and goes away by itself. */
   gesture?(kind: GestureKind, from: Seat, to: Seat | null): void;
+  /**
+   * Whose picture stands beside each drink: the address of a square image, or null (also for seats that are not named)
+   * for the seat's symbol on its colour. May change at any time; a picture that is still loading shows the symbol.
+   */
+  setFaces?(faces: Partial<Record<Seat, string | null>>): void;
   /** Tap on the player's own drink. Cells of the board win where both could be meant. */
   onDrinkTap?(cb: () => void): void;
 

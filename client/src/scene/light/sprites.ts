@@ -1,33 +1,10 @@
 import type { Owner, PieceType } from '@shared';
 import { tintOf } from '../colors';
-import { GLYPHS } from '../glyphs';
+import { GLYPHS, symbol } from '../glyphs';
 import { sheet } from './ground';
 import type { Ctx } from './ground';
 
 const TAU = Math.PI * 2;
-
-/** The seat's symbol, so that nobody has to go by colour alone. Drawn around 0, 0 about one unit wide. */
-function symbol(owner: Owner): Path2D {
-  const p = new Path2D();
-  const poly = (pts: readonly (readonly [number, number])[]) => {
-    pts.forEach(([x, y], i) => { if (i) p.lineTo(x, y); else p.moveTo(x, y); });
-    p.closePath();
-  };
-  switch (owner) {
-    case 0: poly([[0, -0.42], [0.42, 0.34], [-0.42, 0.34]]); break;
-    case 1: p.arc(0, 0, 0.36, 0, TAU); break;
-    case 2: poly([[-0.32, -0.32], [0.32, -0.32], [0.32, 0.32], [-0.32, 0.32]]); break;
-    case 3: poly([[0, -0.46], [0.37, 0], [0, 0.46], [-0.37, 0]]); break;
-    case 4: poly(Array.from({ length: 10 }, (_, i) => {
-      const r = i % 2 ? 0.2 : 0.47;
-      const a = -Math.PI / 2 + (i * Math.PI) / 5;
-      return [Math.cos(a) * r, Math.sin(a) * r] as const;
-    })); break;
-    case 5: p.rect(-0.14, -0.4, 0.28, 0.8); p.rect(-0.4, -0.14, 0.8, 0.28); break;
-    default: break;
-  }
-  return p;
-}
 
 /** Half the side of a token's picture, measured in token radii: room for the shadow and the badge. */
 export const TOKEN_REACH = 1.24;

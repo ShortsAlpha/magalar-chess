@@ -5,6 +5,7 @@ import { Antics, CLAP_MS, poseOf } from './antics';
 import type { Act, ActPose } from './antics';
 import { FELT_Y } from './board';
 import { bead, cap, Copies, hand, okey, paperPlane, rose, slipper, sugarCube, tomato } from './solids';
+import type { Pt } from './shape';
 import type { GestureKind } from './types';
 
 /** What a seat is for things that come from it or fly to it. */
@@ -16,8 +17,10 @@ export interface ThrowPlace {
   mouth: Vector3;
   tint: Color;
   own: readonly [x: number, z: number];
+  /** The middle of its picture, for tomatoes, and the felt in front of it. */
+  face: Vector3 | null; foot: Pt;
 }
-export interface Hit { kind: GestureKind; x: number; y: number; z: number }
+export interface Hit { kind: GestureKind; seat: Seat; x: number; y: number; z: number }
 
 const SHAPES: Record<GestureKind, () => BufferGeometry> = {
   terlik: slipper, gul: rose, domates: tomato, seker: sugarCube, nazarlik: bead, ucak: paperPlane, tas: okey, alkis: hand, sapka: cap,
@@ -74,7 +77,7 @@ export class Thrown {
     const count = this.antics.acts.length;
     const hits: Hit[] = this.antics.step(now, calm).map((act) => {
       const [x, y, z] = this.target(act, place);
-      return { kind: act.kind, x, y, z };
+      return { kind: act.kind, seat: act.to ?? act.from, x, y, z };
     });
     this.splats.length = 0;
     const { acts } = this.antics;
@@ -88,7 +91,7 @@ export class Thrown {
         if (n > (act.claps ?? 0)) {
           act.claps = n;
           const [x, y, z] = this.target(act, place);
-          hits.push({ kind: 'alkis', x, y: y + pose.up, z });
+          hits.push({ kind: 'alkis', seat: act.from, x, y: y + pose.up, z });
         }
       }
       this.write(act, pose, place, viewer, calm);
@@ -100,6 +103,7 @@ export class Thrown {
 
   private target(act: Act, place: (seat: Seat) => ThrowPlace): [x: number, y: number, z: number] {
     const p = place(act.to ?? act.from);
+    if (act.kind === 'domates' && p.face) return [p.face.x, p.face.y - 0.2, p.face.z];
     return act.kind === 'seker' ? [p.mouth.x, p.mouth.y - 0.3, p.mouth.z] : [p.x, FELT_Y, p.z];
   }
 
@@ -108,7 +112,8 @@ export class Thrown {
     const from = place(act.from);
     const [tx, ty, tz] = this.target(act, place);
     if (kind === 'domates' && pose.since >= 0) {
-      this.splats.push({ act, x: tx, z: tz, alpha: pose.alpha });
+      const [x, z] = place(act.to ?? act.from).foot;
+      this.splats.push({ act, x, z, alpha: pose.alpha });
       return;
     }
     if (kind === 'seker' && pose.since >= 0 && !calm) return;

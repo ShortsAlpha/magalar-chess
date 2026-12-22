@@ -367,6 +367,29 @@ diffuseColor.rgb *= mix(1.0, 0.78 + 0.4 * smoothstep(0.02, 0.5, dent), vGloss.z 
   });
 }
 
+/** The pictures of the players behind glass. `iFace`: place on the sheet, out of the game, turn, tomato. */
+export function faceMaterial(uniforms: Uniforms, sheet: Texture): MeshStandardMaterial {
+  return patch(new MeshStandardMaterial({ roughness: 0.42, envMapIntensity: 0.5 }), { ...uniforms, uFaces: { value: sheet } }, 'face', {
+    vertexPars: 'attribute vec4 iFace; varying vec4 vFace; varying vec2 vDisc;',
+    vertex: 'vFace = iFace; vDisc = position.xy;',
+    pars: 'uniform sampler2D uFaces; uniform sampler2D uSurface; varying vec4 vFace; varying vec2 vDisc;',
+    color: /* glsl */`
+vec2 cell = vec2(mod(vFace.x + 0.5, 3.0) - 0.5, 1.0 - floor((vFace.x + 0.5) / 3.0));
+vec3 face = texture2D(uFaces, (floor(cell + 0.5) + 0.5 + vDisc / 0.9 * 0.49) / vec2(3.0, 2.0)).rgb;
+// Whoever is out turns into an old photograph without colour.
+face = mix(face, vec3(dot(face, vec3(0.2126, 0.7152, 0.0722))) * 0.42, vFace.y);
+if (vFace.w > 0.0) {
+  float an = atan(vDisc.y, vDisc.x);
+  float edge = length(vDisc - vec2(0.05, 0.02)) / (0.44 + 0.10 * sin(an * 5.0 + vFace.x) + 0.07 * sin(an * 9.0 + 2.0) + 0.16 * texture2D(uSurface, vec2(an * 0.32, 0.3)).b);
+  float juice = smoothstep(1.0, 0.92, edge) * vFace.w;
+  face = mix(face, vec3(0.56, 0.018, 0.008) * (0.6 + 0.7 * smoothstep(1.0, 0.2, edge)), juice);
+}
+diffuseColor.rgb = face * 0.34;`,
+    // Bright by itself, so that a face is as easy to read in the shade as under the lamp.
+    emissive: 'totalEmissiveRadiance += face * (0.62 + 0.14 * vFace.z);',
+  });
+}
+
 export type Look = 'oralet' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su' | 'kivi' | 'muz';
 const LOOKS: readonly Look[] = ['oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su', 'kivi', 'muz'];
 const WALLS = 12;

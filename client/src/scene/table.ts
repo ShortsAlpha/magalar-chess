@@ -10,6 +10,7 @@ import { CameraRig } from './camera';
 import { compile } from './director';
 import type { BombActor, ShownCheck, Stage } from './director';
 import { Drinks } from './drinks';
+import { Faces } from './faces';
 import { Arrows, Chips, Mark, Marks, nearestCell, Particles, Sprite, Sprites } from './fx';
 import { Reminder } from './reminder';
 import { routeOf } from './route';
@@ -19,6 +20,8 @@ import { propMaterial, RoomReflections, surfaceUniforms } from './materials';
 import type { Uniforms } from './materials';
 import type { Hit, ThrowPlace } from './thrown';
 import { BRASS, IVORY, paintOf } from './palette';
+import { drinkSpots, faceSpots } from './shape';
+import type { Pt } from './shape';
 import { Bombs, lamp, OkeyTile, Steam, Teapot } from './props';
 import { Thrown } from './thrown';
 import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures';
@@ -47,6 +50,9 @@ const DUSTY = new Color('#B79A74');
 const JUICE = [0.62, 0.03, 0.015];
 const JUICY = new Color('#C4200F');
 const PETAL = [0.6, 0.02, 0.05];
+
+/** What the tallest drink covers of the felt, as the seat view sees it. */
+const GLASS_SEEN = [{ behind: 0, r: 0.6 }, { behind: 0.35, r: 0.5 }, { behind: 0.85, r: 0.42 }] as const;
 
 /** Pixel ratio cap (see `leastRatio` for how low it may go), clearcoat, shadow map, steam, share of particles. */
 const QUALITY = [
@@ -82,6 +88,7 @@ export class Table implements TableScene, Stage {
   readonly particles = new Particles(700);
   readonly tea: Drinks;
   readonly thrown: Thrown;
+  readonly faces: Faces;
   readonly pot: Teapot;
   readonly tile = new OkeyTile();
   readonly rig = new CameraRig();
@@ -202,6 +209,7 @@ export class Table implements TableScene, Stage {
     this.props = propMaterial(this.uniforms);
     this.tea = new Drinks(this.uniforms, this.props);
     this.thrown = new Thrown(this.props);
+    this.faces = new Faces(this.uniforms, this.props, () => { this.invalid = true; });
     this.pot = new Teapot(this.uniforms);
     this.spares = cellSpares(this.uniforms);
     this.steam = new Steam(this.uniforms, 7);
@@ -212,7 +220,7 @@ export class Table implements TableScene, Stage {
     this.key.shadow.radius = 2.2;
     this.scene.add(
       this.key, this.key.target, this.fill, this.pieces.group, this.chips.mesh, this.sprites.mesh, this.ribbons.mesh, this.tea.group,
-      this.pot.group, this.tile.group, this.bombMeshes.group, this.thrown.group, this.steam.mesh, this.lamp.group,
+      this.pot.group, this.tile.group, this.bombMeshes.group, this.thrown.group, this.faces.group, this.steam.mesh, this.lamp.group,
       this.spares.group, this.depths.spares,
     );
     this.depths.use(this.scene);
@@ -296,7 +304,7 @@ export class Table implements TableScene, Stage {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.restore);
     this.board?.dispose();
     this.marks?.dispose();
-    for (const x of [this.pieces, this.sprites, this.chips, this.ribbons, this.tea, this.thrown, this.props, this.pot, this.tile, this.bombMeshes, this.steam,
+    for (const x of [this.pieces, this.sprites, this.chips, this.ribbons, this.tea, this.thrown, this.faces, this.props, this.pot, this.tile, this.bombMeshes, this.steam,
       this.lamp, this.reflections, this.key, this.depths, this.spares, ...this.retired, ...this.textures]) x?.dispose();
     this.tapCbs.length = this.hoverCbs.length = this.beatCbs.length = this.drinkCbs.length = 0;
     this.renderer.dispose();
@@ -323,7 +331,7 @@ export class Table implements TableScene, Stage {
     if (!alive()) return;
     if (!this.view) this.idle();
 
-    while (this.pieces.carve() || this.tea.carve() || this.thrown.carve()) {
+    while (this.pieces.carve() || this.tea.carve() || this.thrown.carve() || this.faces.carve()) {
       await pause();
       if (!alive()) return;
     }
@@ -357,6 +365,7 @@ export class Table implements TableScene, Stage {
     this.compose(0, true);
     this.tea.rehearse();
     this.thrown.rehearse();
+    this.faces.rehearse();
     for (const part of [...scene.children]) {
       const others = scene.children.filter((x) => x !== part && x.visible && !('isLight' in x));
       if ('isLight' in part || !part.visible) continue;
@@ -456,7 +465,15 @@ export class Table implements TableScene, Stage {
 
   private layTable(): void {
     if (!this.view || !this.root) return;
-    this.tea.place(this.board, this.view.seats.map((s) => s.angle), this.root.clientHeight > this.root.clientWidth, this.rig.seatAngle);
+    const { board: b, rig } = this;
+    const angles = this.view.seats.map((s) => s.angle);
+    const spots = drinkSpots(b.board, b.frame, b.tableRadius, angles, this.root.clientHeight > this.root.clientWidth);
+    const faces = this.attract ? { r: 0, at: [] } : faceSpots(b.frame, b.outline, b.tableRadius, spots, {
+      angle: rig.seatAngle, slant: 1 / Math.sin(rig.seatTilt), glass: GLASS_SEEN, inside: (x, z) => rig.inside(x, z),
+    });
+    this.faces.place(faces);
+    this.tea.place(b, angles, spots, rig.seatAngle, faces);
+    this.solid = true;
   }
 
   /** The parts of a quality level that change the shader programs. */
@@ -529,6 +546,7 @@ export class Table implements TableScene, Stage {
     this.setAttract(false);
     this.reminder.clear();
     this.thrown.clear();
+    this.faces.clear();
     this.lamp.group.visible = false;
     this.mySeat = mySeat;
     this.lastMove = null;
@@ -606,6 +624,10 @@ export class Table implements TableScene, Stage {
     this.invalid = true;
   }
 
+  setFaces(faces: Partial<Record<Seat, string | null>>): void {
+    this.faces.set(faces);
+  }
+
   sip(seat: Seat): void {
     if (!this.attract) this.tea.sip(seat);
   }
@@ -657,6 +679,7 @@ export class Table implements TableScene, Stage {
     const i = this.rig.insets;
     if (i.top === insets.top && i.right === insets.right && i.bottom === insets.bottom && i.left === insets.left) return;
     this.rig.setInsets(insets);
+    this.layTable();
     this.invalid = true;
   }
 
@@ -1054,7 +1077,7 @@ export class Table implements TableScene, Stage {
     });
     if (this.board.moving || this.pot.shake > 0 || this.pot.hurt > 0 || this.tea.moving || this.thrown.moving(this.calm) || this.reminder.lifting) solid = true;
     if (solid) this.solid = true;
-    return solid || this.chips.active || this.particles.active || this.stamps.length > 0 || this.flashes.length > 0 || this.reminder.fading;
+    return solid || this.chips.active || this.particles.active || this.stamps.length > 0 || this.flashes.length > 0 || this.reminder.fading || this.faces.moving;
   }
 
   /** Realtime flights follow the server's clock, not ours. */
@@ -1103,6 +1126,7 @@ export class Table implements TableScene, Stage {
     if (this.board.update(dt * this.pace, this.calm)) solid = true;
     const pot = this.pot.group.visible && this.pot.update(performance.now(), dt, this.calm);
     this.updateTea(view, dt);
+    this.faces.update(this.rig.camera, !this.attract, (i) => this.turnGlow(i), (i) => this.tea.closed[i]!);
 
     this.sprites.begin();
     this.marks!.begin();
@@ -1169,6 +1193,12 @@ export class Table implements TableScene, Stage {
     }
   };
 
+  /** The light at the place of the seat to move; 0 where nobody waits for one alone. */
+  private turnGlow(seat: Seat): number {
+    const on = this.tea.glow[seat]!;
+    return on > 0.2 && this.view!.turn === seat ? on : 0;
+  }
+
   private updateTea(view: GameView, dt: number): void {
     const { tea } = this;
     const now = this.now();
@@ -1214,12 +1244,15 @@ export class Table implements TableScene, Stage {
       const s = view.seats[seat];
       const a = s?.angle ?? 0;
       const [x, z] = this.tea.landing(seat);
-      return { angle: a, x, z, mouth: this.tea.steamAt(seat), tint: paintOf(seat).body, own: [Math.cos(a) * (this.board.tableRadius - 0.5), Math.sin(a) * (this.board.tableRadius - 0.5)] };
+      const face = this.faces.at[seat];
+      const v = this.rig.azimuth;
+      const foot: Pt = face ? [face[0] + Math.cos(v) * this.faces.r * 0.9, face[1] + Math.sin(v) * this.faces.r * 0.9] : [x, z];
+      return { face: face ? this.faces.middle[seat]! : null, foot, angle: a, x, z, mouth: this.tea.steamAt(seat), tint: paintOf(seat).body, own: [Math.cos(a) * (this.board.tableRadius - 0.5), Math.sin(a) * (this.board.tableRadius - 0.5)] };
     };
     for (const hit of this.thrown.update(place, this.calm, this.rig.azimuth)) this.landed(hit);
   }
 
-  private landed({ kind, x, y, z }: Hit): void {
+  private landed({ kind, seat, x, y, z }: Hit): void {
     const puff = (color: Color, count: number, speed: number, more: object = {}) => this.particles.burst(x, y + 0.08, z, {
       kind: Sprite.Smoke, count, color, life: 0.5, size: 0.16, grow: 1.6, speed, up: 0.5, drag: 4, alpha: 0.4, spread: 0.2, ...more,
     });
@@ -1227,6 +1260,7 @@ export class Table implements TableScene, Stage {
       this.flash(x, y + 0.25, z, 1.5, CLINK, 170);
       puff(DUSTY, 9, 1.8);
     } else if (kind === 'domates') {
+      this.faces.hit(seat);
       this.chips.burst(x, y + 0.05, z, 0.12, 22, JUICE, 0, 2.6, 0, 0, 0.075);
     } else if (kind === 'seker') {
       this.particles.burst(x, y, z, {
@@ -1260,8 +1294,8 @@ export class Table implements TableScene, Stage {
     // Light on the felt: the seat to move, and a warm shine under every full glass.
     for (let i = 0; i < tea.count; i++) {
       const s = view.seats[i]!;
-      const on = tea.glow[i]!;
-      if (on > 0.2 && view.turn === i) {
+      const on = this.turnGlow(i);
+      if (on > 0) {
         // On the strip of felt between frame and rim: further in it would shine up through fallen cells.
         const r = b.tableRadius - 1.2;
         const x = Math.cos(s.angle) * r;
@@ -1271,6 +1305,14 @@ export class Table implements TableScene, Stage {
       }
       m.push(Mark.Pool, tea.x[i]!, FELT_Y + 0.014, tea.z[i]!, 1.25, TEA_GLOW, tea.shine(i) * tea.level[i]!, 1, 1.25);
     }
+
+    // The pictures: a shadow, and the light of the frame on the felt.
+    if (!this.attract) this.faces.at.forEach(([x, z], i) => {
+      const { r } = this.faces;
+      const on = this.turnGlow(i);
+      m.push(Mark.Contact, x, FELT_Y + 0.015, z, r * 1.35, SHADOW, 0.7, 1, r * 1.35);
+      if (on > 0) for (const wide of [2.5, 1.9]) m.push(Mark.Pool, x, FELT_Y + 0.016, z, r * wide, paintOf(i).light, on, 1, r * wide);
+    });
 
     const hill = this.hillOwner === null ? HILL : paintOf(this.hillOwner).light;
     for (const c of view.hill) this.at(Mark.Hill, c, hill, 1, 0.016, 0, b.board.cells[c]!.ring);

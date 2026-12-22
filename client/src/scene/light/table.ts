@@ -7,8 +7,9 @@ import { idleView } from '../idle';
 import { listen } from '../input';
 import { Reminder } from '../reminder';
 import { routeOf } from '../route';
-import { besideDrink, drinkSpots, reachOf } from '../shape';
-import type { Beside, Pt } from '../shape';
+import { Portraits } from '../portraits';
+import { besideDrink, drinkSpots, faceSpots, reachOf } from '../shape';
+import type { Beside, Faces, Pt } from '../shape';
 import { ease } from '../timeline';
 import type { Beat, Drink, GestureKind, Insets, Recalled, SceneStats, Selection, TableScene } from '../types';
 import { plan } from './batch';
@@ -16,7 +17,7 @@ import type { Batch, Effect, Ghost, Scene } from './batch';
 import { boxOf, CRACKED, Floor, Ground, HOLE, Look, meet, path, WHOLE, WOODS } from './ground';
 import type { Box, Ctx } from './ground';
 import { drawPot, shard, TOKEN_REACH, Tokens } from './sprites';
-import { drawDrink, drawSimit, drawThing, drawTray } from './things';
+import { drawDrink, drawFrame, drawSimit, drawThing, drawTray } from './things';
 
 const TAU = Math.PI * 2;
 const FONT = '"Alfa Slab One", Georgia, serif';
@@ -30,6 +31,9 @@ const SIP = { lift: 340, tilt: 600, hold: 850, back: 1080, down: 1300, end: 1400
 const TURN_MS = 520;
 const CLINK = { there: 650, back: 780, down: 1320, end: 1400 };
 const TRAY_MS = 900;
+const HIT_MS = 1300;
+/** What a drink covers, as circles from its place upwards in the picture. */
+const GLASS_SEEN = [{ behind: -0.4, r: 0.6 }, { behind: 0, r: 0.52 }, { behind: 0.45, r: 0.5 }] as const;
 /** More pixels than this look no better and only cost time. */
 const MOST_PIXELS = 4.2e6;
 /** Radius of a piece in cells. Large, because on a phone a cell is about 20 pixels wide. */
@@ -96,6 +100,10 @@ export class LightTable implements TableScene, Scene {
   private sparks: { id: number; e: Effect; since: number }[] = [];
   private sparkCount = 0;
   private beside: Beside[] = [];
+  private faces: Faces = { r: 0, at: [] };
+  private readonly portraits = new Portraits(() => this.draw());
+  /** Since when each picture has had tomato on it. */
+  private readonly hits = new Map<Seat, number>();
   private readonly sipAt = new Map<Seat, number>();
   private readonly turnAt = new Map<Seat, number>();
   private readonly turned = new Set<Seat>();
@@ -184,6 +192,7 @@ export class LightTable implements TableScene, Scene {
     this.waiting.length = 0;
     this.items.clear();
     this.floor = null;
+    this.portraits.dispose();
     this.canvas.width = this.canvas.height = 1;
     this.tapCbs.length = this.hoverCbs.length = this.beatCbs.length = this.drinkCbs.length = 0;
   }
@@ -348,6 +357,10 @@ export class LightTable implements TableScene, Scene {
     this.draw();
   }
 
+  setFaces(faces: Partial<Record<Seat, string | null>>): void {
+    this.portraits.set(faces);
+  }
+
   setSimit(left: Partial<Record<Seat, number>>): void {
     this.simits = { ...left };
     this.draw();
@@ -430,6 +443,7 @@ export class LightTable implements TableScene, Scene {
     this.reminder.clear();
     this.antics.clear();
     this.clinks.clear();
+    this.hits.clear();
     this.sparks = [];
     this.guests.forEach((guest, seat) => {
       if (guest.leaving) this.guests.delete(seat);
@@ -509,7 +523,7 @@ export class LightTable implements TableScene, Scene {
 
   private moving(): boolean {
     const clock = performance.now();
-    if (this.clinks.size || this.sparks.length || this.antics.moving(clock, this.calm)) return true;
+    if (this.clinks.size || this.sparks.length || this.hits.size || this.antics.moving(clock, this.calm)) return true;
     for (const guest of this.guests.values()) if (guest.leaving || clock < guest.since + TRAY_MS) return true;
     return this.batches.length > 0 || this.sipAt.size > 0 || this.turnAt.size > 0 || this.reminder.lifting || this.reminder.fading
       || (this.shown?.pieces.some((p) => p.flight !== null) ?? false);
@@ -559,7 +573,14 @@ export class LightTable implements TableScene, Scene {
   // ---- layout ----
 
   /** Where the board belongs for the present window, zoom and drag, in canvas pixels. */
-  private fit(): Look {
+  /** The part of the picture that nothing covers, in CSS pixels. */
+  private get free(): Box {
+    const { insets: i, width, height } = this;
+    const pad = Math.min(14, width * 0.018);
+    return [i.left + pad / 2, i.top + pad / 2, width - i.right - pad / 2, height - i.bottom - pad / 2];
+  }
+
+  private fit(zoom = this.zoom): Look {
     const { ground, width, height, attract } = this;
     const i = attract ? { top: 0, right: 0, bottom: 0, left: 0 } : this.insets;
     const pad = Math.min(14, width * 0.018);
@@ -581,12 +602,13 @@ export class LightTable implements TableScene, Scene {
     // Zoomed in, the board can be dragged as far as its rim.
     const midX = i.left + pad + w / 2;
     const midY = i.top + pad + h / 2;
-    const reachX = Math.max(0, ((wide[2] - wide[0]) * unit * this.zoom - w) / 2 + unit);
-    const reachY = Math.max(0, ((tall[3] - tall[1]) * unit * this.zoom - h) / 2 + unit);
-    this.panX = this.zoom > 1.001 ? Math.min(reachX, Math.max(-reachX, this.panX)) : 0;
-    this.panY = this.zoom > 1.001 ? Math.min(reachY, Math.max(-reachY, this.panY)) : 0;
-    const k = this.zoom * this.ratio;
-    return new Look(angle, unit * k, (midX + this.panX) * this.ratio + (x - midX) * k, (midY + this.panY) * this.ratio + (y - midY) * k);
+    const reachX = Math.max(0, ((wide[2] - wide[0]) * unit * zoom - w) / 2 + unit);
+    const reachY = Math.max(0, ((tall[3] - tall[1]) * unit * zoom - h) / 2 + unit);
+    const panX = zoom > 1.001 ? Math.min(reachX, Math.max(-reachX, this.panX)) : 0;
+    const panY = zoom > 1.001 ? Math.min(reachY, Math.max(-reachY, this.panY)) : 0;
+    if (zoom === this.zoom) [this.panX, this.panY] = [panX, panY];
+    const k = zoom * this.ratio;
+    return new Look(angle, unit * k, (midX + panX) * this.ratio + (x - midX) * k, (midY + panY) * this.ratio + (y - midY) * k);
   }
 
   private layout(): void {
@@ -598,7 +620,16 @@ export class LightTable implements TableScene, Scene {
     const angles = view.seats.map((s) => s.angle);
     this.spots = drinkSpots(ground.board, ground.frame, ground.radius, angles, this.height > this.width);
     const viewer = this.attract ? Math.PI / 2 : angles[this.mySeat ?? 0] ?? Math.PI / 2;
-    this.beside = this.spots.map((_, i) => besideDrink(ground.frame, ground.radius, this.spots, i, viewer));
+    const free = this.free;
+    // Where the table is larger than the picture, only what can be seen without dragging counts.
+    const still = this.zoom > 1.001 ? this.fit(1) : look;
+    this.faces = this.attract ? { r: 0, at: [] } : faceSpots(ground.frame, ground.outline, ground.radius, this.spots, {
+      angle: viewer, slant: 1, glass: GLASS_SEEN, inside: (x, z) => {
+        const [px, py] = still.at(x, z);
+        return Math.min(px / this.ratio - free[0], free[2] - px / this.ratio, py / this.ratio - free[1], free[3] - py / this.ratio) / (still.unit / this.ratio);
+      },
+    });
+    this.beside = this.spots.map((_, i) => besideDrink(ground.frame, ground.radius, this.spots, i, viewer, this.faces));
     const r = TOKEN * ground.pieceSize * look.unit;
     if (Math.abs(this.tokens.radius - r) > 0.01) this.tokens = new Tokens(r);
     this.cells();
@@ -1285,6 +1316,17 @@ export class LightTable implements TableScene, Scene {
       } });
     };
     const top: (() => void)[] = [];
+    this.faces.at.forEach((at, i) => {
+      const s = view.seats[i];
+      if (!s) return;
+      const on = view.turn === i;
+      const k = (clock - (this.hits.get(i) ?? -Infinity)) / HIT_MS;
+      if (k >= 1) this.hits.delete(i);
+      const juice = k < 1 ? Math.min(1, (1 - k) * 2.2) : 0;
+      put(`face${i}`, [this.portraits.version[i], s.alive, on, juice.toFixed(2)].join(), at, 1.75, unit * this.faces.r, (g) => {
+        drawFrame(g, (r) => this.portraits.draw(g, i, r), { out: !s.alive, glow: on ? tintOf(i).light : null, juice });
+      });
+    });
     spots.forEach((spot, i) => {
       const s = view.seats[i];
       if (!s) return;
@@ -1394,11 +1436,18 @@ export class LightTable implements TableScene, Scene {
   private thrownItems(put: Put, view: GameView, clock: number): void {
     const { look, ground } = this;
     const { unit } = look;
-    const target = (act: Act): Pt => (act.kind === 'seker' ? this.spots[act.to!] : this.beside[act.to ?? act.from]?.land) ?? [0, 0];
+    const target = (act: Act): Pt => {
+      const seat = act.to ?? act.from;
+      if (act.kind === 'seker') return this.spots[seat] ?? [0, 0];
+      return (act.kind === 'domates' ? this.faces.at[seat] : undefined) ?? this.beside[seat]?.land ?? [0, 0];
+    };
     for (const act of this.antics.step(clock, this.calm)) {
       const at = target(act);
       if (act.kind === 'terlik') this.spark('spray', at, 0.95, '#FFF1D0', 280);
-      else if (act.kind === 'domates') this.spark('shards', at, 1.2, '#C4200F', 420);
+      else if (act.kind === 'domates') {
+        if (this.faces.at[act.to!]) this.hits.set(act.to!, clock);
+        this.spark('shards', at, 1.2, '#C4200F', 420);
+      }
       else if (act.kind === 'seker') this.spark('spray', at, 0.5, '#FFFDF6', 320);
       else if (act.kind === 'gul') this.spark('shards', at, 0.7, '#DB3349', 520);
       else if (act.kind === 'tas') {
@@ -1409,6 +1458,8 @@ export class LightTable implements TableScene, Scene {
     for (const act of this.antics.acts) {
       const pose = poseOf(act, clock, this.calm);
       if (act.kind === 'seker' && pose.since >= 0 && !this.calm) continue;
+      // It bursts on the picture.
+      if (act.kind === 'domates' && pose.since >= 0 && this.faces.at[act.to!]) continue;
       const [tx, tz] = target(act);
       const a = view.seats[act.from]?.angle ?? 0;
       const [fx, fz] = isThrown(act.kind) ? [Math.cos(a) * (ground.radius - 0.5), Math.sin(a) * (ground.radius - 0.5)] : [tx, tz];
