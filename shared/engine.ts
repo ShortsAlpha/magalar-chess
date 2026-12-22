@@ -1,12 +1,13 @@
 import { dirAngle, outerRing } from './board';
 import { coopAction, hordeIfReady, playersTimeout, startWave } from './coop';
 import { MODES } from './modes';
+import { castlingAt } from './moves';
 import { pick } from './rng';
 import { realtimeAction, realtimeStep, realtimeWake } from './realtime';
-import { context, finish, finishCoop, humansOut, isOver, refreshChecks, settle, tempoOf, type Ctx } from './rules';
+import { context, finish, finishCoop, humansOut, isOver, refreshChecks, settle, tempoOf, watchRim, type Ctx } from './rules';
 import { planTimeout, revealIfReady, secretAction } from './secret';
 import { armyPlacements, boardFor, boardOf, seatSides } from './setup';
-import { COLLAPSE, COOP, HAND, HILL, SECRET, SUDDEN_DEATH, TILE_IDS } from './tuning';
+import { COLLAPSE, COOP, HAND, HILL, SECRET, TILE_IDS } from './tuning';
 import { nextTurn, turnAction, turnTimeout } from './turn';
 import type { Action, BoardKind, GameConfig, GameEvent, GameState, GameView, Seat, SeatInfo } from './types';
 
@@ -31,6 +32,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
 
   const s: GameState = {
     config, board, holes: [], cracked: [], crackFallsAt: null,
+    rim: coop || mode === 'taht' ? null : mode === 'cokus' ? { state: 'set', at: COLLAPSE.firstCrackRound } : { state: 'late', at: null },
     hill: mode === 'taht' ? board.cells.filter((c) => c.ring <= (board.kind === 'hex' ? HILL.hexRing : HILL.ring)).map((c) => c.id) : [],
     potCells: coop ? board.cells.filter((c) => c.ring === 0).map((c) => c.id) : [],
     seats, pieces: [], bombs: [], checks: [],
@@ -47,17 +49,13 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
       rng: config.seed | 0, nextId: 1, hands: each(() => []), planned: each(() => []),
       seatMoves: each(() => COOP.movesPerSeat), turnsTaken: each(() => 0), missed: each(() => 0),
       trail: each(() => []), moveOrder: [], attacks: each(() => []), rescue: each(() => null), immuneUntil: each(() => 0), lastLaunch: each(() => 0), eliminations: 0,
-      outerRing: 0, crackAt: null, finalAt: null,
+      outerRing: 0, crackAt: null, warned: false, finalAt: null,
       hillAt: mode === 'taht' ? now + HILL.pointMs : null, hillSeat: null,
       promoted: [], lost: [], waveRounds: 0, queue: [],
     },
   };
   const { hidden } = s;
   hidden.outerRing = outerRing(board);
-  if (mode === 'cokus') hidden.crackAt = COLLAPSE.firstCrackRound;
-  else if (mode === 'simsek') hidden.crackAt = now + SUDDEN_DEATH.realtimeMs;
-  else if (tempo === 'secret') hidden.crackAt = SUDDEN_DEATH.secretRound;
-  else if (tempo === 'turn') hidden.crackAt = SUDDEN_DEATH[mode === 'istaka' ? 'tileRound' : 'turnRound'][seats.length]!;
   if (tempo === 'turn') hidden.turnsTaken[0] = 1;
 
   for (const { seat } of seats) {
@@ -96,9 +94,14 @@ export function applyAction(
   if (isOver(s)) return { ok: false, error: 'Oyun bitti.' };
   if (!s.seats[seat]?.alive) return { ok: false, error: 'Elendin, artık izliyorsun.' };
   const c = context(s, now);
-  const error = action.type === 'resign' ? resign(c, seat) : actions[tempoOf(s)](c, seat, action);
+  // Castling may also be said as king onto rook.
+  const castling = action.type === 'move' ? castlingAt(s, action.piece, action.to, now) : null;
+  const meant = castling ? { type: 'move' as const, piece: castling.king, to: castling.to } : action;
+  const error = meant.type === 'resign' ? resign(c, seat) : actions[tempoOf(s)](c, seat, meant);
   if (error !== null) return { ok: false, error };
   refreshChecks(c);
+  // In the other modes the round looks after this.
+  if (tempoOf(s) === 'realtime') watchRim(c, now);
   refreshSeats(s);
   return { ok: true, events: c.ev };
 }
@@ -170,6 +173,7 @@ export function shiftClock(s: GameState, ms: number): void {
     s.crackFallsAt = later(s.crackFallsAt);
     hidden.crackAt = later(hidden.crackAt);
     hidden.finalAt = later(hidden.finalAt);
+    if (s.rim) s.rim = { ...s.rim, at: later(s.rim.at) };
   }
   s.checks = s.checks.map((x) => ({ ...x, until: later(x.until) }));
   hidden.attacks = hidden.attacks.map((list) => list.map((x) => ({ ...x, since: x.since + ms })));

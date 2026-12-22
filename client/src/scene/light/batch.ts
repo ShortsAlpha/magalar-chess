@@ -18,7 +18,7 @@ export interface Ghost { piece: Piece; x: number; z: number; at: number; dur: nu
 /** What a piece looked like before something happened to it at `until`. */
 export interface Before { until: number; type?: PieceType; owner?: Owner; frozen?: number; shield?: boolean; hp?: number }
 export interface Effect {
-  kind: 'ring' | 'shards' | 'burn' | 'card' | 'drop';
+  kind: 'ring' | 'spray' | 'shards' | 'burn' | 'card' | 'drop';
   at: number; dur: number; x: number; z: number;
   /** Reach in cells. */
   reach: number;
@@ -48,6 +48,8 @@ export class Batch {
   readonly fallen: { seat: Seat; by: readonly number[]; cell: CellId; until: number }[] = [];
   readonly bombsUntil: { cell: CellId; until: number }[] = [];
   readonly bombsAt = new Map<number, number>();
+  /** Since when the rim has been growling, -1 = it is not. */
+  rumble = -1;
   potHit = -1;
   potBefore = -1;
   readonly cues: { at: number; run: () => void }[] = [];
@@ -154,6 +156,22 @@ export function plan(events: readonly GameEvent[], old: GameView, view: GameView
         c = horde ? start + (calm ? 30 : 75) : end;
         return;
       }
+      case 'castle': {
+        beat(e.startAt === null ? c + 1 : c, 'castle', 1, e.to);
+        if (e.startAt !== null) return;
+        const start = Math.max(ready(e.king), ready(e.rook));
+        const done = [
+          was.has(e.king) || is.has(e.king) ? go(e.king, [at(e.from), at(e.to)], start, 0.1, false, 340) : start,
+          was.has(e.rook) || is.has(e.rook) ? go(e.rook, [at(e.rookFrom), at(e.rookTo)], start + (calm ? 0 : 110), 1.5, false, 420) : start,
+        ];
+        c = Math.max(c, ...done);
+        return;
+      }
+      case 'breaking':
+        beat(c, 'breaking', 0.9);
+        b.rumble = c;
+        b.end(c + 1100);
+        return;
       case 'launch':
         beat(c, 'launch', WEIGHT[typeOf(e.piece)], e.from);
         return;
@@ -208,7 +226,7 @@ export function plan(events: readonly GameEvent[], old: GameView, view: GameView
         for (const p of e.plans) {
           b.arrows.push({ from: p.from, to: p.to, seat: p.seat, at: c, until: c + show + (calm ? 60 : 300) });
           if (was.has(p.piece) || is.has(p.piece)) {
-            const end = go(p.piece, [at(p.from), at(p.to)], c + show, 0.6, false, 420);
+            const end = go(p.piece, [at(p.from), at(p.to)], c + show, p.castle === 'rook' ? 1.5 : p.castle === 'king' ? 0.1 : 0.6, false, 420);
             beat(end, 'move', WEIGHT[typeOf(p.piece)], p.to);
           }
         }

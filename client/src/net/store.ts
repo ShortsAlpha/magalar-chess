@@ -1,6 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import type {
   Action, CellId, ClientMsg, EmoteId, GameEvent, GameView, LobbyClientMsg, LobbyServerMsg, MeResponse, ModeId, PlayerRef, RoomView, ServerMsg,
+  SocialClientMsg, SocialServerMsg,
 } from '@shared';
 import { inflateView, MODES } from '@shared';
 import type { ColorWish, TimeId } from '@shared/classic/net';
@@ -153,6 +154,9 @@ export function onGame(cb: Feed): () => void {
 let entering = false;
 const arrivals = new Set<() => void>();
 export const onRoomOpen = (cb: () => void) => { arrivals.add(cb); };
+/** Talk, gestures and rounds of drinks (ui/social.ts). */
+let social: ((msg: SocialServerMsg) => void) | null = null;
+export const onSocial = (cb: typeof social) => { social = cb; };
 const sipFeeds = new Set<(seat: number) => void>();
 export const onSip = (cb: (seat: number) => void) => { sipFeeds.add(cb); };
 
@@ -168,7 +172,7 @@ const PING_MS = 10_000;
 const REALTIME_PING_MS = 5000;
 const PENDING_MS = 5000;
 
-export const roomLink = new Link<ServerMsg, ClientMsg>({
+export const roomLink = new Link<ServerMsg | SocialServerMsg, ClientMsg | SocialClientMsg>({
   onOpen() {
     // The full state that follows starts a new sequence.
     lastSeq = -1;
@@ -215,6 +219,9 @@ export const roomLink = new Link<ServerMsg, ClientMsg>({
       case 'sip':
         for (const cb of sipFeeds) cb(msg.seat);
         break;
+      case 'chat': case 'order': case 'clink': case 'gesture':
+        social?.(msg);
+        break;
       case 'pong':
         pong(msg.c, msg.now);
         break;
@@ -234,6 +241,7 @@ function settle(events: GameEvent[], v: GameView, full: boolean): void {
     switch (action.type) {
       case 'move':
         return events.some((e) => (e.e === 'move' || e.e === 'launch' || e.e === 'bounce') && e.piece === action.piece)
+          || events.some((e) => e.e === 'castle' && e.king === action.piece)
           || v.plans.some((p) => p.piece === action.piece && p.to === action.to)
           || (v.turn !== null && v.turn !== seat);
       case 'unplan': return !v.plans.some((p) => p.piece === action.piece);

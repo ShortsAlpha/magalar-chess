@@ -8,3 +8,5 @@ SESSION_SECRET='a-long-random-string'
 # VITE_PUBLIC_URL=https://chess.example.com
 # Also for the build: leaves the door to Klasik out, the site is then the arcade alone.
 # VITE_KLASIK=kapali
+# Leaves out chat, thrown gestures and drinks for others.
+# VITE_SOHBET=kapali

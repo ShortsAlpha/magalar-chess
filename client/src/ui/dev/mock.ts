@@ -7,12 +7,14 @@
  *   &ileri=5 (bots play up to that round, or wave in Çaydanlık, before you see anything)
  *   &durum=bekle | sah | mat (I am mated after 5 s) | rakip-sah | elendi | botlar (only bots left) | uzakta | dalga | taht | catlak | hazir | tepki
  *   &kahve=0,2 (these seats drink coffee)  &fal=x (another game id, so other fortunes)
+ *   &eski (an older server without talk, gestures and orders)
+ *   &sohbet (the others talk, throw a slipper, order an ayran, clink glasses)
  *   &haber (a friend comes in, opens a table, calls me); #davet=ornek-davet opens the door, any other invite is too old
  *   &son=kazandim | borclu | ikili | takim | coop | coopkayip   (with mock=sonuc)
  */
 import {
   applyAction, attackersOf, boardFor, botAction, createGame, deflateView, finishNow, legalMoves, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  type ClientMsg, type DrinkKind, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
+  type ChatLine, type ClientMsg, type DrinkKind, type SeatExtras, type SocialClientMsg, type SocialServerMsg, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
   type RoomView, type ServerMsg, type TeamMode,
 } from '@shared';
 import { context, refreshChecks } from '@shared/rules';
@@ -30,6 +32,8 @@ const names = q.has('uzun')
   : ['Oyuncu 1', 'Oyuncu 2', 'Oyuncu 3', 'Oyuncu 4', 'Oyuncu 5', 'Oyuncu 6'];
 const ids = names.map((_, i) => `p${i + 1}`);
 const mine = q.has('izle') ? 'p6' : 'p1';
+/** `&eski`: a server from before talk, gestures and rounds of drinks. */
+const EXTRAS = (q.has('eski') ? {} : { offer: null, simit: null }) as SeatExtras;
 const clone = <T>(x: T): T => structuredClone(x);
 
 class MockWire implements Wire {
@@ -40,7 +44,7 @@ class MockWire implements Wire {
   constructor(private readonly hear: (msg: unknown, wire: MockWire) => void) {}
   send(data: string): void { setTimeout(() => this.open && this.hear(JSON.parse(data), this), 50); }
   close(): void { this.open = false; }
-  tell(msg: ServerMsg | LobbyServerMsg): void {
+  tell(msg: ServerMsg | LobbyServerMsg | SocialServerMsg): void {
     const data = JSON.stringify(msg);
     setTimeout(() => this.open && this.onmessage?.({ data } as MessageEvent), 40);
   }
@@ -76,7 +80,7 @@ export function install(): void {
   };
 
   backend.open = (path) => {
-    const wire: MockWire = new MockWire((msg) => (path.includes('/lobby') ? lobbyHears(msg as LobbyClientMsg, wire) : roomHears(msg as ClientMsg, wire)));
+    const wire: MockWire = new MockWire((msg) => (path.includes('/lobby') ? lobbyHears(msg as LobbyClientMsg, wire) : roomHears(msg as ClientMsg | SocialClientMsg, wire)));
     setTimeout(() => {
       if (state === 'yok') return wire.drop();
       if (path.includes('/room/') && state === 'kopuk' && opened++ > 0) return wire.drop();
@@ -136,12 +140,12 @@ function freshRoom(m: ModeId, n: number): RoomView {
     const taken = state !== 'masa' || seat < Math.min(3, n - 1);
     const bot = state === 'masa' && seat === 2;
     const spare = (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
-    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : bot || spare ? 'Bot Cezve' : names[seat]!, bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind };
+    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : bot || spare ? 'Bot Cezve' : names[seat]!, bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind, ...EXTRAS };
   });
   return {
     code: 'CAY7K', gameId: q.get('fal') ?? 'ornek', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
     config: { mode: m, board: boardFor(m, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n, botPace: 'sakin' },
-    seats, spectators: q.has('izle') ? [{ playerId: 'p6', name: names[5]! }] : [],
+    seats, bill: { drunk: [], orders: [] }, spectators: q.has('izle') ? [{ playerId: 'p6', name: names[5]! }] : [],
   };
 }
 
@@ -152,6 +156,7 @@ function roomOpens(wire: MockWire): void {
   if (!game) start();
   send([], true);
   if (state === 'kopuk') setTimeout(() => wire.drop(), 900);
+  if (q.has('sohbet')) chatter();
   if (durum === 'tepki') {
     const say = () => room.seats.forEach((s, i) => s.playerId && wire.tell({ t: 'emote', playerId: s.playerId, id: (['cay', 'eyvah', 'helal', 'hadi', 'kahkaha', 'nazar'] as const)[i]! }));
     setTimeout(say, 700);
@@ -159,13 +164,68 @@ function roomOpens(wire: MockWire): void {
   }
 }
 
-function roomHears(msg: ClientMsg, wire: MockWire): void {
+let lineCount = 0;
+const social = (msg: SocialServerMsg) => seat0?.tell(msg);
+/** What the server would add to the table for drinks and simit, and what the others would do. */
+function company(msg: SocialClientMsg, tellRoom: () => void): void {
+  const r = room;
+  const from = r.seats.findIndex((s) => s.playerId === mine);
+  const line = (by: string, name: string, seat: number | null, text: string, more: Partial<ChatLine> = {}): void =>
+    social({ t: 'chat', fresh: true, lines: [{ id: ++lineCount, at: Date.now(), by, name, seat, bot: false, scope: 'all', text, ...more }] });
+  switch (msg.t) {
+    case 'chat': return line(mine, names[ids.indexOf(mine)]!, from < 0 ? null : from, msg.text, msg.team ? { scope: 'team' } : {});
+    case 'throw': case 'gesture': return social({ t: 'gesture', from, to: msg.t === 'throw' ? msg.to : null, kind: msg.kind });
+    case 'answer': {
+      const s = r.seats[from]!;
+      if (msg.yes && s.offer) s.drink = s.offer.kind;
+      s.offer = null;
+      return tellRoom();
+    }
+    case 'order': {
+      const s = r.seats[msg.to]!;
+      if (msg.kind === 'simit') s.simit = 6; else s.offer = { from, kind: msg.kind };
+      r.bill ??= { drunk: [], orders: [] };
+      if (from !== msg.to) r.bill.orders.push({ from, to: msg.to, kind: msg.kind });
+      social({ t: 'order', from, to: msg.to, kind: msg.kind });
+      tellRoom();
+      // The others are polite and drink it.
+      if (msg.kind !== 'simit' && msg.to !== from) setTimeout(() => { if (s.offer) { s.drink = s.offer.kind; s.offer = null; tellRoom(); } }, 1500);
+    }
+  }
+}
+/** `&sohbet`: the others talk, throw and order all by themselves. */
+function chatter(): void {
+  const r = room;
+  const name = (i: number) => r.seats[i]?.name ?? '';
+  const talk: [number, () => void][] = [
+    [800, () => social({ t: 'chat', fresh: true, lines: [{ id: ++lineCount, at: 0, by: 'p2', name: name(1), seat: 1, bot: false, scope: 'all', text: 'Çayın soğudu' }] })],
+    [2200, () => social({ t: 'gesture', from: 1, to: 0, kind: 'terlik' })],
+    [4200, () => { r.seats[0]!.offer = { from: 1, kind: 'ayran' }; social({ t: 'order', from: 1, to: 0, kind: 'ayran' }); seat0?.tell({ t: 'room', room: clone(room) }); }],
+    [6500, () => social({ t: 'chat', fresh: true, lines: [{ id: ++lineCount, at: 0, by: 'bot-2', name: name(2), seat: 2, bot: true, scope: 'all', text: 'Vezirini aldım, çayı ben ısmarlarım.' }] })],
+    [8500, () => { wireSip(1); social({ t: 'clink', a: 0, b: 1 }); }],
+    [10_500, () => social({ t: 'gesture', from: 2, to: null, kind: 'alkis' })],
+  ];
+  for (const [ms, run] of talk) setTimeout(run, ms);
+}
+const wireSip = (seat: number) => seat0?.tell({ t: 'sip', seat });
+
+function roomHears(msg: ClientMsg | SocialClientMsg, wire: MockWire): void {
   const tellRoom = () => wire.tell({ t: 'room', room: clone(room) });
   switch (msg.t) {
     case 'ping': wire.tell({ t: 'pong', c: msg.c, now: Date.now() }); return;
     case 'emote': wire.tell({ t: 'emote', playerId: mine, id: msg.id }); return;
     case 'drink': for (const s of room.seats) if (s.playerId === mine) s.drink = msg.kind; return tellRoom();
-    case 'sip': wire.tell({ t: 'sip', seat: room.seats.find((s) => s.playerId === mine)!.seat }); return;
+    case 'sip': {
+      const s = room.seats.find((x) => x.playerId === mine)!;
+      wire.tell({ t: 'sip', seat: s.seat });
+      const r = room;
+      r.bill ??= { drunk: [], orders: [] };
+      const mineOf = r.bill.drunk.find((d) => d.seat === s.seat) ?? r.bill.drunk[r.bill.drunk.push({ seat: s.seat, items: [] }) - 1]!;
+      if (!mineOf.items.some((i) => i.kind === s.drink)) mineOf.items.push({ kind: s.drink, n: 1 });
+      if (s.simit) s.simit--;
+      return tellRoom();
+    }
+    case 'chat': case 'throw': case 'gesture': case 'answer': case 'order': return company(msg, tellRoom);
     case 'sit':
       for (const s of room.seats) if (s.playerId === mine) Object.assign(s, { playerId: null, name: null });
       Object.assign(room.seats[msg.seat]!, { playerId: mine, name: names[0]!, bot: false, online: true });
@@ -184,7 +244,7 @@ function roomHears(msg: ClientMsg, wire: MockWire): void {
       }
       room.config = c;
       room.seats = Array.from({ length: c.seatCount }, (_, seat) => ({
-        ...(room.seats[seat] ?? { seat, playerId: null, name: null, bot: false, online: false, drink: 'cay' as const }), team: teamOf(c.mode, c.teams, seat),
+        ...(room.seats[seat] ?? { seat, playerId: null, name: null, bot: false, online: false, drink: 'cay' as const, ...EXTRAS }), team: teamOf(c.mode, c.teams, seat),
       }));
       return tellRoom();
     }

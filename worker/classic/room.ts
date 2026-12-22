@@ -1,11 +1,12 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { ClassicReserved, ClassicRoomMsg, DrinkKind } from '@shared';
+import type { ChatLine, ClassicReserved, ClassicRoomMsg, ClassicRoomNews, DrinkKind } from '@shared';
 import {
   PING, PONG,
-  type ClassicRoomView, type ClassicServerMsg, type ClassicSummary, type ColorWish, type RatingChange, type TimeId,
+  type ClassicRoomView, type ClassicSummary, type ColorWish, type RatingChange, type TimeId,
 } from '@shared/classic/net';
 import { turnOf } from '@shared/classic/rules';
 import { START_FEN, type ClassicGame, type Color } from '@shared/classic/types';
+import { Chat, tidy } from '../chat';
 import { archiveOf, hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from '../env';
 import * as live from './game';
 import { MAX_MESSAGE, parseMessage } from './messages';
@@ -42,6 +43,8 @@ interface State {
   alarmAt: number | null;
   /** What the lobby last heard from us. */
   told: string;
+  /** The last game after which the players were shown what the watchers had said. */
+  shown?: number;
 }
 /** Travels with the socket through hibernation, without touching storage. */
 interface Tag { id: string; at: number; drink: DrinkKind }
@@ -55,12 +58,14 @@ export class ClassicRoom extends DurableObject<Env> {
   private readonly rates = new Map<WebSocket, { tokens: number; at: number }>();
   private readonly heard = new Map<WebSocket, number>();
   private readonly sips = new Map<string, number>();
+  private readonly chat: Chat;
   private delivering = false;
   private readonly scale: number;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.scale = Number(env.WAIT_SCALE ?? 1);
+    this.chat = new Chat(ctx.storage.kv);
     this.state = ctx.storage.kv.get<State>('state') ?? null;
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
@@ -91,6 +96,7 @@ export class ClassicRoom extends DurableObject<Env> {
     server.serializeAttachment({ id, at: now, drink: this.drinkOf(id) } satisfies Tag);
     this.advance(now);
     this.commit(now);
+    this.recall(server, id);
     return response;
   }
 
@@ -116,6 +122,7 @@ export class ClassicRoom extends DurableObject<Env> {
     // A flag that has fallen counts before whatever arrives after it.
     if (this.advance(now)) this.commit(now);
     if (msg.t === 'sync') return this.say(ws, { t: 'synced', c: msg.c, now });
+    if (msg.t === 'chat') return this.speak(ws, tag.id, msg.text, now);
     if (msg.t === 'sip') return this.sip(tag.id, now);
     if (msg.t === 'drink') return this.pour(tag.id, msg.kind, now);
     const outcome = this.handle(tag.id, msg, now);
@@ -144,7 +151,7 @@ export class ClassicRoom extends DurableObject<Env> {
 
   // ---- messages ----
 
-  private handle(id: string, msg: Exclude<ClassicRoomMsg, { t: 'sync' | 'sip' | 'drink' }>, now: number): null | string | typeof live.SAME {
+  private handle(id: string, msg: Exclude<ClassicRoomMsg, { t: 'sync' | 'sip' | 'drink' | 'chat' }>, now: number): null | string | typeof live.SAME {
     const state = this.state!;
     const { game } = state;
     if (msg.t === 'join') {
@@ -193,6 +200,30 @@ export class ClassicRoom extends DurableObject<Env> {
     }
   }
 
+  // ---- talk ----
+
+  /** While a game runs nobody may help: the players do not get what the others write. */
+  private mayHear(id: string, line: ChatLine): boolean {
+    const { game } = this.state!;
+    return line.scope !== 'watchers' || !game || !!game.result || live.sideOf(game, id) === null;
+  }
+
+  private recall(ws: WebSocket, id: string): void {
+    this.say(ws, { t: 'chat', lines: this.chat.heardBy((line) => this.mayHear(id, line)), fresh: false });
+  }
+
+  private speak(ws: WebSocket, id: string, raw: string, now: number): void {
+    const text = tidy(raw);
+    if (!text) return;
+    if (!this.chat.allow(id, now)) return this.refuse(ws, 'Biraz soluklan, sonra yazarsın.');
+    const { game } = this.state!;
+    const scope = game && !game.result && live.sideOf(game, id) === null ? 'watchers' : 'all';
+    const line = this.chat.add({ at: now, by: id, name: nameOf(this.env, id), seat: null, bot: false, scope, text });
+    for (const to of this.sockets()) {
+      if (this.mayHear((to.deserializeAttachment() as Tag).id, line)) this.say(to, { t: 'chat', lines: [line], fresh: true });
+    }
+  }
+
   // ---- drinks, only for show: nothing here is saved ----
 
   private sip(id: string, now: number): void {
@@ -222,6 +253,8 @@ export class ClassicRoom extends DurableObject<Env> {
     state.game = live.newGame(id, w, b, state.time, now, this.scale);
     state.no++;
     state.rematch = state.saved = null;
+    this.chat.clear();
+    this.sayAll({ t: 'chat', lines: [], fresh: false });
   }
 
   private advance(now: number): boolean {
@@ -238,6 +271,9 @@ export class ClassicRoom extends DurableObject<Env> {
     if (game?.result && game.result.reason !== 'aborted' && !state.saved && !state.unsaved.some((g) => g.id === game.id)) {
       state.unsaved.push(live.record(game, (id) => nameOf(this.env, id)));
     }
+    // The game is over: what the watchers wrote is for the players as well now.
+    const reveal = !!game?.result && state.shown !== state.no && this.chat.heardBy((line) => line.scope === 'watchers').length > 0;
+    if (game?.result) state.shown = state.no;
     const sockets = this.sockets(leaving);
     if (sockets.length) state.emptySince = null;
     else state.emptySince ??= now;
@@ -246,6 +282,12 @@ export class ClassicRoom extends DurableObject<Env> {
     this.schedule(now, sockets.length > 0);
     this.ctx.storage.kv.put('state', state);
     this.sayAll({ t: 'state', now, room: this.view(leaving) }, leaving);
+    if (reveal) {
+      for (const ws of sockets) {
+        const { id } = ws.deserializeAttachment() as Tag;
+        if (live.sideOf(game!, id)) this.recall(ws, id);
+      }
+    }
     if (news) this.ctx.waitUntil(news);
     return news;
   }
@@ -355,6 +397,7 @@ export class ClassicRoom extends DurableObject<Env> {
       return;
     }
     this.state = null;
+    this.chat.drop();
     for (const ws of this.ctx.getWebSockets()) hangUp(ws, 4404, 'Bu oyun kapandı.');
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -390,11 +433,11 @@ export class ClassicRoom extends DurableObject<Env> {
     return Math.max(pinged, this.heard.get(ws) ?? 0, (ws.deserializeAttachment() as Tag).at);
   }
 
-  private say(ws: WebSocket, msg: ClassicServerMsg): void {
+  private say(ws: WebSocket, msg: ClassicRoomNews): void {
     send(ws, JSON.stringify(msg));
   }
 
-  private sayAll(msg: ClassicServerMsg, leaving?: WebSocket): void {
+  private sayAll(msg: ClassicRoomNews, leaving?: WebSocket): void {
     const text = JSON.stringify(msg);
     for (const ws of this.sockets(leaving)) send(ws, text);
   }

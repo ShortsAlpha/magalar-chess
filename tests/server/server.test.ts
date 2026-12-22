@@ -288,7 +288,12 @@ describe('games', () => {
 
   it('plays a realtime game to the end', async () => {
     const [a, b] = await table('simsek', ['p1', 'p2'], { seatCount: 3, botPace: 'hizli' }, [2]) as [Player, Player];
-    await Promise.all([play(a), play(b)]);
+    // A minute of it; left alone it may go on for a quarter of an hour.
+    const until = Date.now() + 60_000;
+    await Promise.all([play(a, () => Date.now() > until), play(b, () => Date.now() > until)]);
+    for (const p of [a, b]) if (p.view!.phase !== 'over' && p.view!.seats[p.seat]!.alive) p.act({ type: 'resign' });
+    await b.when(() => b.view!.phase === 'over' && b.room!.status === 'over');
+    await a.when(() => a.view!.phase === 'over');
     expect(a.events.some((e) => e.e === 'launch')).toBe(true);
     expect(a.events.some((e) => e.e === 'land')).toBe(true);
     // Landings arrive close to the time the launch announced.

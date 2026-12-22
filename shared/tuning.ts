@@ -1,4 +1,4 @@
-import type { BotPace, PieceType, TileId } from './types';
+import type { BotPace, DrinkKind, PieceType, TileId } from './types';
 
 /** Every number worth tweaking lives here. Times are milliseconds; rounds and turns are counts. */
 export const POINTS: Record<PieceType, number> = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 10 };
@@ -26,14 +26,22 @@ export const BOT_MS = {
 export const REALTIME = { flightMs: 650, cooldownMs: 5_000, launchGapMs: 300, checkMs: 8_000 };
 
 /** Çöküş. Rounds; `crackRounds`, from one fall to the next, goes by seat count. Rings up to `safeRing` never fall. */
-export const COLLAPSE = { firstCrackRound: 4, firstFallRound: 9, crackRounds: [0, 0, 10, 4, 4, 4, 3], safeRing: 1 };
+export const COLLAPSE = { firstCrackRound: 8, firstFallRound: 14, crackRounds: [0, 0, 10, 4, 4, 4, 3], safeRing: 1 };
 /**
- * The same collapse for games that drag on; `end…` counts from the last fall to the end on points.
- * A round takes longer with more players, so `turnRound` goes by seat count, and with tiles to play as well.
+ * The same collapse as the end game of the other modes. It begins once the game is late: only two sides are left, or less
+ * than `pieces` of all men, but not before `from`; at `cap` it begins in any case. Rounds by seat count, since a round takes
+ * longer with more players, and with tiles to play as well. `end…` counts from the last fall to the end on points.
  */
 export const SUDDEN_DEATH = {
-  turnRound: [0, 0, 32, 30, 22, 16, 14], tileRound: [0, 0, 22, 20, 15, 10, 9], secretRound: 45, crackRounds: 2, endRounds: 8,
-  realtimeMs: 8 * 60_000, crackMs: 12_000, endMs: 60_000,
+  turn: { from: [0, 0, 42, 39, 29, 21, 18], cap: [0, 0, 64, 60, 44, 32, 28] },
+  /** `fall`: rounds from one ring to the next. With many at the table it comes late and then goes fast. */
+  tile: { from: [0, 0, 32, 33, 20, 16, 14], cap: [0, 0, 48, 46, 30, 24, 21], fall: [0, 0, 2, 2, 1, 1, 1] },
+  secret: { from: 58, cap: 90 },
+  realtime: { from: 10 * 60_000, cap: 16 * 60_000 },
+  pieces: 1 / 3,
+  crackRounds: 2, endRounds: 8, crackMs: 12_000, endMs: 60_000,
+  /** How long before the first crack everyone is told: a round, or this. */
+  warnMs: 15_000,
 };
 
 export const HAND = { start: 1, max: 4, drawEveryTurns: 2 };
@@ -63,6 +71,11 @@ export const COOP = {
 };
 /** Damage a horde piece does when it hits the teapot. */
 export const POT_DAMAGE: Record<PieceType, number> = { P: 1, N: 2, B: 2, R: 3, Q: 4, K: 4 };
+
+export const DRINKS: readonly DrinkKind[] = ['cay', 'kahve', 'oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su'];
+
+/** Bites in a whole simit. */
+export const SIMIT_BITES = 6;
 
 export const TILE_IDS: readonly TileId[] = [
   'buz', 'bomba', 'isinlan', 'kalkan', 'cift', 'takas', 'ajan', 'terfi', 'cukur', 'asir',

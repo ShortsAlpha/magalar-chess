@@ -2,7 +2,7 @@ import { distance, outerRing, pastMiddle } from './board';
 import { MODES } from './modes';
 import { attackersOn, kingOf, terrainOf } from './moves';
 import { COLLAPSE, HILL, POINTS, REALTIME, SUDDEN_DEATH } from './tuning';
-import type { CellId, GameEvent, GameResult, GameState, GameView, Piece, Seat } from './types';
+import type { Castling, CellId, GameEvent, GameResult, GameState, GameView, Piece, Seat } from './types';
 
 /** One engine call in progress: what happened so far, and kings lost but not yet dealt with. */
 export interface Ctx {
@@ -27,15 +27,16 @@ export function removePiece(s: GameState, id: number): void {
 }
 
 /** Remembers a move to `p.cell`, for the players, for the credit of a mate and for the bots. */
-export function noteMove(s: GameState, p: Piece, from: CellId, taken?: Piece): void {
+export function noteMove(s: GameState, p: Piece, from: CellId, taken?: Piece, castle?: 'king' | 'rook'): void {
   const { hidden } = s;
   hidden.moveOrder = hidden.moveOrder.filter((id) => id !== p.id);
   hidden.moveOrder.push(p.id);
-  if (p.owner < 0) return;
+  // A castling is the king's move; the rook only counts for the credit of a mate.
+  if (p.owner < 0 || castle === 'rook') return;
   hidden.trail[p.owner] = [...hidden.trail[p.owner]!.slice(-7), { piece: p.id, from }];
   s.recent = [...s.recent.slice(1 - RECENT), {
     n: (s.recent.at(-1)?.n ?? 0) + 1, seat: p.owner, piece: p.id, type: p.type, from, to: p.cell!,
-    took: taken ? { type: taken.type, owner: taken.owner } : null, round: s.round,
+    took: taken ? { type: taken.type, owner: taken.owner } : null, round: s.round, ...(castle ? { castle: true as const } : {}),
   }];
 }
 
@@ -90,6 +91,20 @@ export function movePiece(c: Ctx, p: Piece, to: CellId): void {
   promote(c, p);
 }
 
+/** King and rook at once, for the turn modes. */
+export function castle(c: Ctx, x: Castling): void {
+  const { s } = c;
+  const man = (id: number) => s.pieces.find((p) => p.id === id)!;
+  const [king, rook] = [man(x.king), man(x.rook)];
+  const from = king.cell!;
+  king.cell = x.to;
+  rook.cell = x.rookTo;
+  king.moved = rook.moved = true;
+  c.ev.push({ e: 'castle', seat: king.owner, from, ...x, startAt: null, arriveAt: null });
+  noteMove(s, king, from, undefined, 'king');
+  noteMove(s, rook, x.rookFrom, undefined, 'rook');
+}
+
 /** Pawns become queens just past the middle, on the square at its far end; in Çaydanlık on the rim. */
 export function promote(c: Ctx, p: Piece): void {
   const { board, config, hidden } = c.s;
@@ -128,7 +143,8 @@ export function comeBack(s: GameState, p: Piece, cell: CellId): void {
     s.hidden.promoted.splice(i, 1);
     p.type = 'P';
   }
-  Object.assign(p, { cell, moved: cell !== p.home, respawnAt: null, readyAt: 0, flight: null });
+  // Only a pawn begins anew: a king or rook that comes back may not castle.
+  Object.assign(p, { cell, moved: cell !== p.home || p.type !== 'P', respawnAt: null, readyAt: 0, flight: null });
 }
 
 /**
@@ -309,6 +325,50 @@ export function isHuman(s: GameState, seat: Seat): boolean {
   return s.seats[seat]!.playerId !== null && !s.seats[seat]!.bot;
 }
 
+/** `clock` counts rounds, or ms in realtime. */
+const later = (s: GameState, x: number): number => (tempoOf(s) === 'realtime' ? s.startedAt + x : x);
+
+/** From when at the earliest, and from when in any case, the rim breaks up in the end game. */
+function lateGame(s: GameState): { from: number; cap: number } {
+  const { turn, tile, secret, realtime } = SUDDEN_DEATH;
+  const tempo = tempoOf(s);
+  if (tempo === 'realtime') return { from: later(s, realtime.from), cap: later(s, realtime.cap) };
+  if (tempo === 'secret') return secret;
+  const { from, cap } = s.config.mode === 'istaka' ? tile : turn;
+  return { from: from[s.seats.length]!, cap: cap[s.seats.length]! };
+}
+
+/** Only two sides are left of more, or few men. */
+function isLate(s: GameState): boolean {
+  const sides = (all: boolean) => new Set(s.seats.filter((x) => all || x.alive).map((x) => x.team)).size;
+  const men = s.pieces.filter((p) => p.owner >= 0).length;
+  return (sides(true) > 2 && sides(false) <= 2) || men < SUDDEN_DEATH.pieces * 16 * s.seats.length;
+}
+
+/** Decides when the rim begins to break up, and tells everyone shortly before. */
+export function watchRim(c: Ctx, clock: number): void {
+  const { s } = c;
+  if (!s.rim || s.rim.state === 'breaking' || isOver(s)) return;
+  const lead = tempoOf(s) === 'realtime' ? SUDDEN_DEATH.warnMs : 1;
+  if (s.rim.state === 'late') {
+    const { from, cap } = lateGame(s);
+    if (isLate(s)) s.rim = { state: 'set', at: Math.max(from, clock + lead) };
+    else if (clock >= cap - lead) s.rim = { state: 'set', at: Math.max(cap, clock + lead) };
+    else return;
+  }
+  if (!s.hidden.warned && clock >= s.rim.at! - lead) {
+    s.hidden.warned = true;
+    c.ev.push({ e: 'breaking', at: s.rim.at! });
+  }
+}
+
+/** When `watchRim` has something to do in realtime, unless something else happens first. */
+export function rimWake(s: GameState): number | null {
+  if (!s.rim || s.rim.state === 'breaking') return null;
+  if (s.rim.state === 'late') return lateGame(s).cap - SUDDEN_DEATH.warnMs;
+  return s.hidden.warned ? s.rim.at : s.rim.at! - SUDDEN_DEATH.warnMs;
+}
+
 /**
  * Cracks and drops rings that are due, in Çöküş and in sudden death. `clock` is the round, or ms in
  * realtime. Ends the game on points once only the safe rings have been left long enough.
@@ -317,8 +377,14 @@ export function collapse(c: Ctx, clock: number): void {
   const { s } = c;
   const { hidden } = s;
   const realtime = tempoOf(s) === 'realtime';
-  const normal = s.config.mode === 'cokus' ? COLLAPSE.crackRounds[s.seats.length]! : SUDDEN_DEATH.crackRounds;
+  const { mode } = s.config;
+  const normal = mode === 'cokus' ? COLLAPSE.crackRounds[s.seats.length]! : mode === 'istaka' ? SUDDEN_DEATH.tile.fall[s.seats.length]! : SUDDEN_DEATH.crackRounds;
   const step = realtime ? SUDDEN_DEATH.crackMs : normal;
+  watchRim(c, clock);
+  if (s.rim?.state === 'set' && clock >= s.rim.at!) {
+    hidden.crackAt = s.rim.at;
+    s.rim = { state: 'breaking', at: null };
+  }
 
   if (s.crackFallsAt !== null && clock >= s.crackFallsAt) {
     const cells = s.cracked;

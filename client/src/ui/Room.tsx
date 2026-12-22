@@ -5,7 +5,10 @@ import { go } from '../net/route';
 import { amHost, me, room, roomLink, tell } from '../net/store';
 import { Crown, Icon, SEAT_NAMES } from './art';
 import { Button, cx, MuteButton, NameTile, RoundButton } from './bits';
+import { Says } from './Chat';
 import { Drink, DrinkChoice } from './Drink';
+import { chat, personAt } from './social';
+import { chatShown, TableChat, TableChatButton } from './TableChat';
 import { drinkOf, myDrink, pickDrink } from './drinks';
 import { andList } from './ek';
 import { LookButton } from './Look';
@@ -28,11 +31,12 @@ export function Room() {
   const online = roomLink.state.value === 'open';
 
   return (
-    <main class="oda">
+    <main class={cx('oda', chatShown() && 'sohbetli')}>
       <header class="ust-serit">
         <RoundButton icon="geri" label="Masalara dön" onClick={() => go('/arcade')} />
         <h1 class="kucuk-tabela"><span class="masa-soz">Masa </span>{r.code}</h1>
         <InviteButton />
+        <TableChatButton />
         <LookButton down />
         <MuteButton />
       </header>
@@ -64,6 +68,8 @@ export function Room() {
           <Options config={r.config} host={host} onPatch={patch} />
         </section>
       </div>
+
+      <div class="oda-sohbet"><TableChat /></div>
 
       <footer class="oda-alt">
         {host ? (
@@ -111,6 +117,7 @@ function SeatTable({ r, host }: { r: RoomView; host: boolean }) {
                     {s.bot && <Icon name="bot" />}
                   </NameTile>
                   <Drink kind={drinkOf(s.seat)} />
+                  <Says said={chat.bubbles.value[personAt(s.playerId, s.seat)]} />
                   {!s.bot && !s.online && <span class="koltuk-not">bağlantısı yok</span>}
                   {s.bot && host && (
                     <button type="button" class="kaldir" aria-label={`${s.seat + 1}. koltuktaki botu kaldır`} onClick={() => tell({ t: 'bot', seat: s.seat, on: false })}><Icon name="kapat" /></button>

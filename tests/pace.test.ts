@@ -199,6 +199,7 @@ describe('recent moves', () => {
       onStep: (events, _known, by) => {
         for (const e of events) {
           if (e.e === 'petrify') for (const id of e.pieces) owners.set(id, -1);
+          if (e.e === 'castle') seen.push({ seat: e.seat, piece: e.king, from: e.from, to: e.to, took: null });
           if (e.e !== 'move') continue;
           const hit = events.find((x) => x.e === 'capture' && x.by === e.piece);
           seen.push({ seat: by!.seat, piece: e.piece, from: e.from, to: e.to, took: hit?.e === 'capture' ? `${types.get(hit.piece)}${owners.get(hit.piece)}` : null });

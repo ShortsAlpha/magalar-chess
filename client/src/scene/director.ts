@@ -434,6 +434,7 @@ class Script {
     const { s, track } = this;
     switch (e.e) {
       case 'move': return this.move(e.piece, e.from, e.to, e.how);
+      case 'castle': return this.castle(e);
       case 'launch': return this.launch(e);
       case 'land': return this.land(e.piece, e.cell);
       case 'capture': case 'hit': {
@@ -463,6 +464,7 @@ class Script {
         track.add(this.c, 900, (k) => { s.tea.closed[e.seat] = ease.inOut(k); });
         return;
       case 'petrify': return this.petrify(e.pieces);
+      case 'breaking': return this.rumble();
       case 'crack': return this.crack(e.cells);
       case 'collapse': return this.collapse(e.cells, e.pieces);
       case 'tile': return this.tile(e.seat, e.tile, e.cells);
@@ -523,6 +525,59 @@ class Script {
     this.c = Math.max(this.c, swarm ? at + (this.s.calm ? 40 : 95) : hit + 40);
     this.lift(hit);
     this.release(id, hit - (this.s.calm ? 0 : CONTACT_MS));
+  }
+
+  /** King and rook in one move: the king steps aside, the rook jumps over it. */
+  private castle(e: Extract<GameEvent, { e: 'castle' }>): void {
+    const { s, track } = this;
+    const king = this.actor(e.king);
+    const rook = this.actor(e.rook);
+    const { startAt, arriveAt } = e;
+    if (startAt !== null && arriveAt !== null) {
+      for (const [a, from, to, castle] of [[king, e.from, e.to, 'king'], [rook, e.rookFrom, e.rookTo, 'rook']] as const) {
+        if (!a) continue;
+        a.cell = -1;
+        a.origin = from;
+        a.flight = { from, to, startAt, arriveAt, castle };
+        track.cue(this.c, () => {
+          s.board.hit(from, 1);
+          this.dust(this.x(from), this.z(from), 0.5);
+        });
+      }
+      track.cue(this.c, () => s.beat('castle', e.to, 1));
+      return;
+    }
+    const at = Math.max(this.c, king ? this.ready(king) : 0, rook ? this.ready(rook) : 0);
+    track.cue(at, () => { s.lastMove = { from: e.from, to: e.to, owner: e.seat }; });
+    let hit = at;
+    if (king) {
+      this.origin.set(e.king, e.from);
+      hit = this.hop(king, e.from, e.to, at, { height: 0.32, dur: 440, beat: null });
+    }
+    if (rook) {
+      this.origin.set(e.rook, e.rookFrom);
+      hit = Math.max(hit, this.hop(rook, e.rookFrom, e.rookTo, at + (s.calm ? 0 : 150), { height: 2.35, dur: 520, beat: null }));
+    }
+    track.cue(hit, () => s.beat('castle', e.to, 1));
+    this.c = Math.max(this.c, hit + 40);
+    this.lift(hit);
+  }
+
+  /** The rim is about to break up: the table growls and dust runs out of the joints. */
+  private rumble(): void {
+    const { s, track } = this;
+    const { cells } = s.board.board;
+    const outer = Math.max(...cells.filter((c) => s.board.present[c.id]).map((c) => c.ring));
+    const rim = cells.filter((c) => c.ring === outer && s.board.present[c.id]);
+    track.cue(this.c, () => {
+      s.beat('breaking', undefined, 0.9);
+      if (!s.calm) s.rig.shake(0.5);
+      rim.forEach((c, i) => {
+        if (!s.calm) s.board.hit(c.id, 0.9);
+        if (i % 3 === 0) this.dust(this.x(c.id), this.z(c.id), 0.7);
+      });
+    });
+    track.cue(this.c + 420, () => { if (!s.calm) s.rig.shake(0.35); });
   }
 
   private launch(e: Extract<GameEvent, { e: 'launch' }>): void {
@@ -690,7 +745,8 @@ class Script {
       const x0 = this.x(plan.from); const z0 = this.z(plan.from);
       const x1 = this.x(goal); const z1 = this.z(goal);
       const l = Math.hypot(x1 - x0, z1 - z0) || 1;
-      const high = calm ? 0 : 1.15 + (plan.piece % 3) * 0.08;
+      // In a castling the rook goes over its king.
+      const high = calm ? 0 : 1.15 + (plan.piece % 3) * 0.08 + (plan.castle === 'rook' ? 1.1 : plan.castle === 'king' ? -0.35 : 0);
       this.origin.set(plan.piece, plan.from);
       if (!calm) {
         track.add(up - 90, 90, (k) => { a.sy = 1 - 0.18 * k; a.sx = 1 + 0.1 * k; }, a);

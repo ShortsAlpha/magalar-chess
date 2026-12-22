@@ -54,7 +54,7 @@ export function App() {
       <div ref={table} hidden={!arcade} class={playing ? 'masa-3b oyunda' : 'masa-3b'} data-durum={tableState.value} />
       {!playing && arcade && <div class={who ? 'los koyu' : 'los'} />}
       <Screen />
-      {who && !playing && <SlowNote />}
+      {who && !playing && where !== 'klasik' && <SlowNote />}
       {who && !playing && !busy && <Visitors />}
       <Notice />
     </>

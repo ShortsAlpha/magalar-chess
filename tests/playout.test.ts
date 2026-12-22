@@ -11,6 +11,7 @@ function mentioned(x: GameEvent): number[] {
   if ((x.e === 'capture' || x.e === 'hit' || x.e === 'pot') && x.by !== null) out.push(x.by);
   if (x.e === 'check') out.push(...x.by);
   if (x.e === 'mate') out.push(x.king);
+  if (x.e === 'castle') out.push(x.king, x.rook);
   if (x.e === 'swap') out.push(x.a, x.b);
   if (x.e === 'reveal') out.push(...x.plans.map((p) => p.piece));
   return out;

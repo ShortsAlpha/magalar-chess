@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { GameView, ModeId, RecentMove } from '@shared';
+import { castlings, createGame, rookLines, viewFor, type GameView, type ModeId, type RecentMove } from '@shared';
 import { missed, moveText, nextUp } from './moves';
 
 const NAMES = ['Ada', 'Kalfa', 'Usta', 'Deniz'];
@@ -22,6 +22,24 @@ describe('a move in words', () => {
     [{ seat: 0, type: 'K' }, 'Şahını oynadın'],
     [{ seat: 0, took: { type: 'Q', owner: 3 } }, "Atınla Deniz'in vezirini yedin"],
   ])('%o', (m, text) => expect(moveText(view([]), move(1, 0, m), 0)).toBe(text));
+  it('knows short from long castling on every board that has it', () => {
+    for (const n of [2, 3, 4, 5]) {
+      const seats = Array.from({ length: n }, (_, seat) => ({ seat, name: `S${seat}`, playerId: null, bot: true, team: seat }));
+      const v = viewFor(createGame({ mode: 'cokus', teams: 'ffa', turnMs: 30_000, seed: 3, seats }, 0), 0);
+      for (const { seat, name } of v.seats) {
+        // Only king and rooks are left, so nothing stands in the way.
+        const bare = { ...v, turn: seat, pieces: v.pieces.filter((p) => p.type === 'K' ? p.owner === seat : p.type === 'R' && p.owner === seat) };
+        const king = bare.pieces.find((p) => p.type === 'K')!;
+        const found = castlings(bare, king.id, 0);
+        expect(found.length, `${n} seats, seat ${seat}`).toBe(2);
+        const texts = found.map((x) => {
+          const between = rookLines(v.board, king.cell!).find((l) => l.includes(x.rookFrom))!.indexOf(x.rookFrom);
+          return [between, moveText(v, move(1, seat, { type: 'K', castle: true, from: king.cell!, to: x.to }), null)];
+        }).sort();
+        expect(texts).toEqual([[2, `${name} kısa rok yaptı`], [3, `${name} uzun rok yaptı`]]);
+      }
+    }
+  });
   it('names everybody for someone who only watches', () => {
     expect(moveText(view([]), move(1, 1, { took: { type: 'B', owner: 0 } }), null)).toBe("Kalfa atıyla Ada'nın filini yedi");
   });

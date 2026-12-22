@@ -3,7 +3,9 @@ import type { DrinkKind } from '@shared';
 import { sound } from '../audio';
 import { serverNow } from '../net/clock';
 import { me, mySeat, onRoomOpen, onSip, room, roomLink, tell, view } from '../net/store';
+import { DRINKS } from './Drink';
 import { spell } from './fal';
+import { setPlates } from './social';
 import { onDrinkTap, setDrinks, showSip } from './table';
 
 /** Who drinks what at an arcade table, and who just took a sip. Never touches the game. */
@@ -12,7 +14,7 @@ const KEY = 'icecek';
 function remembered(): DrinkKind | null {
   try {
     const kind = localStorage.getItem(KEY);
-    return kind === 'cay' || kind === 'kahve' ? kind : null;
+    return DRINKS.find((k) => k === kind) ?? null;
   } catch { return null; }
 }
 /** What this device asks for; at a table the room has the last word. */
@@ -62,6 +64,7 @@ export function serveTable(): () => void {
     if (seats) setDrinks(Object.fromEntries(seats.map((s) => [s.seat, s.drink])));
   });
   onDrinkTap(takeSip);
+  const clear = setPlates();
   // Every client works out the same moments from the clock, each bot in a rhythm of its own.
   const seen = new Map<number, number>();
   const timer = setInterval(() => {
@@ -76,5 +79,5 @@ export function serveTable(): () => void {
       if (was !== undefined && was !== turn && spell(`${own}${turn}`) % 4) drink(seat, 0.2);
     }
   }, 700);
-  return () => { off(); onDrinkTap(null); clearInterval(timer); };
+  return () => { off(); clear(); onDrinkTap(null); clearInterval(timer); };
 }

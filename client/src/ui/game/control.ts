@@ -1,6 +1,6 @@
 import { computed, effect, signal } from '@preact/signals';
 import {
-  COOP, legalMoves, MODES, MOVE_PROBLEMS, pieceAt, SECRET, tilePickCount, tileTargets, whyNot, type CellId, type GameView, type Piece, type TileId,
+  castlingAt, castlings, COOP, legalMoves, MODES, MOVE_PROBLEMS, pieceAt, SECRET, tilePickCount, tileTargets, whyNot, type CellId, type GameView, type Piece, type TileId,
 } from '@shared';
 import { sound } from '../../audio';
 import { serverNow, tick } from '../../net/clock';
@@ -48,7 +48,7 @@ export const inFlight = computed(() => pending.value.some((p) => p.action.type =
 export function legal(v: GameView, piece: Piece): CellId[] {
   const cells = legalMoves(v, piece.id, serverNow());
   if (MODES[v.config.mode].tempo !== 'secret') return cells;
-  const taken = v.plans.filter((p) => p.piece !== piece.id).map((p) => p.to);
+  const taken = v.plans.filter((p) => p.piece !== piece.id).flatMap((p) => (p.rook ? [p.to, p.rook.to] : [p.to]));
   return cells.filter((c) => !taken.includes(c));
 }
 
@@ -63,10 +63,15 @@ const selection = computed<Selection>(() => {
   const v = view.value;
   const none: Selection = { piece: null, moves: [], captures: [], picks: [], plans: [] };
   if (!v) return none;
-  const plans = new Map(v.plans.map((p) => [p.piece, p.to]));
+  // A planned castling is two arrows, one for the rook.
+  const plans = new Map(v.plans.flatMap((p) => [[p.piece, p.to] as const, ...(p.rook ? [[p.rook.piece, p.rook.to] as const] : [])]));
   for (const { action } of pending.value) {
     if (action.type === 'move') plans.set(action.piece, action.to);
-    if (action.type === 'unplan') plans.delete(action.piece);
+    if (action.type === 'unplan') {
+      plans.delete(action.piece);
+      const rook = v.plans.find((p) => p.piece === action.piece)?.rook;
+      if (rook) plans.delete(rook.piece);
+    }
   }
   const arrows = [...plans].flatMap(([piece, to]) => {
     const from = v.pieces.find((p) => p.id === piece)?.cell;
@@ -80,8 +85,12 @@ const selection = computed<Selection>(() => {
   if (MODES[v.config.mode].tempo === 'realtime') void tick.value;       // cooldowns end between two messages
   const cells = legal(v, piece);
   const captures = cells.filter((c) => pieceAt(v, c));
-  return { piece: piece.cell, moves: cells.filter((c) => !captures.includes(c)), captures, picks: [], plans: arrows };
+  const castles = piece.type === 'K' ? castlings(v, piece.id, serverNow()).map((x) => ({ to: x.to, rook: x.rookFrom })) : [];
+  return { piece: piece.cell, moves: cells.filter((c) => !captures.includes(c)), captures, picks: [], plans: arrows, castles };
 });
+
+/** The castlings of the king in my hand. */
+export const castles = computed(() => selection.value.castles ?? []);
 
 let shown = '';
 effect(() => {
@@ -128,6 +137,9 @@ export function tap(cell: CellId | null): void {
   const piece = picked.value;
   const there = pieceAt(v, cell);
   if (piece && legal(v, piece).includes(cell)) return move(v, piece, cell, now);
+  // The king put on his own rook castles, too.
+  const castling = piece?.type === 'K' ? castlingAt(v, piece.id, cell, serverNow()) : null;
+  if (piece && castling) return move(v, piece, castling.to, now);
   if (there && there.owner === mySeat.value) {
     if (there.id === selected.value) { selected.value = null; return; }
     selected.value = there.id;

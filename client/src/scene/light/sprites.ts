@@ -1,4 +1,4 @@
-import type { DrinkKind, Owner, PieceType } from '@shared';
+import type { Owner, PieceType } from '@shared';
 import { tintOf } from '../colors';
 import { GLYPHS } from '../glyphs';
 import { sheet } from './ground';
@@ -229,84 +229,6 @@ export function drawPot(g: Ctx, r: number, damage: number): void {
       g.lineTo(Math.cos(a - 0.05) * 0.54, Math.sin(a - 0.05) * 0.54);
     }
     g.stroke();
-  }
-  g.restore();
-}
-
-const GLASS = new Path2D('M9 4C10 13 14.5 17 14 23 13.6 29 9.5 31 10 38 10.4 44 13 47 15 48H25C27 47 29.6 44 30 38 30.5 31 26.4 29 26 23 25.5 17 30 13 31 4Z');
-const CUP = new Path2D('M4.5 19.5C4.5 32 8 41 13.5 47H26.5C32 41 35.5 32 35.5 19.5Z');
-const EAR = new Path2D('M34.6 23.5c5.6-.6 5.4 11-3.4 11.2');
-const BAND = new Path2D('M7.4 29.5 10 25.6 12.6 29.5 15.2 25.6 17.8 29.5 20.4 25.6 23 29.5 25.6 25.6 28.2 29.5 30.8 25.6 33 29.5');
-
-export interface DrinkLook { kind: DrinkKind; level: number; out: boolean; turned: number; lift: number; tilt: number }
-
-/** A drink from the side, 40 units wide and 56 high, standing on 20, 49.5. */
-export function drawDrink(g: Ctx, d: DrinkLook): void {
-  const oval = (x: number, y: number, rx: number, ry: number, fill: string | null, line?: string) => {
-    g.beginPath();
-    g.ellipse(x, y, rx, ry, 0, 0, TAU);
-    if (fill) {
-      g.fillStyle = fill;
-      g.fill();
-    }
-    if (line) {
-      g.lineWidth = 1.2;
-      g.strokeStyle = line;
-      g.stroke();
-    }
-  };
-  const coffee = d.kind === 'kahve';
-  oval(20.5, 51.5, 19, 5.4, 'rgba(0,14,8,0.4)');
-  oval(20, 49.5, 18, 5, '#F7F1E4', coffee ? '#1F5FA8' : '#B3202C');
-  oval(20, 49, 11, 2.7, '#DDD2BD');
-  g.save();
-  g.translate(20, 33);
-  g.translate(0, -d.lift);
-  g.rotate(d.tilt);
-  if (d.turned) g.scale(1, Math.cos(d.turned * Math.PI));
-  g.translate(-20, -33);
-  if (coffee) {
-    g.lineWidth = 2.6;
-    g.strokeStyle = '#F1E8D4';
-    g.stroke(EAR);
-    g.fillStyle = '#FBF6EA';
-    g.fill(CUP);
-    g.lineWidth = 1.2;
-    g.strokeStyle = '#2F63AE';
-    g.stroke(BAND);
-    g.strokeStyle = '#CDBF9F';
-    g.lineWidth = 0.8;
-    g.stroke(CUP);
-    // Seen a little from above: how far the coffee has sunk shows inside the rim.
-    oval(20, 19.5, 15.5, 4.2, '#E9DEC6', '#C9973A');
-    if (!d.out) oval(20, 20.4 + (1 - d.level) * 1.6, 14 - (1 - d.level) * 5, 3.3 - (1 - d.level) * 1.5, d.level > 0.12 ? '#5A2C12' : '#1E0D06', d.level > 0.3 ? '#B9783B' : undefined);
-  } else {
-    g.fillStyle = 'rgba(238,250,246,0.2)';
-    g.fill(GLASS);
-    if (!d.out) {
-      g.save();
-      g.clip(GLASS);
-      const top = 47 - 38 * Math.max(0.03, d.level);
-      g.fillStyle = '#B4350F';
-      g.fillRect(8, top, 24, 50);
-      g.fillStyle = 'rgba(80,12,0,0.35)';
-      g.fillRect(8, 36, 24, 14);
-      g.fillStyle = '#E3672B';
-      g.fillRect(8, top, 24, 1.6);
-      g.restore();
-    }
-    g.lineWidth = 1.3;
-    g.strokeStyle = 'rgba(248,255,252,0.9)';
-    g.stroke(GLASS);
-    if (d.out) {
-      g.lineWidth = 1.8;
-      g.lineCap = 'round';
-      g.strokeStyle = '#D8CDB4';
-      g.beginPath();
-      g.moveTo(3, 6);
-      g.lineTo(37, 2);
-      g.stroke();
-    }
   }
   g.restore();
 }

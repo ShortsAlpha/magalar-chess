@@ -20,6 +20,10 @@ function post(text: string, how: { loud?: boolean; mate?: boolean; why?: string 
   clearTimeout(timer);
   timer = setTimeout(() => { news.value = null; }, how.why ? 7000 : how.loud ? 3600 : 2600);
 }
+/** Something for everybody that is not about a move. */
+export function tellTable(text: string): void {
+  if (!news.value?.loud) post(text);
+}
 export function clearNews(): void {
   clearTimeout(timer);
   news.value = null;
@@ -70,6 +74,7 @@ export function report(events: GameEvent[], v: GameView): void {
       case 'reveal': if (e.plans.some((p) => p.seat === me && rescued(p.piece, p.to))) offer(7, rescue); break;
       case 'wave': offer(7, e.n === v.waves ? 'Son dalga geliyor' : `${e.n}. dalga geliyor`); break;
       case 'collapse': offer(6, 'Çatlak halka düştü'); break;
+      case 'breaking': offer(9, 'Tahta çatlamaya başlıyor'); sound.breaking(); break;
       case 'crack': {
         const rounds = v.crackFallsAt === null ? 0 : v.crackFallsAt - v.round;
         offer(5, tempo !== 'realtime' && rounds > 0 ? `Kenar çatladı, ${rounds} tur sonra düşüyor` : 'Kenar çatladı, içeri kaç');

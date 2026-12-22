@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import type { DrinkKind, GameEvent } from '@shared';
+import type { GameEvent } from '@shared';
 
 /** Every sound is made here from oscillators and noise; there are no audio files. */
 
@@ -151,15 +151,55 @@ export const sound = {
   no(): void { tone('triangle', 190, 0.25, 0.06); tone('triangle', 160, 0.2, 0.07, 0.075); },
   page(): void { hiss('bandpass', 1500, 0.8, 0.16, 0.26, 0, 5200); },
   pop(): void { tone('sine', 420, 0.2, 0.09, 0, 780); },
-  /** A quiet sip, then the glass or the cup back on its saucer. Timed like the picture in ui/Drink.tsx. */
-  sip(kind: DrinkKind, volume: number): void {
+  /** A quiet sip, then the glass back in its place; each kind has its own voice. Timed like the picture in ui/Drink.tsx. */
+  sip(kind: string, volume: number): void {
     hiss('bandpass', vary(1100), 2.6, 0.16 * volume, 0.26, 0.56, 2700);
-    if (kind === 'cay') { glass(1.3, 0.34 * volume); return; }
-    const base = vary(1720, 0.02);
-    tone('sine', base, 0.13 * volume, 0.16, 1.3);
-    tone('triangle', base * 1.74, 0.05 * volume, 0.09, 1.3);
-    hiss('bandpass', 3400, 1.4, 0.1 * volume, 0.014, 1.3);
-    tone('sine', base * 0.985, 0.05 * volume, 0.1, 1.36);
+    this.setDown(kind, volume, 1.3);
+  },
+  setDown(kind: string, volume: number, at: number): void {
+    const knock = (f: number, peak: number, length: number) => { tone('sine', vary(f, 0.02), peak * volume, length, at); hiss('bandpass', f * 2, 1.4, 0.1 * volume, 0.014, at); };
+    switch (kind) {
+      case 'kahve': knock(1720, 0.13, 0.16); tone('triangle', 2990, 0.05 * volume, 0.09, at); tone('sine', 1694, 0.05 * volume, 0.1, at + 0.06); break;
+      case 'salep': knock(620, 0.2, 0.12); tone('sine', 1240, 0.05 * volume, 0.1, at); break;
+      case 'ayran': knock(880, 0.17, 0.11); hiss('highpass', 5200, 0.7, 0.03 * volume, 0.25, at); break;
+      case 'gazoz':
+        knock(1050, 0.16, 0.18);
+        for (let i = 0; i < 7; i++) tone('sine', vary(3600, 0.3), 0.022 * volume, 0.03, at + 0.05 + Math.random() * 0.4);
+        break;
+      case 'su': case 'limonata': knock(1380, 0.15, 0.24); tone('sine', 3300, 0.04 * volume, 0.16, at); break;
+      default: glass(at, 0.34 * volume);
+    }
+  },
+  /** Two glasses meet. */
+  clink(volume: number, at = 0.65): void {
+    glass(at, 0.8 * volume);
+    glass(at + 0.035, 0.6 * volume);
+    tone('sine', 3290, 0.07 * volume, 0.8, at);
+  },
+  /** A tray slides over the felt and a glass is put down. */
+  order(volume = 1): void { hiss('bandpass', 700, 0.8, 0.13 * volume, 0.5, 0, 1500); glass(0.55, 0.45 * volume); clack(0.3, 0.35 * volume, 0.52); },
+  /** Simit: sesame and crust. */
+  bite(volume: number, at = 0): void { for (let i = 0; i < 4; i++) hiss('bandpass', vary(3100, 0.3), 1.6, 0.12 * volume, 0.03, at + i * 0.045 + Math.random() * 0.02); },
+  /** Somebody said something. */
+  said(): void { tone('sine', 660, 0.075, 0.07); tone('sine', 880, 0.06, 0.09, 0.07); },
+  /** Things thrown across the table, and what is done for everyone. Thrown ones land after 0.9 s, like the picture. */
+  gesture(kind: string, volume = 1): void {
+    const v = 0.75 * volume;
+    const land = 0.9;
+    const thrown = ['terlik', 'gul', 'domates', 'seker', 'nazarlik', 'ucak'].includes(kind);
+    if (thrown) hiss('bandpass', kind === 'ucak' ? 1900 : 800, 1.1, (kind === 'ucak' ? 0.09 : 0.07) * v, kind === 'ucak' ? 0.85 : 0.4, 0, kind === 'ucak' ? 900 : 1900);
+    switch (kind) {
+      case 'terlik': hiss('bandpass', 1500, 1, 0.42 * v, 0.05, land); tone('triangle', 240, 0.34 * v, 0.09, land, 120); hiss('bandpass', 1300, 1, 0.16 * v, 0.04, land + 0.13); break;
+      case 'gul': tone('sine', 784, 0.1 * v, 0.4, land); tone('sine', 1175, 0.07 * v, 0.5, land + 0.08); break;
+      case 'domates': hiss('lowpass', 1300, 0.8, 0.45 * v, 0.17, land, 250); tone('sine', 170, 0.28 * v, 0.12, land, 70); for (let i = 0; i < 4; i++) tone('sine', vary(420, 0.3), 0.05 * v, 0.05, land + 0.08 + i * 0.05, 230); break;
+      case 'seker': clack(0.1, 0.5 * v, land); clack(0.05, 0.3 * v, land + 0.11); clack(0.05, 0.18 * v, land + 0.18); break;
+      case 'nazarlik': glass(land, 0.4 * v); tone('sine', 1319, 0.06 * v, 0.6, land + 0.05); break;
+      case 'ucak': hiss('highpass', 3200, 0.7, 0.08 * v, 0.05, land); break;
+      case 'tas': clack(1, 0.8 * v, 0.28); tone('triangle', 1500, 0.2 * v, 0.03, 0.28, 900); tone('sine', 92, 0.3 * v, 0.2, 0.28, 60); break;
+      case 'alkis': for (let i = 0; i < 26; i++) hiss('bandpass', vary(1450, 0.35), 1.3, (0.05 + 0.1 * Math.random()) * v, 0.03, 0.1 + Math.random() * 1.5); break;
+      case 'sapka': hiss('bandpass', 500, 0.7, 0.1 * v, 0.3, 0.1, 1100); tone('sine', 523, 0.07 * v, 0.2, 0.35, 392); break;
+      default: break;
+    }
   },
   /** My king is attacked: two hard knocks and a clash of notes. Nothing else sounds like it. */
   check(): void {
@@ -169,6 +209,8 @@ export const sound = {
       tone('triangle', 440, 0.32, 0.17, at + 0.02);
     }
   },
+  /** The rim is about to break up: wood under strain, far away. */
+  breaking(): void { hiss('lowpass', 420, 1.2, 0.3, 0.9, 0, 120); for (const at of [0.25, 0.5, 0.62]) hiss('bandpass', vary(900), 3, 0.26, 0.07, at); tone('sine', 73.4, 0.26, 0.9, 0.1, 58); },
   /** The last seconds before mate, higher as they run out. */
   second(left: number): void {
     tone('square', left <= 2 ? 1180 : 860, 0.09, 0.035);
@@ -200,6 +242,7 @@ export function playBeat(e: GameEvent['e'], strength: number): void {
   lastPlayed.set(e, now);
   switch (e) {
     case 'move': case 'land': clack(strength); break;
+    case 'castle': clack(0.95, 0.9); clack(0.8, 0.8, 0.12); break;
     case 'launch': hiss('bandpass', 900, 1, 0.12, 0.16, 0, 2400); break;
     case 'capture': crack(strength); break;
     case 'clash': crack(1); clack(1, 0.8, 0.03); break;

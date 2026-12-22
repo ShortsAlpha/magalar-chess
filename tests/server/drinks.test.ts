@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import type { LobbyServerMsg } from '@shared';
+import { DRINKS, type LobbyServerMsg } from '@shared';
 import { lobby, login, Player, Server, sleep } from './harness';
 
 const server = new Server();
@@ -22,6 +22,12 @@ it('shows everyone what everyone drinks, and lets a sip through every 3 s', asyn
   b.send({ t: 'sip' }); // without a seat
   b.send({ t: 'drink', kind: 'kahve' });
   b.send({ t: 'sit', seat: 2 });
+  await a.when(() => drinks(a) === 'cay,cay,kahve,cay');
+  for (const kind of DRINKS) {
+    a.send({ t: 'drink', kind });
+    await b.when(() => b.room!.seats[0]!.drink === kind);
+  }
+  a.send({ t: 'drink', kind: 'cay' });
   await a.when(() => drinks(a) === 'cay,cay,kahve,cay');
   b.send({ t: 'drink', kind: 'raki' as 'cay' });
   await b.until((m) => m.t === 'error');

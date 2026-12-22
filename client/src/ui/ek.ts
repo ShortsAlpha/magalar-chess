@@ -49,6 +49,11 @@ export function locative(name: string): string {
   const { vowel, last } = ending(name);
   return `${name}'${hard(last)}${wide(vowel)}`;
 }
+/** -e: "Ali'ye ayran" */
+export function dative(name: string): string {
+  const { vowel, last } = ending(name);
+  return `${name}'${VOWELS.includes(last) ? 'y' : ''}${wide(vowel)}`;
+}
 /** -in: "Ali'nin masası" */
 export function genitive(name: string): string {
   const { vowel, last } = ending(name);

@@ -1,7 +1,8 @@
-import type { ClassicRoomMsg } from '@shared';
+import { DRINKS, type ClassicRoomMsg, type DrinkKind } from '@shared';
 import { TIMES, type ColorWish, type TimeId } from '@shared/classic/net';
 
-export const MAX_MESSAGE = 300;
+/** Room for 200 characters of chat, however they are written. */
+export const MAX_MESSAGE = 1_500;
 const isInt = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
 
 export const isTime = (x: unknown): x is TimeId => typeof x === 'string' && Object.hasOwn(TIMES, x);
@@ -26,7 +27,9 @@ export function parseMessage(text: string): ClassicRoomMsg | { t: 'ping' } | nul
     case 'sip':
       return { t };
     case 'drink':
-      return m.kind === 'cay' || m.kind === 'kahve' ? { t, kind: m.kind } : null;
+      return DRINKS.includes(m.kind as DrinkKind) ? { t, kind: m.kind as DrinkKind } : null;
+    case 'chat':
+      return typeof m.text === 'string' ? { t, text: m.text } : null;
     case 'sync':
       return typeof c === 'number' && Number.isFinite(c) ? { t, c } : null;
     case 'resign':

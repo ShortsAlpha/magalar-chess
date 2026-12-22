@@ -1,5 +1,6 @@
-import { COLLAPSE, HILL, MODES, type GameView } from '@shared';
+import { HILL, MODES, type GameView } from '@shared';
 import { ModeArt, Symbol } from '../art';
+import { serverNow } from '../../net/clock';
 import { clockText, secondsLeft } from '../bits';
 
 /** The one thing this mode is about, always in the same place. */
@@ -24,8 +25,15 @@ function Fall({ v }: { v: GameView }) {
     const rounds = v.crackFallsAt - v.round;
     fall = realtime ? { text: `Kenar ${seconds} sn sonra düşüyor`, near: (seconds ?? 99) <= 10 }
       : { text: rounds <= 1 ? 'Kenar bu tur sonunda düşüyor' : `Kenar ${rounds} tur sonra düşüyor`, near: rounds <= 1 };
-  } else if (v.config.mode === 'cokus' && v.round < COLLAPSE.firstCrackRound) {
-    fall = { text: `Kenar ${COLLAPSE.firstCrackRound}. turda çatlar`, near: false };
+  } else if (v.rim) {
+    const { state, at } = v.rim;
+    if (state === 'late') fall = { text: 'Kenar geç oyunda çatlar', near: false };
+    else if (state === 'breaking' || at === null) fall = { text: 'Kenar çatlıyor', near: true };
+    else {
+      const left = realtime ? Math.max(0, Math.ceil((at - serverNow()) / 1000)) : at - v.round;
+      const when = realtime ? (left > 90 ? `${Math.ceil(left / 60)} dk` : `${left} sn`) : `${left} tur`;
+      fall = { text: left < 1 ? 'Kenar çatlıyor' : `Kenar ${when} sonra çatlar`, near: left <= (realtime ? 15 : 1) };
+    }
   }
   return (
     <span class="serit-durum">

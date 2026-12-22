@@ -5,9 +5,9 @@ import { sound } from '../../audio';
 import { serverNow } from '../../net/clock';
 import { go } from '../../net/route';
 import { act, mySeat, notice, onGame, roomLink, room, takeBack, tell, view } from '../../net/store';
-import { EmoteArt, EMOTES, Icon, PieceIcon, Symbol, PIECE_NAMES, SEAT_NAMES } from '../art';
+import { GestureArt, Icon, PieceIcon, Symbol, PIECE_NAMES, SEAT_NAMES } from '../art';
 import { Button, cx, Dialog, fit, MuteButton, RoundButton, secondsLeft, Stop } from '../bits';
-import { Drink } from '../Drink';
+import { Drink, Simit } from '../Drink';
 import { drinkOf, serveTable, sips } from '../drinks';
 import { LookButton } from '../Look';
 import { locative } from '../ek';
@@ -16,13 +16,19 @@ import { advice, attackers, myCheck } from './check';
 import { alarmAfter, QUIET } from './alarm';
 import { cancel, canMove, picked, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
 import { HeavyNote } from '../SlowNote';
+import { SIMIT_BITES } from '../../scene/types';
+import { gesture, order, orderedText, simitOf } from '../social';
+import { chatShown, TableChat, TableChatButton } from '../TableChat';
+import { aim, sideOf, type Aim } from './aim';
+import { Castles } from './Castles';
 import { nextUp } from './moves';
 import { LastMoves, myMove, MyTurn, whenSettled } from './MyTurn';
 import { clearNews, news, remember, report } from './news';
 import { Bubble } from './Bubble';
-import { Rail } from './Rail';
+import { Offer, Rail } from './Rail';
 import { Result } from './Result';
 import { Strip } from './Strip';
+import { Tray } from './Tray';
 
 export function Game() {
   const v = view.value!;
@@ -30,20 +36,24 @@ export function Game() {
   const top = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const leaving = useSignal(false);
-  const talking = useSignal(false);
   const showResult = useSignal(false);
 
   useEffect(() => {
     showGame(view.peek()!, mySeat.peek());
     redraw();
     remember(view.peek()!);
-    onTableTap(tap);
+    onTableTap((cell) => {
+      const what = aim.peek();
+      if (!what) return tap(cell);
+      const to = cell === null ? null : sideOf(view.peek()!, cell, mySeat.peek());
+      if (to === null) aim.value = null; else hand(what, to);
+    });
     const off = onGame((events, next, full) => {
       if (full) { showGame(next, mySeat.peek()); redraw(); remember(next); return; }
       playEvents(events, next);
       report(events, next);
     });
-    return () => { off(); onTableTap(null); clearNews(); cancel(); };
+    return () => { off(); onTableTap(null); clearNews(); cancel(); aim.value = null; };
   }, []);
 
   useEffect(serveTable, []);
@@ -55,7 +65,7 @@ export function Game() {
       const b = bottom.current?.getBoundingClientRect();
       if (!a || !b) return;
       const side = matchMedia('(min-width: 900px), (orientation: landscape) and (max-height: 540px)').matches;
-      setInsets({ top: side ? 12 : a.bottom, left: side ? a.right : 0, right: side ? Math.min(a.right, 24) : 0, bottom: innerHeight - b.top + 6 });
+      setInsets({ top: side ? 12 : a.bottom, left: side ? a.right : 0, right: side ? (chatShown() ? 296 : Math.min(a.right, 24)) : 0, bottom: innerHeight - b.top + 6 });
     };
     const watch = new ResizeObserver(measure);
     if (top.current) watch.observe(top.current);
@@ -63,7 +73,11 @@ export function Game() {
     addEventListener('resize', measure);
     measure();
     return () => { watch.disconnect(); removeEventListener('resize', measure); };
-  }, [tableState.value]);
+  }, [tableState.value, chatShown()]);
+
+  // My turn goes before everything else that was about to happen.
+  const turnNow = myMove();
+  useEffect(() => { if (turnNow) aim.value = null; }, [turnNow]);
 
   const check = myCheck.value;
   // From the view itself: planning a way out and taking it back is not a new check.
@@ -94,7 +108,7 @@ export function Game() {
   }, [over]);
 
   useEffect(() => {
-    const keys = (e: KeyboardEvent) => { if (e.key === 'Escape' && !leaving.value) { cancel(); talking.value = false; } };
+    const keys = (e: KeyboardEvent) => { if (e.key === 'Escape' && !leaving.value) { cancel(); aim.value = null; } };
     addEventListener('keydown', keys);
     return () => removeEventListener('keydown', keys);
   }, []);
@@ -112,7 +126,7 @@ export function Game() {
   const me = seat === null ? null : v.seats[seat]!;
   const online = roomLink.state.value === 'open';
   return (
-    <div class={cx('oyun', `mod-${v.config.mode}`, myMove() && 'sira-bende')} style={seat === null ? undefined : { '--isik': `var(--isik-${seat})`, '--koltuk': `var(--koltuk-${seat})` }}>
+    <div class={cx('oyun', `mod-${v.config.mode}`, turnNow && 'sira-bende', chatShown() && 'sohbetli')} style={seat === null ? undefined : { '--isik': `var(--isik-${seat})`, '--koltuk': `var(--koltuk-${seat})` }}>
       <h1 class="gizli-yazi">{MODES[v.config.mode].name}, masa {room.value?.code}</h1>
       <div ref={top} class="oyun-ust">
         <ol class={cx('istaka', 'oyuncular', `n${others.length}`)}>
@@ -123,13 +137,17 @@ export function Game() {
       </div>
 
       <div class="oyun-orta">
+        <Castles />
         <News />
         <MyTurn v={v} />
         <HeavyNote />
+        {!turnNow && !over && <Offer v={v} />}
         {threat > 0 && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
         {check?.until != null && <Countdown until={check.until} />}
         {tableState.value === 'ready' && seat !== null && <Cursor v={v} />}
       </div>
+
+      <div class="oyun-sohbet"><TableChat alert={!over && turnNow && 'Sıra sende'} /></div>
 
       <div ref={bottom} class="oyun-alt">
         <div class="araclar">
@@ -137,18 +155,8 @@ export function Game() {
           <MuteButton />
           <LookButton />
           {tableKind.value !== 'light' && <RoundButton icon={camera.value === 'top' ? 'egik' : 'ust'} label={camera.value === 'top' ? 'Koltuğundan bak' : 'Tepeden bak'} onClick={() => setCamera(camera.value === 'top' ? 'seat' : 'top')} />}
-          <div class="soz-yeri">
-            <RoundButton icon="soz" label="Laf at" expanded={talking.value} onClick={() => { talking.value = !talking.value; }} />
-            {talking.value && (
-              <div class="soz-menu istaka" role="group" aria-label="Laf at">
-                {EMOTES.map((e) => (
-                  <button key={e.id} type="button" class="tas soz-tasi" onClick={() => { sound.pop(); tell({ t: 'emote', id: e.id }); talking.value = false; }}>
-                    <EmoteArt id={e.id} /><span>{e.text}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <TableChatButton />
+          <Tray v={v} />
         </div>
         {me?.auto && me.alive && online && !over && (
           <div class="kagit uzakta" role="status">
@@ -173,7 +181,7 @@ export function Game() {
           <Button kind="ikincil" onClick={() => roomLink.nudge()}>Şimdi dene</Button>
         </div>
       )}
-      {showResult.value && v.result && <Result v={v} result={v.result} />}
+      {showResult.value && v.result && <><Result v={v} result={v.result} /><div class="sonuc-sohbet"><TableChatButton /></div></>}
 
       <Dialog open={leaving.value} onClose={() => { leaving.value = false; }} label="Masadan kalk">
         <h2>Masadan kalkıyor musun?</h2>
@@ -220,12 +228,34 @@ function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
         )}
       </span>
       {checked && <span class="sahta" title="Şah altında"><PieceIcon type="K" /><span class="gizli-yazi">şah altında</span></span>}
-      <Bubble playerId={s.playerId} />
+      {simitOf(s.seat) !== null && <Simit left={simitOf(s.seat)!} of={SIMIT_BITES} />}
+      <Bubble playerId={s.playerId} seat={s.seat} />
+      {aim.value && mySeat.value !== null && <button type="button" class="kime" aria-label={`${s.name}, bu kişiye`} onClick={() => hand(aim.value!, s.seat)} />}
     </li>
   );
 }
 
+/** Whoever was tapped gets what I have in my hand. */
+function hand(what: Aim, to: number): void {
+  aim.value = null;
+  if (what.what === 'throw') gesture(what.id, to); else order(what.kind, to);
+}
+
 function Prompt({ v }: { v: GameView }) {
+  const what = aim.value;
+  if (what) {
+    return (
+      <div class="yonerge nisan">
+        {what.what === 'throw' ? <GestureArt id={what.id} /> : what.kind === 'simit' ? <Simit left={1} of={1} /> : <Drink kind={what.kind} />}
+        <p role="status">{what.what === 'throw' ? 'Kime? İsmine ya da tahtanın onun tarafına dokun.' : `Bir ${orderedText(what.kind)} kime gitsin? İsmine dokun.`}</p>
+        <button type="button" class="vazgec" onClick={() => { aim.value = null; }}><Icon name="kapat" />Vazgeç</button>
+      </div>
+    );
+  }
+  return <Orders v={v} />;
+}
+
+function Orders({ v }: { v: GameView }) {
   const line = prompt(v);
   const hint = notice.value;
   useEffect(() => {

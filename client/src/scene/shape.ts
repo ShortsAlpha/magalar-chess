@@ -177,3 +177,36 @@ export function drinkSpots(board: Board, frame: Pt[], tableRadius: number, angle
     return [Math.cos(side) * out - Math.sin(side) * near, Math.sin(side) * out + Math.cos(side) * near];
   });
 }
+
+/** How far from the middle of its saucer the water stands that comes with a coffee. */
+export const WATER_AT = 0.86;
+
+export interface Beside { water: Pt; simit: Pt; tray: Pt; land: Pt }
+
+/** What else has a place beside a drink: water, a simit, a tray, and whatever is thrown. It goes where there is most room. */
+export function besideDrink(frame: Pt[], tableRadius: number, spots: readonly Pt[], seat: number, viewer: number): Beside {
+  const [x, z] = spots[seat]!;
+  const taken: { at: Pt; r: number }[] = [];
+  const find = (far: number, r: number, low = 0): Pt => {
+    let best: Pt = [x, z];
+    let most = -Infinity;
+    for (let k = 0; k < 32; k++) {
+      const to = (k / 32) * Math.PI * 2;
+      const at: Pt = [x + Math.cos(to) * far, z + Math.sin(to) * far];
+      const free = Math.min(
+        clearance(frame, at[0], at[1]) - r, tableRadius - 0.03 - r - Math.hypot(at[0], at[1]), 0.16,
+        ...taken.map((o) => Math.hypot(at[0] - o.at[0], at[1] - o.at[1]) - o.r - r),
+        ...spots.map((o, s) => (s === seat ? 1 : Math.hypot(at[0] - o[0], at[1] - o[1]) - 0.6 - r)),
+      );
+      const inside = reachOf(frame, Math.atan2(at[1], at[0])) > Math.hypot(at[0], at[1]);
+      // Rather to the side than in front or behind; what stands lower on the screen covers nothing but felt.
+      const score = free * 4 - Math.abs(Math.cos(to - viewer)) * 0.3 + Math.cos(to - viewer) * low - (inside ? 9 : 0);
+      if (score <= most) continue;
+      most = score;
+      best = at;
+    }
+    taken.push({ at: best, r });
+    return best;
+  };
+  return { water: find(WATER_AT, 0.17), simit: find(1.1, 0.47), tray: find(1.3, 0.58), land: find(1.2, 0.3, 0.6) };
+}

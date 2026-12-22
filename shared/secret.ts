@@ -1,5 +1,5 @@
 import { botAction } from './bot';
-import { hasMove, kingOf, kingSafe, movesOn, refusal, terrainOf } from './moves';
+import { castlingAt, hasMove, kingOf, kingSafe, movesOn, refusal, targetsOf, terrainOf } from './moves';
 import {
   aliveSeats, capture, collapse, freeCellNear, isHuman, lose, mate, noteMove, promote, refreshChecks, settle, type Ctx,
 } from './rules';
@@ -9,11 +9,18 @@ import type { Action, CellId, GameState, Piece, Plan, Seat } from './types';
 
 /** Whether the king is out of check on the current board once these plans are carried out. */
 function plansHold(s: GameState, seat: Seat, plans: Plan[]): boolean {
+  const steps = plans.flatMap((x) => (x.rook ? [x, x.rook] : [x]));
   const pieces = s.pieces
-    .filter((p) => !plans.some((x) => x.to === p.cell))
-    .map((p) => ({ ...p, cell: plans.find((x) => x.piece === p.id)?.to ?? p.cell }));
+    .filter((p) => !steps.some((x) => x.to === p.cell))
+    .map((p) => ({ ...p, cell: steps.find((x) => x.piece === p.id)?.to ?? p.cell }));
   const after = { ...s, pieces };
   return kingSafe(terrainOf(after), after, seat);
+}
+
+/** A move that is legal now as a plan; for a castling the rook goes along. */
+function planFor(s: GameState, piece: number, to: CellId, now: number): Plan {
+  const x = castlingAt(s, piece, to, now);
+  return x ? { piece, to, rook: { piece: x.rook, to: x.rookTo } } : { piece, to };
 }
 
 export function secretAction(c: Ctx, seat: Seat, action: Action): string | null {
@@ -25,10 +32,11 @@ export function secretAction(c: Ctx, seat: Seat, action: Action): string | null 
     const p = s.pieces.find((x) => x.id === action.piece);
     if (!p || p.owner !== seat) return 'Bu taş senin değil.';
     const others = plans.filter((x) => x.piece !== p.id);
-    if (others.some((x) => x.to === action.to)) return 'İki taşın aynı kareye inemez.';
+    if (others.some((x) => x.rook?.piece === p.id)) return 'Bu kale rokta. Önce roku geri al.';
+    if (targetsOf(others).includes(action.to)) return 'İki taşın aynı kareye inemez.';
     if (!movesOn(terrainOf(s), s, p, c.now).includes(action.to)) return refusal(s, p, action.to, c.now);
     if (others.length >= SECRET.movesPerRound) return `En çok ${SECRET.movesPerRound} hamle seçebilirsin.`;
-    s.hidden.planned[seat] = [...others, { piece: p.id, to: action.to }];
+    s.hidden.planned[seat] = [...others, planFor(s, p.id, action.to, c.now)];
     info.ready = false;
   } else if (action.type === 'unplan') {
     if (!plans.some((x) => x.piece === action.piece)) return 'Bu taş için hamle seçmedin.';
@@ -54,7 +62,7 @@ export function revealIfReady(c: Ctx): void {
   for (const seat of alive) while (!s.seats[seat]!.ready) {
     const action = botAction(s, seat, c.now)?.action;
     if (action?.type !== 'move') break;
-    s.hidden.planned[seat]!.push({ piece: action.piece, to: action.to });
+    s.hidden.planned[seat]!.push(planFor(s, action.piece, action.to, c.now));
   }
   reveal(c);
 }
@@ -78,13 +86,16 @@ function reveal(c: Ctx): void {
     if (idea?.action.type === 'move') s.hidden.planned[seat] = [{ piece: idea.action.piece, to: idea.action.to }];
   }
   const flights = aliveSeats(s).flatMap((seat) =>
-    s.hidden.planned[seat]!.map(({ piece, to }) => {
-      const p = s.pieces.find((x) => x.id === piece)!;
-      return { seat, p, from: p.cell!, to };
+    s.hidden.planned[seat]!.flatMap(({ rook, ...king }) => {
+      const flight = ({ piece, to }: Plan, castle?: 'king' | 'rook') => {
+        const p = s.pieces.find((x) => x.id === piece)!;
+        return { seat, p, from: p.cell!, to, castle };
+      };
+      return rook ? [flight(king, 'king'), flight(rook, 'rook')] : [flight(king)];
     }),
   );
   s.hidden.planned = s.seats.map(() => []);
-  ev.push({ e: 'reveal', plans: flights.map(({ seat, p, from, to }) => ({ seat, piece: p.id, from, to })) });
+  ev.push({ e: 'reveal', plans: flights.map(({ seat, p, from, to, castle }) => ({ seat, piece: p.id, from, to, ...(castle ? { castle } : {}) })) });
 
   for (const f of flights) f.p.cell = null;
   const landings = new Map<CellId, Piece[]>();
@@ -108,8 +119,8 @@ function reveal(c: Ctx): void {
     p.moved = true;
     landed.set(p, stayed);
   }
-  for (const { p, from, to } of flights) {
-    if (landed.has(p)) noteMove(s, p, from, landed.get(p));
+  for (const { p, from, to, castle } of flights) {
+    if (landed.has(p)) noteMove(s, p, from, landed.get(p), castle);
     else if (p.type === 'K') {
       p.cell = freeCellNear(s, from)!;
       ev.push({ e: 'bounce', piece: p.id, at: to, back: p.cell });

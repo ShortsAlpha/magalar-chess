@@ -1,6 +1,6 @@
-import { movesOn, refusal, terrainOf } from './moves';
+import { castlingAt, movesOn, refusal, terrainOf } from './moves';
 import {
-  capture, collapse, comeBack, finish, freeCellNear, lose, mate, noteMove, promote, refreshChecks, removePiece, settle, timeUp,
+  capture, collapse, comeBack, finish, freeCellNear, lose, mate, noteMove, promote, refreshChecks, removePiece, rimWake, settle, timeUp,
   type Ctx,
 } from './rules';
 import { HILL, REALTIME } from './tuning';
@@ -21,19 +21,24 @@ export function realtimeAction(c: Ctx, seat: Seat, action: Action): string | nul
   if (!movesOn(terrainOf(s), s, p, c.now).includes(action.to)) return refusal(s, p, action.to, c.now);
 
   const from = p.cell!;
-  const arriveAt = c.now + REALTIME.flightMs;
+  const castling = castlingAt(s, p.id, action.to, c.now);
+  const times = { startAt: c.now, arriveAt: c.now + REALTIME.flightMs };
   p.cell = null;
-  p.flight = { from, to: action.to, startAt: c.now, arriveAt };
+  p.flight = { from, to: action.to, ...times, ...(castling ? { castle: 'king' as const } : {}) };
   p.moved = true;
+  if (castling) {
+    const rook = s.pieces.find((x) => x.id === castling.rook)!;
+    Object.assign(rook, { cell: null, moved: true, flight: { from: castling.rookFrom, to: castling.rookTo, ...times, castle: 'rook' } });
+  }
   s.hidden.lastLaunch[seat] = c.now;
   s.hidden.missed[seat] = 0;
-  c.ev.push({ e: 'launch', piece: p.id, from, to: action.to, startAt: c.now, arriveAt });
+  c.ev.push(castling ? { e: 'castle', seat, from, ...castling, ...times } : { e: 'launch', piece: p.id, from, to: action.to, ...times });
   refreshChecks(c);
   return null;
 }
 
 export function realtimeWake(s: GameState): number {
-  const times = [s.hidden.hillAt, s.hidden.crackAt, s.crackFallsAt, s.hidden.finalAt, s.endsAt];
+  const times = [rimWake(s), s.hidden.hillAt, s.hidden.crackAt, s.crackFallsAt, s.hidden.finalAt, s.endsAt];
   for (const p of s.pieces) times.push(p.flight?.arriveAt ?? null, p.respawnAt);
   for (const x of s.checks) times.push(x.until);
   for (const at of s.hidden.immuneUntil) if (at) times.push(at);
@@ -78,7 +83,7 @@ export function realtimeStep(c: Ctx): void {
 
 function land(c: Ctx, p: Flying): void {
   const { s } = c;
-  const { from, to, arriveAt } = p.flight;
+  const { from, to, arriveAt, castle } = p.flight;
   (p as Piece).flight = null;
   c.ev.push({ e: 'land', piece: p.id, cell: to });
   const there = s.pieces.find((x) => x.cell === to);
@@ -106,7 +111,7 @@ function land(c: Ctx, p: Flying): void {
   }
   if (there) capture(c, there, p);
   p.cell = to;
-  noteMove(s, p, from, there);
+  noteMove(s, p, from, there, castle);
   promote(c, p);
 }
 

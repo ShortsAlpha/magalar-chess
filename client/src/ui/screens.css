@@ -180,6 +180,18 @@ button.takim { text-decoration: underline; text-underline-offset: 2px; }
 .oda-durum .metin-dugme { margin-left: 8px; }
 .izleyenler { display: flex; justify-content: center; align-items: center; gap: 7px; margin-top: 4px; font-size: 0.93rem; }
 .ne-icersin { margin-top: 12px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 10px; font-weight: 700; text-shadow: 0 1px 4px rgb(0 0 0 / 0.7); }
+.ne-icersin { display: grid; grid-template-columns: repeat(4, minmax(0, 88px)); }
+.ne-icersin > span { grid-column: 1 / -1; text-align: center; }
+.ne-icersin .icecek { flex-direction: column; gap: 3px; padding: 6px 3px 9px; font-size: 0.78rem; }
+.oturan > .soyledi { bottom: calc(100% + 2px); left: 50%; translate: -50% 0; }
+/* On a laptop the chat stands at the right, beside the settings. */
+@media (min-width: 1200px) and (min-height: 541px) {
+  .ne-icersin { grid-template-columns: repeat(8, minmax(0, 66px)); gap: 6px; }
+  .ne-icersin .icecek { font-size: 0.68rem; }
+  .oda.sohbetli { max-width: 1520px; padding-right: 300px; position: relative; }
+  .oda-sohbet > .sohbet { position: fixed; z-index: 6; right: max(16px, calc((100vw - 1520px) / 2 + 12px)); top: 78px; bottom: 96px; width: 280px; max-height: 620px; }
+  .oda.sohbetli .oda-izgara { grid-template-columns: minmax(0, 1fr) minmax(0, 500px); gap: 30px; }
+}
 .ne-icersin .tas { text-shadow: none; }
 .oturan > .bardak { position: absolute; z-index: 2; right: -12px; top: 24px; width: 22px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.5)); }
 .cagri-yeri { margin-top: 14px; display: grid; justify-items: center; gap: 9px; }

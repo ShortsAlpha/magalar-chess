@@ -1,5 +1,5 @@
 import { distance } from './board';
-import { attackersOn, hasMove, movesOn, sameSide, strikes, terrainOf, type Terrain } from './moves';
+import { attackersOn, castlesOn, hasMove, movesOn, sameSide, strikes, terrainOf, type Terrain } from './moves';
 import { random } from './rng';
 import { isOver, tempoOf } from './rules';
 import { tileError, tilePickCount, tileRescue, tileTargets } from './tiles';
@@ -75,8 +75,8 @@ function think(s: GameState, seat: Seat, now: number): Mind {
     hunt: prey ? Math.max(0, Math.min(1, (strength - guard(prey)) / (4 + guard(prey)))) : 0,
     cracked: new Set(s.cracked),
     reserved: tempoOf(s) === 'coop' ? aimedAt(s, t) : new Set(),
-    falling: s.config.mode === 'cokus' || s.cracked.length > 0 || s.hidden.finalAt !== null ||
-      (s.hidden.crackAt !== null && s.hidden.crackAt - (tempoOf(s) === 'realtime' ? now : s.round) <= (tempoOf(s) === 'realtime' ? 30_000 : 6)),
+    falling: s.config.mode === 'cokus' || s.rim?.state === 'breaking' ||
+      (s.rim?.state === 'set' && s.rim.at! - (tempoOf(s) === 'realtime' ? now : s.round) <= (tempoOf(s) === 'realtime' ? 30_000 : 6)),
     urgency: soon === Infinity ? 0 : Math.min(1, 1 / Math.max(1, soon)),
     rng: { rng: (s.hidden.rng ^ Math.imul(now | 0, 31) ^ (s.round << 12) ^ (seat << 4) ^ s.pieces.length) | 0 },
   };
@@ -173,6 +173,7 @@ function rankMoves(m: Mind): Scored[] {
   for (const p of m.own) {
     const from = p.cell!;
     const reach = new Set(strikes(t, p));
+    const castles = p === king ? castlesOn(t, s, p, m.now) : [];
     for (const to of movesOn(t, s, p, m.now)) {
       const target = t.at[to];
       if (m.reserved.has(to)) continue;
@@ -186,7 +187,17 @@ function rankMoves(m: Mind): Scored[] {
       // Going back and forth leads nowhere.
       if (!target) score -= 0.7 * trail.filter((x) => x.piece === p.id && x.from === to).length;
 
+      const castling = castles.find((x) => x.to === to);
+      const rook = castling && m.own.find((x) => x.id === castling.rook);
+      // Out of the middle and the rook into play; pointless once the back rows are about to go.
+      if (castling && !m.falling) score += 1.5;
+
       if (!bounced) {
+        if (rook) {
+          t.at[castling!.rookFrom] = undefined;
+          t.at[castling!.rookTo] = rook;
+          rook.cell = castling!.rookTo;
+        }
         t.at[from] = undefined;
         t.at[to] = p;
         p.cell = to;
@@ -210,6 +221,11 @@ function rankMoves(m: Mind): Scored[] {
         p.cell = from;
         t.at[from] = p;
         t.at[to] = target;
+        if (rook) {
+          t.at[castling!.rookTo] = undefined;
+          t.at[castling!.rookFrom] = rook;
+          rook.cell = castling!.rookFrom;
+        }
       }
       out.push({ p, to, score: score + random(m.rng) * 0.5, loud });
     }

@@ -1,8 +1,9 @@
 export * from './types';
+export type * from './social';
 export * from './tuning';
 export * from './modes';
 export * from './board';
-export { legalMoves, whyNot, MOVE_PROBLEMS, attackersOf, pieceAt, sameSide } from './moves';
+export { legalMoves, castlings, castlingAt, whyNot, MOVE_PROBLEMS, attackersOf, pieceAt, sameSide } from './moves';
 export { boardFor, boardOf, BOARD_NAMES, seatSides } from './setup';
 export { tileTargets, tilePickCount, tileError } from './tiles';
 export { createGame, applyAction, tick, nextWakeAt, setAuto, shiftClock, finishNow, viewFor } from './engine';

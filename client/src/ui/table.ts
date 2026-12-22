@@ -201,6 +201,8 @@ export function setCamera(mode: 'seat' | 'top'): void {
   camera.value = mode;
   both((s) => s.setCamera(mode));
 }
+/** For what only comes by for a moment, such as a gesture or a toast. */
+export const sceneNow = (): TableScene | null => table?.scene ?? null;
 export const tableBusy = () => table?.scene.busy() ?? false;
 export function setInsets(area: Insets): void {
   insets = area;

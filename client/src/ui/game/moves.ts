@@ -1,4 +1,4 @@
-import { MODES, type GameView, type PieceType, type RecentMove, type Seat } from '@shared';
+import { MODES, rookLines, type CellId, type GameView, type PieceType, type RecentMove, type Seat } from '@shared';
 import { genitive } from '../ek';
 
 /** "Kalfa atıyla …", "… filini", "atınla …", "… filini", "taş kesmiş fili". */
@@ -12,6 +12,7 @@ const STONE: Record<PieceType, string> = { P: 'piyonu', N: 'atı', B: 'fili', R:
 export function moveText(v: GameView, m: RecentMove, me: Seat | null): string {
   const mine = m.seat === me;
   const who = v.seats[m.seat]!.name;
+  if (m.castle) return `${mine ? '' : `${who} `}${short(v, m.from, m.to) ? (mine ? 'Kısa' : 'kısa') : (mine ? 'Uzun' : 'uzun')} rok ${mine ? 'yaptın' : 'yaptı'}`;
   if (!m.took) return mine ? `${upper(MINE[m.type])} oynadın` : `${who} ${HIS[m.type]} oynadı`;
   const { type, owner } = m.took;
   const what = owner === -1 ? `taş kesmiş ${STONE[type]}`
@@ -20,6 +21,8 @@ export function moveText(v: GameView, m: RecentMove, me: Seat | null): string {
     : `${genitive(v.seats[owner]!.name)} ${HIS[type]}`;
   return mine ? `${WITH_MY[m.type]} ${what} yedin` : `${who} ${WITH_HIS[m.type]} ${what} yedi`;
 }
+/** Towards the near rook there are three cells up to the corner, towards the far one four. */
+const short = (v: GameView, from: CellId, to: CellId) => (rookLines(v.board, from).find((line) => line[1] === to)?.length ?? 3) <= 3;
 const upper = (s: string) => s[0]!.toLocaleUpperCase('tr') + s.slice(1);
 
 /** The last move of everyone else since my own last one; where all move at once, those of the last round. */

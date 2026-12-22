@@ -1,7 +1,7 @@
 import { botAction } from './bot';
-import { hasMove, kingSafe, movesOn, refusal, terrainOf } from './moves';
+import { castlingAt, hasMove, kingSafe, movesOn, refusal, terrainOf } from './moves';
 import { pick } from './rng';
-import { collapse, isHuman, mate, movePiece, piecesOf, refreshChecks, settle, type Ctx } from './rules';
+import { castle, collapse, isHuman, mate, movePiece, piecesOf, refreshChecks, settle, type Ctx } from './rules';
 import { explodeBombs, playTile, tileError, tileRescue } from './tiles';
 import { TILES } from './modes';
 import { HAND, MISSES_TO_AUTO, TILE_IDS } from './tuning';
@@ -99,9 +99,11 @@ export function turnAction(c: Ctx, seat: Seat, action: Action): string | null {
     if (p.frozen > 0) return 'Bu taş donmuş, biraz bekle.';
     if (s.movedThisTurn.includes(p.id)) return 'Bu taşı az önce oynadın, başka bir taş seç.';
     if (!movesOn(terrainOf(s), s, p, c.now).includes(action.to)) return refusal(s, p, action.to, c.now);
-    movePiece(c, p, action.to);
+    const castling = castlingAt(s, p.id, action.to, c.now);
+    if (castling) castle(c, castling);
+    else movePiece(c, p, action.to);
     s.movesLeft--;
-    s.movedThisTurn.push(p.id);
+    s.movedThisTurn.push(p.id, ...(castling ? [castling.rook] : []));
   } else if (action.type === 'tile') {
     const hand = s.hidden.hands[seat]!;
     const held = hand.find((x) => x.uid === action.uid);

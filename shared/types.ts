@@ -1,4 +1,5 @@
-import type { ClassicClientMsg, ClassicSummary, ColorWish, TimeId } from './classic/net';
+import type { ClassicClientMsg, ClassicServerMsg, ClassicSummary, ColorWish, TimeId } from './classic/net';
+import type { Bill, SeatExtras, SocialClientMsg, SocialServerMsg } from './social';
 
 export type Seat = number;                       // 0..5, also the colour index
 export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
@@ -36,7 +37,7 @@ export interface Piece {
   hp: number;                                          // 1 except bosses
   shield: boolean; frozen: number;                     // owner turns left
   readyAt: number;                                     // realtime cooldown end, 0 = ready
-  flight: { from: CellId; to: CellId; startAt: number; arriveAt: number } | null;
+  flight: { from: CellId; to: CellId; startAt: number; arriveAt: number; castle?: 'king' | 'rook' } | null;
   respawnAt: number | null;
 }
 /** `by`: the attacking pieces; `until`: realtime only, server ms at which it becomes mate; it can move later. */
@@ -45,13 +46,22 @@ export interface Check { seat: Seat; by: number[]; until: number | null }
 export type MoveProblem = 'pinned' | 'inCheck' | 'kingAttacked';
 export interface HandTile { uid: number; tile: TileId }
 export interface Bomb { id: number; cell: CellId; seat: Seat; turnsLeft: number }
-export interface Plan { piece: number; to: CellId }
+/** `rook`: this is a castling, `piece` is the king and the rook goes along. */
+export interface Plan { piece: number; to: CellId; rook?: { piece: number; to: CellId } }
+/** A castling that is legal now. The king goes from its cell to `to`, the rook from `rookFrom` to `rookTo`. */
+export interface Castling { king: number; to: CellId; rook: number; rookFrom: CellId; rookTo: CellId }
+/**
+ * When the rim begins to break up, as a round (turn, secret) or server ms (realtime). `late`: not before the late game,
+ * nobody can say when. `set`: the first ring cracks at `at`. `breaking`: it has begun, see `cracked` and `crackFallsAt`.
+ */
+export interface Rim { state: 'late' | 'set' | 'breaking'; at: number | null }
 /** A move of a player that reached its cell. `type`: what the piece was when it set off. */
 export interface RecentMove {
   n: number;                                           // counts up through the game
   seat: Seat; piece: number; type: PieceType; from: CellId; to: CellId;
   took: { type: PieceType; owner: Owner } | null;
   round: number;
+  castle?: true;                                       // `piece` is the king; its rook went along
 }
 
 export interface GameConfig {
@@ -64,6 +74,7 @@ export interface GameView {
   board: Board;
   holes: CellId[];                                     // fallen cells
   cracked: CellId[]; crackFallsAt: number | null;      // round number (turn/secret) or ms (realtime)
+  rim?: Rim | null;                                    // always sent; null where the board never breaks up (Taht, Çaydanlık)
   hill: CellId[];
   potCells: CellId[];                                  // Çaydanlık: the cells under the teapot; nothing can enter them
   seats: SeatInfo[]; pieces: Piece[]; bombs: Bomb[];
@@ -109,6 +120,9 @@ export type GameEvent =
   | { e: 'phase'; phase: GameView['phase']; deadline: number | null }
   | { e: 'pass'; seat: Seat; why: 'timeout' | 'stuck' }
   | { e: 'move'; piece: number; from: CellId; to: CellId; how: 'slide' | 'hop' }
+  // king and rook together, no `move` or `launch` for either. In realtime both are in the air until `arriveAt` and each gets
+  // its `land`; otherwise the times are null and it happens at once. In Gizli Hamle it is part of `reveal`.
+  | { e: 'castle'; seat: Seat; king: number; from: CellId; to: CellId; rook: number; rookFrom: CellId; rookTo: CellId; startAt: number | null; arriveAt: number | null }
   | { e: 'launch'; piece: number; from: CellId; to: CellId; startAt: number; arriveAt: number }
   | { e: 'land'; piece: number; cell: CellId }
   // seat: who captured (null: horde, or a flying stone breaking on something)
@@ -117,7 +131,8 @@ export type GameEvent =
   | { e: 'bounce'; piece: number; at: CellId; back: CellId }
   | { e: 'clash'; cell: CellId; pieces: number[] }
   // all listed pieces fly from `from` to `to` together; no `move` events follow, only clash, capture, promote, …
-  | { e: 'reveal'; plans: { seat: Seat; piece: number; from: CellId; to: CellId }[] }
+  // a castling is two entries, king and rook, marked `castle`
+  | { e: 'reveal'; plans: { seat: Seat; piece: number; from: CellId; to: CellId; castle?: 'king' | 'rook' }[] }
   | { e: 'promote'; piece: number; to: PieceType }
   // when a king comes under attack, or under attack by one more piece
   | { e: 'check'; seat: Seat; by: number[]; until: number | null }        // a new attacker, or `until` has moved
@@ -125,6 +140,8 @@ export type GameEvent =
   | { e: 'mate'; seat: Seat; king: number; by: Seat | null }
   | { e: 'eliminate'; seat: Seat; by: Seat | null }
   | { e: 'petrify'; pieces: number[] }
+  // "Tahta çatlamaya başlıyor": once a game, a round (realtime: 15 s) before the first crack at `at`
+  | { e: 'breaking'; at: number }
   | { e: 'crack'; cells: CellId[] }
   // also a single piece landing in a hole, and the cell dropped by Çukur
   | { e: 'collapse'; cells: CellId[]; pieces: number[] }
@@ -156,6 +173,7 @@ export type ClientMsg =
   | { t: 'act'; id: number; action: Action }
   | { t: 'emote'; id: EmoteId }
   | { t: 'drink'; kind: DrinkKind } | { t: 'sip' }       // section 10; sips closer than 3 s are dropped
+  | SocialClientMsg
   | { t: 'ping'; c: number };
 export type ServerMsg =
   | { t: 'room'; room: RoomView }
@@ -163,6 +181,7 @@ export type ServerMsg =
   | { t: 'reject'; id: number; error: string }
   | { t: 'emote'; playerId: string; id: EmoteId }
   | { t: 'sip'; seat: number }
+  | SocialServerMsg
   | { t: 'pong'; c: number; now: number }
   | { t: 'error'; error: string };
 /** `board` follows from mode and seatCount, see boardFor(). */
@@ -172,11 +191,12 @@ export type BotPace = 'sakin' | 'normal' | 'hizli';
 export interface RoomView {
   code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
   gameId: string;                                      // of the running or last game; the fortunes follow from it
-  seats: { seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean; drink: DrinkKind }[];
+  seats: ({ seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean; drink: DrinkKind } & Partial<SeatExtras>)[];   // always all there
+  bill?: Bill;                                         // always sent
   spectators: { playerId: string; name: string }[];
 }
-/** Tea or Turkish coffee, only for show. */
-export type DrinkKind = 'cay' | 'kahve';
+/** What stands beside a player, only for show. All of them: DRINKS. */
+export type DrinkKind = 'cay' | 'kahve' | 'oralet' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
 export type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
 export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
 export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }
@@ -213,7 +233,9 @@ export type LobbyServerMsg =
 /** Klasik: for whom the free seat is kept, in the lobby and in the room view; always sent, null when anyone may join. */
 export interface ClassicReserved { reserved?: PlayerRef | null }
 /** What the classic socket takes; `open`: the host lets anyone take the seat. */
-export type ClassicRoomMsg = ClassicClientMsg | { t: 'open' };
+export type ClassicRoomMsg = ClassicClientMsg | { t: 'open' } | Extract<SocialClientMsg, { t: 'chat' }>;
+/** What it sends. */
+export type ClassicRoomNews = ClassicServerMsg | Extract<SocialServerMsg, { t: 'chat' }>;
 
 /** Best Çaydanlık run so far. */
 export interface CoopBest { wave: number; won: boolean; names: string[] }
@@ -254,7 +276,8 @@ export interface Hidden {
   lastLaunch: number[];
   eliminations: number;
   outerRing: number;                                   // outermost ring still standing
-  crackAt: number | null;                              // when the next ring cracks
+  crackAt: number | null;                              // when the next ring cracks, once it has begun
+  warned: boolean;                                     // `breaking` has been announced
   finalAt: number | null;                              // when the game ends on points
   hillAt: number | null; hillSeat: Seat | null;        // next hill second, current holder
   promoted: number[];                                  // pieces that started as pawns

@@ -9,6 +9,6 @@ import { App } from './ui/App';
 if (import.meta.env.DEV) {
   if (new URLSearchParams(location.search).has('mock')) (await import('./ui/dev/mock')).install();
   // A handle for scripts that play through the real screen.
-  Object.assign(window, { masa: { ...await import('./net/store'), ...await import('./ui/game/control'), ...await import('./ui/game/check'), ...await import('./ui/table'), ...await import('./audio'), ...await import('./ui/graphics') } });
+  Object.assign(window, { masa: { ...await import('./net/store'), ...await import('./ui/game/control'), ...await import('./ui/game/check'), ...await import('./ui/table'), ...await import('./audio'), ...await import('./ui/graphics'), ...await import('./ui/social'), ...await import('./ui/game/aim') } });
 }
 render(<App />, document.getElementById('app')!);

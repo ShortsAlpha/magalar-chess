@@ -10,13 +10,15 @@ import { drinkOf } from '../drinks';
 import { andList, teaLine } from '../ek';
 import { Fortunes } from '../Fortunes';
 import { fateOf } from './fate';
+import { Hesap } from './Hesap';
 
 const STEPS = [2, 1, 3];
 
 export function Result({ v, result }: { v: GameView; result: GameResult }) {
   const hidden = useSignal(false);
   const box = useRef<HTMLHeadingElement>(null);
-  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  // Somebody who is writing keeps writing.
+  useEffect(() => { if (!document.activeElement?.matches('input, textarea')) box.current?.focus({ preventScroll: true }); }, []);
   const name = (seat: number) => v.seats[seat]!.name;
   const seat = mySeat.value;
   const won = seat !== null && result.winners.includes(seat);
@@ -56,6 +58,7 @@ export function Result({ v, result }: { v: GameView; result: GameResult }) {
           {!coop && !tea.length && <p>Botlarla oynanan el deftere yazılmaz.</p>}
         </div>
         <Fortunes gameId={room.value?.gameId ?? ''} readers={readers} mine={seat} />
+        <Hesap v={v} />
         <div class="dugmeler">
           {host ? <Button onClick={() => tell({ t: 'again' })}>Bir el daha</Button> : <p class="bekleyis">Yeni eli {hostName} açar.</p>}
           <Button kind="ikincil" onClick={() => go('/arcade')}>Masalara dön</Button>

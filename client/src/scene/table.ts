@@ -1,9 +1,9 @@
 import {
   Color, HemisphereLight, NeutralToneMapping, PCFShadowMap, Scene, SpotLight, Vector3, WebGLRenderer,
 } from 'three';
-import type { Texture, WebGLRenderTarget } from 'three';
+import type { Material, Texture, WebGLRenderTarget } from 'three';
 import { COOP, dirAngle, MODES, REALTIME, SECRET } from '@shared';
-import type { CellId, DrinkKind, GameEvent, GameView, Owner, Piece, Seat } from '@shared';
+import type { CellId, GameEvent, GameView, Owner, Piece, Seat } from '@shared';
 import { Actor, PieceLayer } from './actors';
 import { BoardModel, cellSpares, FELT_Y } from './board';
 import { CameraRig } from './camera';
@@ -15,13 +15,15 @@ import { Reminder } from './reminder';
 import { routeOf } from './route';
 import { idleView } from './idle';
 import { listen } from './input';
-import { RoomReflections, surfaceUniforms } from './materials';
+import { propMaterial, RoomReflections, surfaceUniforms } from './materials';
 import type { Uniforms } from './materials';
+import type { Hit, ThrowPlace } from './thrown';
 import { BRASS, IVORY, paintOf } from './palette';
 import { Bombs, lamp, OkeyTile, Steam, Teapot } from './props';
+import { Thrown } from './thrown';
 import { digitAtlas, glyphAtlas, surfaceTexture, symbolAtlas } from './textures';
 import { Track } from './timeline';
-import type { Beat, Insets, Recalled, SceneOptions, SceneStats, Selection, TableScene } from './types';
+import type { Beat, Drink, GestureKind, Insets, Recalled, SceneOptions, SceneStats, Selection, TableScene } from './types';
 import { DepthMaterials, drawn, painted, pause, programsBuilt, programsRead } from './warmup';
 import { Detail, Governor, leastRatio, Pace } from './pace';
 
@@ -40,6 +42,11 @@ const ALARM_TIME = new Color('#FFC247');
 const ALARM_LATE = new Color('#FF5A2A');
 const COAL = new Color('#FF3A08');
 const TEA_GLOW = new Color('#FF7A2A');
+const CLINK = new Color('#FFF1D0');
+const DUSTY = new Color('#B79A74');
+const JUICE = [0.62, 0.03, 0.015];
+const JUICY = new Color('#C4200F');
+const PETAL = [0.6, 0.02, 0.05];
 
 /** Pixel ratio cap (see `leastRatio` for how low it may go), clearcoat, shadow map, steam, share of particles. */
 const QUALITY = [
@@ -74,6 +81,7 @@ export class Table implements TableScene, Stage {
   readonly chips: Chips;
   readonly particles = new Particles(700);
   readonly tea: Drinks;
+  readonly thrown: Thrown;
   readonly pot: Teapot;
   readonly tile = new OkeyTile();
   readonly rig = new CameraRig();
@@ -100,6 +108,8 @@ export class Table implements TableScene, Stage {
   private readonly sprites: Sprites;
   private readonly ribbons: Arrows;
   private readonly bombMeshes = new Bombs();
+  /** One material for all small solid things. */
+  private readonly props: Material;
   private readonly steam: Steam;
   private readonly lamp = lamp();
   private readonly key = new SpotLight('#FFD9A6', 4.6, 0, 0.62, 0.75, 0);
@@ -139,7 +149,7 @@ export class Table implements TableScene, Stage {
   private readonly hoverCbs: ((c: CellId | null) => void)[] = [];
   private readonly beatCbs: ((b: Beat) => void)[] = [];
   private readonly drinkCbs: (() => void)[] = [];
-  private drinks: Partial<Record<Seat, DrinkKind>> = {};
+  private drinks: Partial<Record<Seat, Drink>> = {};
 
   private readonly rate = new Pace();
   private readonly detail = new Detail(THRIFTY_PIXELS, THRIFTY_SHARP);
@@ -189,7 +199,9 @@ export class Table implements TableScene, Stage {
     this.sprites = new Sprites(this.uniforms, digits, 900);
     this.chips = new Chips(520, this.uniforms);
     this.ribbons = new Arrows(this.uniforms);
-    this.tea = new Drinks(this.uniforms);
+    this.props = propMaterial(this.uniforms);
+    this.tea = new Drinks(this.uniforms, this.props);
+    this.thrown = new Thrown(this.props);
     this.pot = new Teapot(this.uniforms);
     this.spares = cellSpares(this.uniforms);
     this.steam = new Steam(this.uniforms, 7);
@@ -200,7 +212,7 @@ export class Table implements TableScene, Stage {
     this.key.shadow.radius = 2.2;
     this.scene.add(
       this.key, this.key.target, this.fill, this.pieces.group, this.chips.mesh, this.sprites.mesh, this.ribbons.mesh, this.tea.group,
-      this.pot.group, this.tile.group, this.bombMeshes.group, this.steam.mesh, this.lamp.group,
+      this.pot.group, this.tile.group, this.bombMeshes.group, this.thrown.group, this.steam.mesh, this.lamp.group,
       this.spares.group, this.depths.spares,
     );
     this.depths.use(this.scene);
@@ -284,7 +296,7 @@ export class Table implements TableScene, Stage {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.restore);
     this.board?.dispose();
     this.marks?.dispose();
-    for (const x of [this.pieces, this.sprites, this.chips, this.ribbons, this.tea, this.pot, this.tile, this.bombMeshes, this.steam,
+    for (const x of [this.pieces, this.sprites, this.chips, this.ribbons, this.tea, this.thrown, this.props, this.pot, this.tile, this.bombMeshes, this.steam,
       this.lamp, this.reflections, this.key, this.depths, this.spares, ...this.retired, ...this.textures]) x?.dispose();
     this.tapCbs.length = this.hoverCbs.length = this.beatCbs.length = this.drinkCbs.length = 0;
     this.renderer.dispose();
@@ -311,7 +323,7 @@ export class Table implements TableScene, Stage {
     if (!alive()) return;
     if (!this.view) this.idle();
 
-    while (this.pieces.carve()) {
+    while (this.pieces.carve() || this.tea.carve() || this.thrown.carve()) {
       await pause();
       if (!alive()) return;
     }
@@ -344,6 +356,7 @@ export class Table implements TableScene, Stage {
     // One part after the other goes through a picture nobody sees: that uploads its buffers and textures.
     this.compose(0, true);
     this.tea.rehearse();
+    this.thrown.rehearse();
     for (const part of [...scene.children]) {
       const others = scene.children.filter((x) => x !== part && x.visible && !('isLight' in x));
       if ('isLight' in part || !part.visible) continue;
@@ -515,6 +528,7 @@ export class Table implements TableScene, Stage {
     const fresh = this.attract || !this.view || this.mySeat !== mySeat || !sameBoard(this.view, view);
     this.setAttract(false);
     this.reminder.clear();
+    this.thrown.clear();
     this.lamp.group.visible = false;
     this.mySeat = mySeat;
     this.lastMove = null;
@@ -581,19 +595,39 @@ export class Table implements TableScene, Stage {
   onBeat(cb: (beat: Beat) => void): void { this.beatCbs.push(cb); }
   onDrinkTap(cb: () => void): void { this.drinkCbs.push(cb); }
 
-  setDrinks(drinks: Partial<Record<Seat, DrinkKind>>): void {
+  setDrinks(drinks: Partial<Record<Seat, Drink>>): void {
     this.drinks = { ...drinks };
     this.serve(this.ready && !this.attract);
   }
 
   /** Behind login and lobby some of the glasses are coffee cups. */
   private serve(fresh: boolean): void {
-    for (let i = 0; i < 6; i++) this.tea.serve(i, this.attract ? (i % 3 === 1 ? 'kahve' : 'cay') : this.drinks[i] ?? 'cay', fresh);
+    for (let i = 0; i < 6; i++) this.tea.serve(i, this.attract ? (['cay', 'kahve', 'oralet', 'cay', 'kahve', 'limonata'] as const)[i]! : this.drinks[i] ?? 'cay', fresh);
     this.invalid = true;
   }
 
   sip(seat: Seat): void {
     if (!this.attract) this.tea.sip(seat);
+  }
+
+  setSimit(left: Partial<Record<Seat, number>>): void {
+    for (let i = 0; i < 6; i++) this.tea.simit(i, this.attract ? -1 : left[i] ?? -1);
+    this.invalid = this.solid = true;
+  }
+
+  serveOrder(to: Seat, drink: Drink | null): void {
+    this.tea.order(to, drink);
+    this.invalid = this.solid = true;
+  }
+
+  clink(a: Seat, b: Seat): void {
+    if (!this.attract) this.tea.clink(a, b);
+  }
+
+  gesture(kind: GestureKind, from: Seat, to: Seat | null): void {
+    if (this.attract || document.hidden || this.resting || !this.ready) return;
+    this.thrown.add(kind, from, to);
+    this.invalid = true;
   }
 
   turnCups(seats: Seat[]): void {
@@ -1018,7 +1052,7 @@ export class Table implements TableScene, Stage {
       // The ring of a resting piece closes slowly: the steady rate does for it, and it casts no shadow.
       if (a.pop > 0 || (before > 0 && a.cool === 0)) solid = true;
     });
-    if (this.board.moving || this.pot.shake > 0 || this.pot.hurt > 0 || this.tea.moving || this.reminder.lifting) solid = true;
+    if (this.board.moving || this.pot.shake > 0 || this.pot.hurt > 0 || this.tea.moving || this.thrown.moving(this.calm) || this.reminder.lifting) solid = true;
     if (solid) this.solid = true;
     return solid || this.chips.active || this.particles.active || this.stamps.length > 0 || this.flashes.length > 0 || this.reminder.fading;
   }
@@ -1033,7 +1067,9 @@ export class Table implements TableScene, Stage {
     const l = Math.hypot(dx, dz) || 1;
     a.x = x0 + dx * k;
     a.z = z0 + dz * k;
-    a.y = this.calm ? 0 : (1.05 + l * 0.12) * 4 * k * (1 - k);
+    // In a castling the king stays low and the rook goes over it.
+    const high = f.castle === 'rook' ? 2.5 : f.castle === 'king' ? 0.35 : 1.05 + l * 0.12;
+    a.y = this.calm ? 0 : high * 4 * k * (1 - k);
     a.sy = this.calm ? 1 : 1 + 0.12 * Math.sin(k * Math.PI);
     a.sx = 1 / Math.sqrt(a.sy);
     a.axisX = dz / l; a.axisZ = -dx / l;
@@ -1151,7 +1187,7 @@ export class Table implements TableScene, Stage {
       tea.glow[i]! += ((mine ? 1 : 0.15) - tea.glow[i]!) * k;
       tea.wobble[i] = !this.calm && left !== null && left > 0 && left < 4000 && !s.ready ? 0.7 : 0;
       const from = tea.steamAt(i);
-      const hot = s.alive && tea.warm(i) ? (0.35 + 0.65 * tea.level[i]!) * (tea.kindOf(i) === 'kahve' ? 0.7 : 1) : 0;
+      const hot = s.alive ? (0.35 + 0.65 * tea.level[i]!) * tea.steam(i) : 0;
       this.steam.set(i, from.x, from.y, from.z, hot);
     }
     for (let i = tea.count; i < 6; i++) this.steam.set(i, 0, -50, 0, 0);
@@ -1160,6 +1196,54 @@ export class Table implements TableScene, Stage {
       this.steam.set(6, 0.86 * k, 1.15 * k, 0.48 * k, 1.25);
     } else this.steam.set(6, 0, -50, 0, 0);
     tea.update(performance.now());
+    for (const at of tea.struck.splice(0)) this.clinked(at);
+    this.throwThings(view);
+  }
+
+  /** A short sparkle where two glasses have met. */
+  private clinked(at: Vector3): void {
+    this.flash(at.x, at.y, at.z, 1.5, CLINK, 260);
+    this.particles.burst(at.x, at.y, at.z, {
+      kind: Sprite.Spark, count: 16, color: CLINK, to: HILL, life: 0.6, size: 0.15, grow: -0.3, speed: 2.1, up: 1.5, gravity: 3, drag: 1.6, glow: 1, spread: 0.15,
+    });
+  }
+
+  /** What people throw at each other, and the traces it leaves. */
+  private throwThings(view: GameView): void {
+    const place = (seat: Seat): ThrowPlace => {
+      const s = view.seats[seat];
+      const a = s?.angle ?? 0;
+      const [x, z] = this.tea.landing(seat);
+      return { angle: a, x, z, mouth: this.tea.steamAt(seat), tint: paintOf(seat).body, own: [Math.cos(a) * (this.board.tableRadius - 0.5), Math.sin(a) * (this.board.tableRadius - 0.5)] };
+    };
+    for (const hit of this.thrown.update(place, this.calm, this.rig.azimuth)) this.landed(hit);
+  }
+
+  private landed({ kind, x, y, z }: Hit): void {
+    const puff = (color: Color, count: number, speed: number, more: object = {}) => this.particles.burst(x, y + 0.08, z, {
+      kind: Sprite.Smoke, count, color, life: 0.5, size: 0.16, grow: 1.6, speed, up: 0.5, drag: 4, alpha: 0.4, spread: 0.2, ...more,
+    });
+    if (kind === 'terlik') {
+      this.flash(x, y + 0.25, z, 1.5, CLINK, 170);
+      puff(DUSTY, 9, 1.8);
+    } else if (kind === 'domates') {
+      this.chips.burst(x, y + 0.05, z, 0.12, 22, JUICE, 0, 2.6, 0, 0, 0.075);
+    } else if (kind === 'seker') {
+      this.particles.burst(x, y, z, {
+        kind: Sprite.Glow, count: 12, color: CLINK, to: TEA_GLOW, life: 0.55, size: 0.09, grow: -0.4, speed: 0.8, up: 2.3, gravity: 6, drag: 0.6, glow: 0.4, spread: 0.1,
+      });
+    } else if (kind === 'gul') {
+      this.chips.burst(x, y + 0.2, z, 0.1, 6, PETAL, 0, 1.1, 0, 0, 0.07);
+    } else if (kind === 'tas') {
+      this.rig.shake(0.55);
+      this.board.wave(nearestCell(this.board, x * 0.7, z * 0.7), 2.4, 4.5);
+      puff(DUSTY, 14, 2.6);
+      this.flash(x, y + 0.2, z, 1.8, CLINK, 200);
+    } else if (kind === 'alkis') {
+      this.particles.burst(x, y + 0.55, z, {
+        kind: Sprite.Spark, count: 5, color: CLINK, to: HILL, life: 0.45, size: 0.12, grow: -0.3, speed: 1.7, up: 1.4, gravity: 2.5, drag: 1.6, glow: 1, spread: 0.12,
+      });
+    }
   }
 
   private at(kind: number, cell: CellId, color: Color, alpha: number, y = 0.02, k = 0, extra = 0): void {
@@ -1185,7 +1269,7 @@ export class Table implements TableScene, Stage {
         m.push(Mark.Pool, x, FELT_Y + 0.012, z, 1.75, paintOf(i).light, on, 1, 1.75);
         m.push(Mark.Pool, x, FELT_Y + 0.013, z, 1.1, paintOf(i).light, on * 0.35, 1, 1.1);
       }
-      m.push(Mark.Pool, tea.x[i]!, FELT_Y + 0.014, tea.z[i]!, 1.25, TEA_GLOW, (tea.kindOf(i) === 'cay' ? 0.55 : 0.22) * tea.level[i]!, 1, 1.25);
+      m.push(Mark.Pool, tea.x[i]!, FELT_Y + 0.014, tea.z[i]!, 1.25, TEA_GLOW, tea.shine(i) * tea.level[i]!, 1, 1.25);
     }
 
     const hill = this.hillOwner === null ? HILL : paintOf(this.hillOwner).light;
@@ -1195,6 +1279,7 @@ export class Table implements TableScene, Stage {
       this.at(Mark.Last, this.lastMove.from, c, 0.8, 0.017);
       this.at(Mark.Last, this.lastMove.to, c, 1, 0.017);
     }
+    this.thrown.stains((x, z, size, alpha, seed) => m.push(Mark.Splat, x, FELT_Y + 0.02, z, size * 1.3, JUICY, alpha, seed, size));
     this.bombs.forEach(this.pushDanger);
     this.drawChecks(dt);
     this.actors.forEach(this.pushLanding);

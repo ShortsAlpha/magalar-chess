@@ -1,11 +1,11 @@
 // Development only: loads any table and fires every event with believable data. Not part of the build.
 import '@fontsource/alfa-slab-one/latin.css';
 import '@fontsource/alfa-slab-one/latin-ext.css';
-import { boardFor, cellToWorld, distance, legalMoves, MODES, neighbours, REALTIME, TILE_IDS } from '@shared';
+import { boardFor, cellToWorld, distance, legalMoves, MODES, neighbours, REALTIME, rookLines, TILE_IDS } from '@shared';
 import type { CellId, GameEvent, GameView, ModeId, Owner, Piece, PieceType, TileId } from '@shared';
 import { sampleView } from '@shared/fixtures';
 import { createScene } from './index';
-import type { Selection } from './index';
+import type { Drink, GestureKind, Selection } from './types';
 
 const stage = document.getElementById('stage')!;
 const panel = document.getElementById('panel')!;
@@ -132,6 +132,39 @@ const demo = {
       { e: 'move', piece: a.id, from, to, how: 'hop' }, ...next(),
     ]);
   },
+  /** King and rook of `seat` on their back rank, as far as they still stand there. */
+  castle(seat = 0, long = false) {
+    const king = of(seat, 'K')[0];
+    const rook = of(seat, 'R')[long ? 0 : 1];
+    if (!king || !rook) return;
+    const way = (rookLines(view.board, king.cell!).find((line) => line.includes(rook.cell!)) ?? []).slice(0, 2);
+    if (way.length < 2) return;
+    for (const c of rookLines(view.board, king.cell!).find((line) => line.includes(rook.cell!))!) {
+      if (c === rook.cell) break;
+      const p = on(c);
+      if (p) gone(p.id);
+    }
+    scene.load(structuredClone(view), me);
+    const [from, rookFrom] = [king.cell!, rook.cell!];
+    const [rookTo, to] = way as [CellId, CellId];
+    const live = MODES[view.config.mode].tempo === 'realtime';
+    const [startAt, arriveAt] = live ? [Date.now(), Date.now() + REALTIME.flightMs] : [null, null];
+    const settle = () => {
+      Object.assign(king, { cell: to, flight: null });
+      Object.assign(rook, { cell: rookTo, flight: null });
+    };
+    if (live) {
+      Object.assign(king, { cell: null, flight: { from, to, startAt, arriveAt, castle: 'king' } });
+      Object.assign(rook, { cell: null, flight: { from: rookFrom, to: rookTo, startAt, arriveAt, castle: 'rook' } });
+      setTimeout(() => {
+        settle();
+        send([{ e: 'land', piece: king.id, cell: to }, { e: 'land', piece: rook.id, cell: rookTo }]);
+      }, REALTIME.flightMs + 30);
+    } else settle();
+    send([{ e: 'castle', seat, king: king.id, from, to, rook: rook.id, rookFrom, rookTo, startAt, arriveAt }]);
+  },
+  castleLong() { demo.castle(0, true); },
+  breaking() { send([{ e: 'breaking', at: view.round + 1 }]); },
   /** Puts a rook, a knight and the king of `seat` in the open and gives check. */
   check(seat = 0) {
     const c = centre();
@@ -380,6 +413,14 @@ for (const id of Object.keys(MODES) as ModeId[]) {
 }
 panel.append(document.createElement('hr'));
 for (const [name, run] of Object.entries(demo)) button(name, () => (run as () => void)());
+for (const drink of ['cay', 'kahve', 'oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su'] as Drink[]) button(drink, () => scene.setDrinks?.({ 0: drink, 2: drink }));
+for (const kind of ['terlik', 'gul', 'domates', 'seker', 'nazarlik', 'ucak', 'tas', 'alkis', 'sapka'] as GestureKind[]) button(kind, () => scene.gesture?.(kind, 1, 0));
+let bites = 6;
+button('simit', () => scene.setSimit?.({ 0: bites = bites > 0 ? bites - 1 : 6 }));
+button('order', () => scene.serveOrder?.(0, 'gazoz'));
+button('order off', () => scene.serveOrder?.(0, null));
+button('sip', () => scene.sip?.(0));
+button('clink', () => scene.clink?.(0, 1));
 button('spread', spread);
 button('select', selectSome);
 button('unselect', () => scene.select(null));

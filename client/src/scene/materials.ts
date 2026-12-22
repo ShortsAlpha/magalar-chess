@@ -1,6 +1,7 @@
 import {
-  AddEquation, BackSide, BoxGeometry, Color, CustomBlending, DoubleSide, Mesh, MeshBasicMaterial, MeshPhysicalMaterial,
-  MeshStandardMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, Scene, ShaderMaterial,
+  AddEquation, BackSide, BoxGeometry, Color, CustomBlending, DoubleSide, Mesh, MeshBasicMaterial,
+  MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, Scene,
+  ShaderMaterial, Vector2,
 } from 'three';
 import type { Camera, IUniform, Texture, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { DARK } from './palette';
@@ -335,6 +336,146 @@ if (vStain.x > 0.5) {
   float edge = smoothstep(0.02, 0.0, abs(vIn.y - top));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.075, 0.032), stain * (0.22 + 0.5 * streak + 0.35 * edge));
 }`,
+  });
+}
+
+/** Small solid things whose colour, gloss and metal are in their vertices. `iTint` colours what is white. */
+export function propMaterial(uniforms: Uniforms): MeshStandardMaterial {
+  return patch(new MeshStandardMaterial({ vertexColors: true, roughness: 0.5, envMapIntensity: 1 }), uniforms, 'prop', {
+    vertexPars: 'attribute vec3 aGloss; attribute vec3 iTint; varying vec3 vGloss; varying vec3 vTint; varying vec3 vIn;   // rough, metal, grain',
+    vertex: 'vGloss = aGloss; vTint = iTint; vIn = position;',
+    pars: 'uniform sampler2D uSurface; varying vec3 vGloss; varying vec3 vTint; varying vec3 vIn;',
+    color: /* glsl */`
+vec2 around = vec2(atan(vIn.z, vIn.x) * 0.7, vIn.y * 1.6) + vIn.xz * 0.35;
+float mottle = texture2D(uSurface, around * 0.9).b;
+float dent = texture2D(uSurface, around * 1.25).g;
+diffuseColor.rgb *= vTint * mix(1.0, 0.62 + 0.76 * mottle, vGloss.z);
+diffuseColor.rgb *= mix(1.0, 0.78 + 0.4 * smoothstep(0.02, 0.5, dent), vGloss.z * vGloss.y);`,
+    emissive: 'totalEmissiveRadiance += diffuseColor.rgb * 0.13 * (1.0 - vGloss.y * 0.6);',
+    rough: 'roughnessFactor = clamp(vGloss.x + (mottle - 0.5) * 0.25 * vGloss.z, 0.05, 1.0); metalnessFactor = vGloss.y;',
+  });
+}
+
+export type Look = 'oralet' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
+const LOOKS: readonly Look[] = ['oralet', 'ayran', 'gazoz', 'salep', 'limonata', 'su'];
+const WALLS = 10;
+
+/** What a glass holds, seen from the side. One program for all drinks; `deep` and `bright` are its colours. */
+export function bodyMaterial(uniforms: Uniforms, deep: Color, bright: Color, dense: number, shine: number, look: Look): MeshStandardMaterial {
+  const own: Uniforms = {
+    ...uniforms, uDeep: { value: deep }, uBright: { value: bright }, uDense: { value: new Vector2(dense, shine) }, uLook: { value: LOOKS.indexOf(look) },
+  };
+  return patch(new MeshStandardMaterial({ roughness: 0.1, envMapIntensity: 1, transparent: true, depthWrite: false }), own, 'body', {
+    vertexPars: 'attribute vec4 iTea; varying vec4 vTea; varying vec3 vIn;   // level, seed, slope along x and z',
+    vertex: 'vTea = iTea; vIn = position;',
+    pars: 'uniform vec3 uDeep; uniform vec3 uBright; uniform vec2 uDense; uniform int uLook; uniform sampler2D uSurface; uniform float uTime; varying vec4 vTea; varying vec3 vIn;',
+    color: 'if (vIn.y > vTea.x + dot(vTea.zw, vIn.xz)) discard;',
+    // Needs the normal, which is known from here on.
+    emissive: /* glsl */`
+float through = saturate(dot(normalize(vViewPosition), normal));
+vec3 liquid = mix(uBright, uDeep, through * 0.8);
+float cloud = texture2D(uSurface, vec2(atan(vIn.z, vIn.x) * 0.3 + vTea.y, vIn.y * 0.35)).b;
+if (uLook == 4) liquid *= 0.86 + 0.3 * cloud;
+float dense = uDense.x;
+if (uLook == 2) {
+  // Bubbles rise in strings, small at the bottom and larger on their way.
+  float turnAt = atan(vIn.z, vIn.x) * 2.2282;   // 14 strings
+  float lane = floor(turnAt);
+  float lucky = fract(sin(lane * 12.9898 + vTea.y * 40.0) * 43758.5453);
+  float speed = 0.34 + 0.3 * lucky;
+  float up = vIn.y * 5.5 - uTime * speed * 5.5 + lucky * 9.0;
+  float which = floor(up);
+  float size = (0.10 + 0.16 * vIn.y) * (0.6 + 0.6 * fract(which * 0.37 + lucky));
+  vec2 at = vec2(fract(turnAt) - 0.5 + 0.22 * sin(which * 2.1 + uTime * 2.0), fract(up) - 0.5);
+  float d = length(at * vec2(0.62, 1.0));
+  float bubble = smoothstep(size, size * 0.62, d) - 0.72 * smoothstep(size * 0.7, size * 0.3, d - 0.02);
+  bubble *= step(0.24, lucky);
+  liquid = mix(liquid, vec3(1.0), bubble * 0.9);
+  dense = mix(dense, 0.95, bubble);
+}
+dense = mix(dense, 1.0, pow(1.0 - through, 3.0) * 0.5);
+diffuseColor = vec4(liquid * 0.5, dense);
+totalEmissiveRadiance += liquid * uDense.y * (0.55 + 0.4 * smoothstep(0.0, 0.5, vIn.y));`,
+  });
+}
+
+/** The surface of a drink from above, for any vessel. */
+export function topMaterial(uniforms: Uniforms, inside: Inside, look: Look): MeshStandardMaterial {
+  const walls = Array.from({ length: WALLS }, (_, i) => {
+    const [y, r] = inside[Math.min(i, inside.length - 1)]!;
+    return new Vector2(y, r);
+  });
+  const own: Uniforms = { ...uniforms, uWall: { value: walls }, uLook: { value: LOOKS.indexOf(look) } };
+  return patch(new MeshStandardMaterial({ roughness: 0.2, envMapIntensity: 1, transparent: true, depthWrite: false }), own, 'top', {
+    vertexPars: /* glsl */`attribute vec4 iFlow; attribute vec2 iBrew; uniform vec2 uWall[${WALLS}]; uniform int uLook;
+varying vec2 vBrew; varying vec2 vDisc;   // how full, seed
+float wallAt(float y) {
+  float r = uWall[${WALLS - 1}].y;
+  for (int i = ${WALLS - 1}; i > 0; i--) if (y < uWall[i].x) r = mix(uWall[i - 1].y, uWall[i].y, clamp((y - uWall[i - 1].x) / max(0.0001, uWall[i].x - uWall[i - 1].x), 0.0, 1.0));
+  return max(0.0, r - iFlow.w);
+}
+vec3 liquidAt(vec2 way) {
+  float slope = dot(iFlow.xy, way);
+  float r = 0.0;
+  float rim = uWall[${WALLS - 1}].x;
+  if (length(way) > 0.5) for (int i = 0; i < 44; i++) {
+    float y = iFlow.z + slope * r;
+    if (r >= wallAt(y) || y >= rim) break;
+    r += 0.0125;
+  }
+  if (abs(slope) < 0.002) r = min(r, length(way) * wallAt(iFlow.z));
+  return vec3(way.x * r, slope * r, way.y * r);
+}`,
+    normal: 'objectNormal = normalize(vec3(-iFlow.x, 1.0, -iFlow.y));',
+    vertex: `transformed = liquidAt(position.xz);
+vBrew = iBrew; vDisc = position.xz;`,
+    pars: 'uniform sampler2D uSurface; uniform float uTime; uniform int uLook; varying vec2 vBrew; varying vec2 vDisc;',
+    color: /* glsl */`
+float rim = length(vDisc);
+float seed = vBrew.y;
+float cloud = texture2D(uSurface, vDisc * 0.31 + seed).b;
+float froth = texture2D(uSurface, vDisc * 0.55 + seed * 3.0).b;
+float cells = texture2D(uSurface, vDisc * 1.5 + seed * 5.0).g;
+float small = texture2D(uSurface, vDisc * 3.1 + seed * 2.0).g;
+float ring = smoothstep(0.82, 0.97, rim);
+vec3 top = vec3(0.0);
+float see = 1.0;
+float dull = 0.2;
+if (uLook == 0) {
+  top = mix(vec3(0.86, 0.19, 0.010), vec3(1.0, 0.42, 0.05), ring * 0.8 + cloud * 0.15);
+} else if (uLook == 1) {
+  // Foam: large bubbles between many small ones, thicker in the middle.
+  float lump = smoothstep(0.40, 0.62, froth);
+  float big = mix(0.62, 1.0, smoothstep(0.02, 0.10, cells)) - 0.10 * smoothstep(0.38, 0.6, cells);
+  float fine = mix(0.74, 1.0, smoothstep(0.02, 0.16, small));
+  top = vec3(0.74, 0.725, 0.67) * mix(fine, big, lump) * (0.86 + 0.24 * froth);
+  top = mix(top, vec3(0.86, 0.85, 0.79), ring * 0.35);
+  dull = 0.72;
+} else if (uLook == 2) {
+  float pop = smoothstep(0.30, 0.42, small) - smoothstep(0.48, 0.62, small);
+  float edge = max(ring, smoothstep(0.55, 0.7, froth) * 0.6);
+  top = mix(vec3(0.62, 0.74, 0.50), vec3(0.98), clamp(pop * edge + ring * 0.3, 0.0, 1.0));
+  see = 0.42 + 0.5 * edge * pop + 0.2 * ring;
+  dull = 0.12;
+} else if (uLook == 3) {
+  // Cinnamon from a pinch of the fingers: dense in the middle, single grains further out.
+  float grains = smoothstep(0.56, 0.70, texture2D(uSurface, vDisc * 1.7 + seed * 7.0).a + (0.42 - rim) * 0.34);
+  float heap = smoothstep(0.62, 0.05, rim + (froth - 0.5) * 0.9) * 0.55;
+  top = mix(vec3(0.90, 0.83, 0.68) * (0.94 + 0.1 * cloud), vec3(0.31, 0.115, 0.032), clamp(max(grains * smoothstep(0.95, 0.5, rim), heap), 0.0, 1.0));
+  dull = 0.55;
+} else if (uLook == 4) {
+  float pulp = smoothstep(0.62, 0.72, froth);
+  top = mix(vec3(0.95, 0.72, 0.13), vec3(1.0, 0.90, 0.50), ring * 0.7 + pulp * 0.6);
+  see = 0.93;
+} else {
+  top = vec3(0.50, 0.72, 0.78);
+  see = 0.26 + 0.35 * ring;
+  dull = 0.04;
+}
+diffuseColor = vec4(top, see);`,
+    rough: 'roughnessFactor = dull;',
+    coat: 'float gloss = uLook == 5 ? 0.9 : uLook == 0 ? 0.14 : 0.35; material.specularColor *= gloss; material.specularColorBlended *= gloss; material.specularF90 *= gloss;',
+    emissive: 'totalEmissiveRadiance += top * (uLook == 0 ? 0.42 : uLook == 4 ? 0.25 : uLook == 2 ? 0.12 : 0.0);',
   });
 }
 

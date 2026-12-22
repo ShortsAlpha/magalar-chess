@@ -1,4 +1,4 @@
-import { COOP, HILL, REALTIME, SECRET } from './tuning';
+import { COLLAPSE, COOP, HILL, REALTIME, SECRET } from './tuning';
 import type { ModeId, ModeInfo, TeamMode, TileId, TileInfo } from './types';
 
 const TEAMS: TeamMode[] = ['ffa', '2v2', '3v3', '2v2v2'];
@@ -25,7 +25,7 @@ export const MODES: Record<ModeId, ModeInfo> = {
   cokus: {
     id: 'cokus', name: 'Çöküş', tagline: 'Tahta kenardan dökülüyor. Ortaya kaç.',
     how: [
-      'Çatlayan halka birkaç tur sonra düşer.',
+      `Kenar ${COLLAPSE.firstCrackRound}. turda çatlamaya başlar, çatlayan halka birkaç tur sonra düşer.`,
       'Düşen karede ne varsa gider, şah da dahil.',
       'Mat olan da elenir. Son kalan şah kazanır.',
     ],

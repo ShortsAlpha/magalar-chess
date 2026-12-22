@@ -1,0 +1,42 @@
+/* The chat: a slip of paper beside the table, or one that comes up from below. Used by the arcade and by Klasik. */
+.sohbet { display: flex; flex-direction: column; min-height: 0; padding: 10px 12px 12px; gap: 8px; pointer-events: auto; user-select: text; -webkit-user-select: text; font-size: 0.92rem; }
+.sohbet header { display: flex; align-items: center; gap: 10px; }
+.sohbet h2 { flex: 1; font-size: 1.05rem; color: #8f241b; }
+.sohbet .metin-dugme { min-height: 32px; font-size: 0.86rem; color: var(--murekkep); }
+.sohbet-kapat { width: 32px; height: 32px; display: grid; place-items: center; }
+.sohbet-kapat .ikon { width: 18px; height: 18px; }
+.sohbet-sira { padding: 6px 10px; border-radius: 6px; font-family: var(--tabela); font-size: 0.98rem; color: #fff8ea; background: var(--koltuk, var(--dem)); text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); animation: birak 0.24s var(--tak); }
+.sohbet-satirlar { flex: 1; min-height: 76px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 5px; line-height: 1.34; }
+.sohbet-satirlar > :first-child { margin-top: auto; }
+.sohbet-satirlar li { overflow-wrap: anywhere; }
+.sohbet-satirlar b { font-weight: 800; }
+.sohbet-satirlar small { font-size: 0.76rem; font-weight: 700; opacity: 0.75; }
+.sohbet-satirlar .bot { font-style: italic; opacity: 0.86; }
+.sohbet-bos { opacity: 0.75; }
+.sohbet-kimler { flex: 1; min-height: 76px; overflow-y: auto; }
+.sohbet-kimler li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; font-weight: 650; border-bottom: 1px solid rgb(90 60 30 / 0.18); }
+.sohbet-kimler .susuyor { opacity: 0.5; text-decoration: line-through; }
+.sohbet-hazir { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-inline: -12px; padding-inline: 12px; flex: none; }
+.sohbet-hazir::-webkit-scrollbar { display: none; }
+.sohbet-hazir button { flex: none; min-height: 34px; padding: 4px 10px; border-radius: 17px; font-size: 0.82rem; font-weight: 700; color: var(--murekkep); background: rgb(120 80 40 / 0.13); }
+.sohbet-hazir button:active { background: rgb(120 80 40 / 0.26); }
+.sohbet-not { font-size: 0.82rem; font-weight: 600; line-height: 1.3; color: #6b2a12; }
+.sohbet form { display: flex; gap: 7px; flex: none; }
+.sohbet input { flex: 1; min-width: 0; min-height: 44px; padding: 6px 10px; border: 1.5px solid rgb(90 60 30 / 0.45); border-radius: 7px; background: #fffdf6; color: var(--murekkep); font-size: 1rem; font-weight: 550; }
+.sohbet input:focus-visible { outline: 2.5px solid var(--dem); outline-offset: 0; box-shadow: none; }
+.sohbet-gonder { min-height: 44px; padding: 4px 11px; border-radius: 7px; font-weight: 750; font-size: 0.88rem; color: #fff6e8; background: var(--dem); }
+.sohbet-gonder:disabled { background: #a89a80; cursor: default; }
+.sohbet-kime { flex: none; min-height: 44px; padding: 4px 9px; border-radius: 7px; font-weight: 750; font-size: 0.82rem; color: var(--murekkep); background: rgb(120 80 40 / 0.16); }
+.sohbet-kime.dar { color: #fff; background: #0e4b3a; }
+
+.sohbet.alttan { position: fixed; z-index: 26; left: 0; right: 0; bottom: var(--klavye, 0px); max-height: min(380px, calc(var(--gorunen, 100dvh) * 0.64)); height: 380px; border-radius: 14px 14px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); animation: sohbet-gel 0.22s ease-out; }
+@keyframes sohbet-gel { from { transform: translateY(40%); opacity: 0; } }
+@media (min-width: 620px) { .sohbet.alttan { left: auto; right: 16px; width: 360px; } }
+
+.sohbet-dugme { position: relative; display: inline-grid; pointer-events: auto; }
+.sohbet-dugme > b { position: absolute; top: -5px; right: -5px; min-width: 22px; height: 22px; padding: 0 5px; display: grid; place-items: center; border-radius: 11px; font-size: 0.78rem; font-weight: 800; color: #fff; background: #c4261a; box-shadow: 0 1px 4px rgb(0 0 0 / 0.5); pointer-events: none; animation: sohbet-say 0.25s var(--tak); }
+@keyframes sohbet-say { from { transform: scale(0.3); } }
+
+/* What somebody has just said, at their name. */
+.soyledi { position: absolute; z-index: 9; max-width: 216px; width: max-content; padding: 6px 10px 7px; border-radius: 9px; border-left: 4px solid var(--renk); font-size: 0.86rem; font-weight: 650; line-height: 1.28; text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; animation: soyledi 6s both; }
+@keyframes soyledi { 0% { transform: translateY(8px) scale(0.86); opacity: 0; } 4%, 93% { transform: none; opacity: 1; } 100% { opacity: 0; } }

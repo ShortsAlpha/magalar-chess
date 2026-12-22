@@ -3,7 +3,10 @@ import { sound } from '../../audio';
 import { act, pending } from '../../net/store';
 import { Icon, PieceIcon, PIECE_NAMES, Symbol, TileArt } from '../art';
 import { Button, cx, fit, secondsLeft } from '../bits';
-import { MyDrink } from '../Drink';
+import { MyDrink, Simit } from '../Drink';
+import { SIMIT_BITES } from '../../scene/types';
+import { answerOffer, askSimit, lively, offer, orderedText, simitOf } from '../social';
+import { aim } from './aim';
 import { myDrink, pickDrink, sips, takeSip } from '../drinks';
 import { reading, stance, tileBlocked, turnTotal, using, useTile } from './control';
 import { Bubble } from './Bubble';
@@ -21,11 +24,14 @@ export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
       <div class="bardagim">
         <MyDrink
           kind={myDrink.value} sips={sips.value[me.seat]} onSip={takeSip} onPick={pickDrink}
+          treat={lively.value && v.seats.length > 1 && ((kind) => { aim.value = { what: 'order', kind }; })}
+          more={(close) => lively.value && <Button kind="ikincil" onClick={() => { askSimit(); close(); }}>Simit söyle</Button>}
           deadline={running ? deadline : null} total={turnTotal(v)} out={!me.alive} idle={now === 'planned' || now === 'coopDone' ? 'empty' : 'full'}
         >
           {seconds !== null && <b class={cx('saniye', seconds <= 5 && 'az')} aria-label={`${seconds} saniye kaldı`}>{seconds}</b>}
         </MyDrink>
-        <Bubble playerId={me.playerId} />
+        {simitOf(me.seat) !== null && <Simit left={simitOf(me.seat)!} of={SIMIT_BITES} />}
+        <Bubble playerId={me.playerId} seat={me.seat} />
       </div>
       {mode === 'istaka' ? <Hand v={v} me={me} /> : (
         <>
@@ -43,6 +49,21 @@ export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
           {(mode === 'gizli' || mode === 'caydanlik') && me.alive && <Ready done={now === 'planned' || (now === 'coopDone' && me.ready)} open={now === 'plan' || now === 'coop'} />}
         </>
       )}
+    </div>
+  );
+}
+
+/** Somebody has ordered for me. It lies over the far edge of the table and moves nothing; on my own turn it waits. */
+export function Offer({ v }: { v: GameView }) {
+  const o = offer.value;
+  if (!o) return null;
+  return (
+    <div class="kagit haber-sor ikram" role="status">
+      <span><b>{v.seats[o.from]?.name}</b> sana {orderedText(o.kind)} ısmarladı.</span>
+      <div class="dugmeler">
+        <Button onClick={() => answerOffer(true)}>Afiyetle</Button>
+        <Button kind="sade" onClick={() => answerOffer(false)}>Benimki dursun</Button>
+      </div>
     </div>
   );
 }

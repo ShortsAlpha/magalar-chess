@@ -1,7 +1,13 @@
-import { BOT_PACE, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type EmoteId, type RoomConfig } from '@shared';
+import {
+  BOT_PACE, DRINKS, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type DrinkKind, type EmoteId, type RoomConfig,
+  type TableGesture, type ThrownGesture,
+} from '@shared';
 
 export const MAX_MESSAGE = 2_000;
 const EMOTES: readonly EmoteId[] = ['cay', 'eyvah', 'helal', 'hadi', 'kahkaha', 'nazar'];
+
+const THROWN: readonly ThrownGesture[] = ['terlik', 'gul', 'domates', 'seker', 'nazarlik', 'ucak'];
+const FOR_ALL: readonly TableGesture[] = ['tas', 'alkis', 'sapka'];
 
 type Raw = Record<string, unknown>;
 const isRaw = (x: unknown): x is Raw => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -40,7 +46,18 @@ export function parseMessage(text: string): ClientMsg | null {
     case 'emote':
       return EMOTES.includes(m.id as EmoteId) ? { t: 'emote', id: m.id as EmoteId } : null;
     case 'drink':
-      return m.kind === 'cay' || m.kind === 'kahve' ? { t: 'drink', kind: m.kind } : null;
+      return DRINKS.includes(m.kind as DrinkKind) ? { t: 'drink', kind: m.kind as DrinkKind } : null;
+    case 'chat':
+      return typeof m.text === 'string' ? { t: 'chat', text: m.text, ...(m.team === true ? { team: true } : {}) } : null;
+    case 'order':
+      return isInt(m.to) && (m.kind === 'simit' || DRINKS.includes(m.kind as DrinkKind))
+        ? { t: 'order', to: m.to, kind: m.kind as DrinkKind | 'simit' } : null;
+    case 'answer':
+      return typeof m.yes === 'boolean' ? { t: 'answer', yes: m.yes } : null;
+    case 'throw':
+      return isInt(m.to) && THROWN.includes(m.kind as ThrownGesture) ? { t: 'throw', kind: m.kind as ThrownGesture, to: m.to } : null;
+    case 'gesture':
+      return FOR_ALL.includes(m.kind as TableGesture) ? { t: 'gesture', kind: m.kind as TableGesture } : null;
     case 'ping':
       return typeof m.c === 'number' ? { t: 'ping', c: m.c } : null;
     default:

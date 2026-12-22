@@ -5,6 +5,8 @@ export interface Selection {
   piece: CellId | null;
   moves: CellId[]; captures: CellId[]; picks: CellId[];
   plans: { from: CellId; to: CellId }[];
+  /** Castlings of the king in hand: `to` is among `moves` and wants a sign of its own, `rook` is the own rook that means the same. */
+  castles?: { to: CellId; rook: CellId }[];
 }
 
 export interface Beat { e: GameEvent['e']; cell?: CellId; strength: number }
@@ -13,6 +15,14 @@ export interface Insets { top: number; right: number; bottom: number; left: numb
 
 /** Somebody's last move, for "what did I miss?". */
 export interface Recalled { seat: Owner; from: CellId; to: CellId; captured: boolean }
+
+/** Everything that can stand at a place. */
+export type Drink = DrinkKind;
+/** Thrown at somebody: slipper, rose, tomato, sugar cube, evil eye bead, paper plane. For the whole table: okey tile, applause, hat. */
+export type ThrownKind = 'terlik' | 'gul' | 'domates' | 'seker' | 'nazarlik' | 'ucak';
+export type GestureKind = ThrownKind | 'tas' | 'alkis' | 'sapka';
+/** Bites in a whole simit. */
+export { SIMIT_BITES } from '@shared';
 
 export interface SceneStats { fps: number; drawCalls: number; triangles: number; quality: number; pixelRatio: number }
 
@@ -58,11 +68,22 @@ export interface TableScene {
 
   // Drinks. Optional, because the flat stand-in for UI work has none.
   /** Who drinks what; seats that are not named drink tea. */
-  setDrinks?(drinks: Partial<Record<Seat, DrinkKind>>): void;
+  setDrinks?(drinks: Partial<Record<Seat, Drink>>): void;
   /** A sip of 1.4 s; the glass or cup is back on its saucer after 1.3 s. */
   sip?(seat: Seat): void;
   /** At the end of a game: coffee cups go upside down onto their saucers. */
   turnCups?(seats: Seat[]): void;
+  /** What is left of each seat's simit, in bites; seats that are not named have none. 0 leaves the plate with its crumbs. */
+  setSimit?(left: Partial<Record<Seat, number>>): void;
+  /**
+   * A tray brings a drink to somebody and stays beside their own. It leaves with the glass when `setDrinks` gives them
+   * that drink, or with `null`.
+   */
+  serveOrder?(to: Seat, drink: Drink | null): void;
+  /** Two glasses meet above the frame of the board and return: 1.4 s, together after 0.65 s. Instead of two sips. */
+  clink?(a: Seat, b: Seat): void;
+  /** `to` only counts for what is thrown at somebody. Lands after about 0.9 s and goes away by itself. */
+  gesture?(kind: GestureKind, from: Seat, to: Seat | null): void;
   /** Tap on the player's own drink. Cells of the board win where both could be meant. */
   onDrinkTap?(cb: () => void): void;
 

@@ -1,6 +1,6 @@
 import { around, bishopLines, kingCells, knightCells, pawnCells, rookLines } from './board';
 import { MODES } from './modes';
-import type { Board, CellId, GameState, GameView, MoveProblem, Owner, Piece, Plan, Seat } from './types';
+import type { Board, Castling, CellId, GameState, GameView, MoveProblem, Owner, Piece, Plan, Seat } from './types';
 
 export function pieceAt(v: GameView, cell: CellId): Piece | undefined {
   return v.pieces.find((p) => p.cell === cell);
@@ -55,6 +55,8 @@ export function kingOf(v: GameView, seat: Owner): Piece | undefined {
 /** Moves by the piece's own rules, before asking what they mean for its king. A king is never a target. */
 function reach(t: Terrain, v: GameView, p: Piece, now: number): CellId[] {
   if (p.cell === null || p.owner === -1 || p.frozen > 0 || v.movedThisTurn.includes(p.id)) return [];
+  const plans = plansOf(v, p.owner).filter((x) => x.piece !== p.id);
+  if (plans.some((x) => x.rook?.piece === p.id)) return [];
   // A king in check may move even while it cools down.
   if (p.readyAt > now && !(p.type === 'K' && v.checks.some((x) => x.seat === p.owner))) return [];
 
@@ -75,7 +77,7 @@ function reach(t: Terrain, v: GameView, p: Piece, now: number): CellId[] {
   const claimed = v.pieces
     .filter((x) => x.flight && (p.type === 'K' || sameSide(v, x.owner, p.owner)))
     .map((x) => x.flight!.to);
-  for (const x of plansOf(v, p.owner)) if (x.piece !== p.id) claimed.push(x.to);
+  claimed.push(...targetsOf(plans));
   return claimed.length ? cells.filter((c) => !claimed.includes(c)) : cells;
 }
 
@@ -85,6 +87,9 @@ function plansOf(v: GameView | GameState, seat: Owner): Plan[] {
   if ('hidden' in v) return v.hidden.planned[seat]!;
   return v.plans.filter((x) => v.pieces.find((p) => p.id === x.piece)?.owner === seat);
 }
+
+/** Every cell these plans lead to, the rook of a castling included. */
+export const targetsOf = (plans: readonly Plan[]): CellId[] => plans.flatMap((x) => (x.rook ? [x.to, x.rook.to] : [x.to]));
 
 /** Whether a line runs from the king to this cell with nothing in between. */
 function sees({ board, shut, at }: Terrain, king: CellId, cell: CellId): boolean {
@@ -118,7 +123,61 @@ function between(board: Board, king: CellId, attacker: Piece): CellId[] {
 /** Legal moves, for callers that look at many pieces of one position. */
 export function movesOn(t: Terrain, v: GameView, p: Piece, now: number): CellId[] {
   const cells = reach(t, v, p, now);
-  return cells.length ? cells.filter(kingTest(t, v, p)) : cells;
+  const legal = cells.length ? cells.filter(kingTest(t, v, p)) : cells;
+  return p.type === 'K' && !p.moved ? [...legal, ...castlesOn(t, v, p, now).map((x) => x.to)] : legal;
+}
+
+/**
+ * The castlings this king can make now, as in ordinary chess: neither piece has moved, nothing stands between them, and
+ * the king is not in check, crosses no attacked cell and reaches none. The hexagon has no back rank to castle on.
+ */
+export function castlesOn(t: Terrain, v: GameView, king: Piece, now: number): Castling[] {
+  const { board, shut, at } = t;
+  const home = king.cell;
+  const fresh = (p: Piece) =>
+    !p.moved && p.cell === p.home && p.frozen === 0 && p.readyAt <= now && !v.movedThisTurn.includes(p.id);
+  if (king.type !== 'K' || king.owner < 0 || home === null || board.kind === 'hex' || !fresh(king)) return [];
+  const rooks = v.pieces.filter((p) => p.type === 'R' && p.owner === king.owner && fresh(p));
+  if (!rooks.length || attackersOn(t, v, home, king.owner).length) return [];
+
+  const plans = plansOf(v, king.owner).filter((x) => x.piece !== king.id);
+  const claimed = [...v.pieces.flatMap((p) => (p.flight ? [p.flight.to] : [])), ...targetsOf(plans)];
+  const { t: later } = withPlans(t, v, plans, king);
+  const safe = (cell: CellId, men: [CellId, Piece | undefined][]) => {
+    const before = men.map(([c]) => [c, later.at[c]] as const);
+    for (const [c, p] of men) later.at[c] = p;
+    const ok = attackersOn(later, v, cell, king.owner).length === 0;
+    for (const [c, p] of before) later.at[c] = p;
+    return ok;
+  };
+  return rooks.flatMap((rook): Castling[] => {
+    if (plans.some((x) => x.piece === rook.id)) return [];
+    const line = rookLines(board, home).find((l) => l.includes(rook.cell!));
+    const gap = line?.slice(0, line.indexOf(rook.cell!)) ?? [];
+    const [over, to] = gap;
+    if (over === undefined || to === undefined || gap.some((c) => shut[c] || at[c]) || claimed.includes(over) || claimed.includes(to)) return [];
+    if (!safe(over, [[home, undefined]]) || !safe(to, [[home, undefined], [rook.cell!, undefined], [over, rook], [to, king]])) return [];
+    return [{ king: king.id, to, rook: rook.id, rookFrom: rook.cell!, rookTo: over }];
+  });
+}
+
+/** For the player's hand: which castling is meant by moving the king to this cell, the castling cell or that of the rook. */
+export function castlingAt(v: GameView, kingId: number, cell: CellId, now: number): Castling | null {
+  return castlings(v, kingId, now).find((x) => x.to === cell || x.rookFrom === cell) ?? null;
+}
+export function castlings(v: GameView, kingId: number, now: number): Castling[] {
+  const king = v.pieces.find((p) => p.id === kingId);
+  return king?.type === 'K' && !king.moved ? castlesOn(terrainOf(v), v, king, now) : [];
+}
+
+/** The board once these plans are carried out, and where the king is then. */
+function withPlans(now: Terrain, v: GameView, plans: readonly Plan[], king: Piece): { t: Terrain; home: CellId } {
+  if (!plans.length) return { t: now, home: king.cell! };
+  const t = { ...now, at: [...now.at] };
+  const moving = plans.flatMap((x) => (x.rook ? [x, x.rook] : [x])).map((x) => ({ to: x.to, piece: v.pieces.find((y) => y.id === x.piece)! }));
+  for (const m of moving) t.at[m.piece.cell!] = undefined;
+  for (const m of moving) t.at[m.to] = m.piece;
+  return { t, home: moving.find((m) => m.piece === king)?.to ?? king.cell! };
 }
 
 /**
@@ -131,18 +190,7 @@ function kingTest(now: Terrain, v: GameView, p: Piece): (to: CellId) => boolean 
   const king = p.owner >= 0 && tempo !== 'coop' ? kingOf(v, p.owner) : undefined;
   if (!king || king.cell === null || (tempo === 'realtime' && p !== king)) return () => true;
 
-  let t = now;
-  let home = king.cell;
-  const others = plansOf(v, p.owner).filter((x) => x.piece !== p.id);
-  if (others.length) {
-    t = { ...now, at: [...now.at] };
-    const moving = others.map((x) => ({ to: x.to, piece: v.pieces.find((y) => y.id === x.piece)! }));
-    for (const m of moving) t.at[m.piece.cell!] = undefined;
-    for (const m of moving) {
-      t.at[m.to] = m.piece;
-      if (m.piece === king) home = m.to;
-    }
-  }
+  const { t, home } = withPlans(now, v, plansOf(v, p.owner).filter((x) => x.piece !== p.id), king);
   const attackers = attackersOn(t, v, home, p.owner);
   const safeNow = attackers.length === 0;
   // A piece must take the attacker or stand in its way. Two at once only where their lines meet.

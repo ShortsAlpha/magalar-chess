@@ -67,6 +67,8 @@ export const Mark = {
   Threat: 18,
   /** A ring around the king that burns down with `k`. */
   Fuse: 19,
+  /** A squashed tomato; `k` is its seed, `extra` its size. */
+  Splat: 20,
 } as const;
 
 /** Marks take the shape of their cell from a texture with two texels per edge, one row per cell. */
@@ -180,6 +182,25 @@ void main() {
     a = fill(d + 0.03) * (0.12 + 0.30 * stripes) + band(d, -0.04, 0.02) * 0.6;
   } else if (kind == 16) {
     a = smoothstep(1.0, 0.45, r / vK.z);
+  } else if (kind == 20) {
+    // Blobs and thrown drops, wet in the middle, with seeds.
+    float lobes = 0.60 + 0.16 * sin(an * 5.0 + k * 40.0) + 0.10 * sin(an * 9.0 + k * 90.0) + 0.24 * texture2D(uSurface, vec2(an * 0.32 + k, k * 3.0)).b;
+    float edge = r / vK.z / lobes;
+    float drops = 0.0;
+    for (int i = 0; i < 9; i++) {
+      float a1 = float(i) * 2.4 + k * 30.0;
+      float far = vK.z * (0.86 + 0.34 * fract(float(i) * 0.618 + k));
+      drops = max(drops, fill(length(p - vec2(cos(a1), sin(a1)) * far) - vK.z * (0.035 + 0.05 * fract(float(i) * 0.377 + k * 2.0))));
+    }
+    float wet = smoothstep(1.0, 0.9, edge);
+    a = max(wet, drops);
+    vec2 sp = p / vK.z * 6.0;
+    vec2 sc = floor(sp);
+    vec2 so = vec2(fract(sin(dot(sc, vec2(12.9, 78.2)) + k * 9.0) * 43758.5), fract(sin(dot(sc, vec2(39.3, 11.1)) + k * 7.0) * 24634.6)) * 0.6 + 0.2;
+    float seed = smoothstep(0.16, 0.09, length((fract(sp) - so) * vec2(1.0, 1.7))) * wet * smoothstep(0.95, 0.6, edge);
+    col = mix(col * (0.55 + 0.75 * smoothstep(1.0, 0.2, edge)), vec3(0.95, 0.66, 0.20), seed * 0.85);
+    col += vec3(0.35, 0.22, 0.16) * smoothstep(0.24, 0.0, length(p / vK.z - vec2(-0.22, -0.24))) * wet;
+    lay(col, a);
   } else if (kind == 17) {
     float c = cos(k), s = sin(k);
     vec2 q = vec2(c * p.x + s * p.y, c * p.y - s * p.x);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ablative, accusative, genitive, locative, teaLine } from './ek';
+import { ablative, accusative, dative, genitive, locative, teaLine } from './ek';
 
 describe('ablative', () => {
   it.each([
@@ -17,6 +17,12 @@ describe('ablative', () => {
 it('locative', () => {
   expect(locative('Umut')).toBe("Umut'ta");
   expect(locative('Oyuncu 2')).toBe("Oyuncu 2'de");
+});
+
+it('dative', () => {
+  expect(['Ali', 'Umut', 'Ege', 'Ada', 'Deniz', 'Gül', 'Oyuncu 2', 'Oyuncu 6', 'Oyuncu 3'].map(dative)).toEqual([
+    "Ali'ye", "Umut'a", "Ege'ye", "Ada'ya", "Deniz'e", "Gül'e", "Oyuncu 2'ye", "Oyuncu 6'ya", "Oyuncu 3'e",
+  ]);
 });
 
 it('genitive', () => {

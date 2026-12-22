@@ -159,6 +159,7 @@ const ICONS = {
   geri: 'M10 6 4 12l6 6M4 12h16',
   ev: 'M3 9h18M6 9v10M18 9v10M9 13h6v6H9Z',
   liste: 'M9 6h11M9 12h11M9 18h11M4.5 6h.5m-.5 6h.5m-.5 6h.5',
+  yaz: 'M4 5h16v11h-8l-4.5 4v-4H4ZM8 9h8M8 12.5h5',
   kopuk: 'M4 9c5-4.5 11-4.5 16 0M7 12.5c3-2.7 7-2.7 10 0M12 17v.5M4 20 20 4',
 } as const;
 export type IconName = keyof typeof ICONS;
@@ -209,6 +210,57 @@ export const EMOTES: { id: EmoteId; text: string }[] = [
   { id: 'hadi', text: 'Hadi ama' }, { id: 'kahkaha', text: 'Kah kah' }, { id: 'nazar', text: 'Nazar değmesin' },
 ];
 export const EmoteArt = ({ id }: { id: EmoteId }) => <Svg box={48} class="amblem">{EMOTE_ART[id]}</Svg>;
+
+// ---- things to throw, and gestures for everyone ----
+
+export type GestureId = 'terlik' | 'gul' | 'domates' | 'seker' | 'nazarlik' | 'ucak' | 'tas' | 'alkis' | 'sapka';
+const GESTURE_ART: Record<GestureId, ComponentChildren> = {
+  terlik: <>
+    <path d="M30 4c7 0 10 6 9 14-1 7-5 9-7 14-2 6-4 12-12 12S9 36 11 29c2-6 6-8 8-14s4-11 11-11Z" fill="#8a4a24" stroke={BLACK} stroke-width="2.2" />
+    <path d="M17 17c7-3 16 0 22 5l-3 6c-6-5-14-7-21-5Z" fill="#c98a1f" stroke={BLACK} stroke-width="2" stroke-linejoin="round" />
+  </>,
+  gul: <>
+    {line('M24 24c1 8 0 14-3 21', GREEN, 3)}<path d="M23 35c-6-6-11-4-12-2 3 4 8 5 12 2Zm1-5c5-5 10-3 11-1-3 4-8 4-11 1Z" fill={GREEN} />
+    <path d="M24 3c6 0 12 4 12 11s-5 13-12 13-12-6-12-13S18 3 24 3Z" fill="#c4202f" stroke={BLACK} stroke-width="2" />
+    {line('M24 20c-5 0-7-4-6-8 5-1 9 1 9 4s-3 4-5 2', '#ffb9bd', 2)}
+  </>,
+  domates: <>
+    <path d="M24 12c12-4 20 3 20 14S35 44 24 44 4 37 4 26s8-18 20-14Z" fill="#d8321f" stroke={BLACK} stroke-width="2.2" />
+    <path d="m24 12-8-5 1 6-7 1 7 4-1 5 8-6 8 6-1-5 7-4-7-1 1-6Z" fill="#2c8a3c" stroke={BLACK} stroke-width="1.6" stroke-linejoin="round" />{line('M10 26c0-3 1-5 3-7', '#ffb4a4', 2.4)}
+  </>,
+  seker: <>
+    <path d="m24 6 17 8v19L24 42 7 33V14Z" fill="#fffdf6" stroke={BLACK} stroke-width="2.2" stroke-linejoin="round" />
+    {line('M7 14l17 8 17-8M24 22v20', '#b9ab8d', 2)}{line('M13 22v1m4 6v1m-5 2v1m18-9v1m5 1v1m-4 6v1', '#d6c9ab', 2)}
+  </>,
+  nazarlik: <>
+    {line('M24 2v7', '#8a6a3c', 2.4)}<circle cx="24" cy="26" r="18" fill="#123f9c" stroke={BLACK} stroke-width="1.6" /><circle cx="24" cy="26" r="12" fill="#fdfdfd" />
+    <circle cx="24" cy="26" r="8" fill="#58b4ea" /><circle cx="24" cy="26" r="4.2" fill="#0c1022" />
+  </>,
+  ucak: <>
+    <path d="M3 24 45 5 33 42 21 31Z" fill="#fffdf6" stroke={BLACK} stroke-width="2.2" stroke-linejoin="round" />
+    <path d="M45 5 21 31l-2 12 7-7" fill="#e3d8bd" stroke={BLACK} stroke-width="2" stroke-linejoin="round" />
+  </>,
+  tas: <>
+    <rect x="13" y="4" width="24" height="31" rx="4" fill="#fffaf0" stroke={BLACK} stroke-width="2.2" transform="rotate(12 25 20)" /><circle cx="26" cy="15" r="5" fill={RED} />
+    {line('M8 40h32M5 33l5 3M43 33l-5 3M24 41v5M13 43l-2 3M35 43l2 3', BLACK, 2.6)}
+  </>,
+  alkis: <>
+    <path d="M8 27 19 13c2-3 6 0 4 3l-5 7 11-13c3-3 6 0 4 3l-8 10 9-9c3-2 6 1 4 4l-9 11 6-5c3-2 5 1 3 4L27 40c-5 5-12 6-17 1s-6-9-2-14Z" fill="#f0b429" stroke={BLACK} stroke-width="2.2" stroke-linejoin="round" />
+    {line('M9 10l3 4M18 4l1 5M4 19l4 1', RED, 2.6)}
+  </>,
+  sapka: <>
+    <path d="M13 28C13 14 16 9 24 9s11 5 11 19Z" fill="#4b3a2b" stroke={BLACK} stroke-width="2.2" /><path d="M13 23h22v6H13Z" fill={RED} />
+    <path d="M3 31c4-4 9-3 21-3s17-1 21 3c-3 5-11 7-21 7S6 36 3 31Z" fill="#5b4735" stroke={BLACK} stroke-width="2.2" stroke-linejoin="round" />
+  </>,
+};
+export const GestureArt = ({ id }: { id: GestureId }) => <Svg box={48} class="amblem">{GESTURE_ART[id]}</Svg>;
+/** Thrown at somebody. */
+export const THROWN: { id: GestureId; text: string }[] = [
+  { id: 'terlik', text: 'Terlik' }, { id: 'gul', text: 'Gül' }, { id: 'domates', text: 'Domates' },
+  { id: 'seker', text: 'Şeker' }, { id: 'nazarlik', text: 'Boncuk' }, { id: 'ucak', text: 'Uçak' },
+];
+/** For the whole table. */
+export const FOR_ALL: { id: GestureId; text: string }[] = [{ id: 'tas', text: 'Taş vur' }, { id: 'alkis', text: 'Alkışla' }, { id: 'sapka', text: 'Şapka çıkar' }];
 
 // ---- tally marks: four strokes and a slash ----
 

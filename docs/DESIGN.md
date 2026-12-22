@@ -88,7 +88,7 @@ So every seat on a board is equivalent by rotation, and nobody sits next to an e
 ### All boards
 
 - Pawns promote to a queen automatically when they pass the middle of the board (arm boards: as soon as they leave the own half, on the cross that is the 8th rank; square: the last row; hex: one row past the centre row along their forward axis).
-- No castling, no en passant.
+- Castling as in section 12, no en passant.
 
 ### Check and mate
 
@@ -112,7 +112,8 @@ So every seat on a board is equivalent by rotation, and nobody sits next to an e
 - Placement: later elimination is better, then points.
 - **Teams** (`ffa`, `2v2`, `3v3`, `2v2v2`): teammates cannot capture each other and share placement; a team is out when all its kings are gone. Teammates sit alternately around the table.
 - **Bots** can fill any seat. A seat whose human misses 2 turns in a row, or is disconnected for 30 s, is played by a bot (`auto: true`) until that human acts again. How fast bots play is in section 11.
-- **Sudden death** (all modes except Taht and Çaydanlık): if the game drags on, the board starts to collapse ring by ring (see Çöküş). It starts at round 32 / 30 / 22 / 16 / 14 for 2 / 3 / 4 / 5 / 6 seats (turn; Istaka, whose turns take longer, 22 / 20 / 15 / 10 / 9), round 45 (secret) or 8 min (realtime), and a ring falls every 2 rounds (12 s). The rings ≤ 1 never fall; 8 rounds (or 60 s) after only they remain the game ends on points. Every game therefore terminates.
+- **Sudden death** (all modes except Çöküş, Taht and Çaydanlık) is the end game, not a round counter. The board starts to collapse ring by ring (see Çöküş) once the game is late: only two sides are left of more, or less than a third of all starting men, but not before round 42 / 39 / 29 / 21 / 18 for 2 / 3 / 4 / 5 / 6 seats (Istaka, whose turns take longer: 32 / 33 / 20 / 16 / 14; Gizli Hamle: 58; Şimşek: 10 min). In any case it starts at round 64 / 60 / 44 / 32 / 28 (Istaka 48 / 46 / 30 / 24 / 21, Gizli Hamle 90, Şimşek 16 min), so every game ends. A ring falls every 2 rounds (Şimşek 12 s; Istaka with 4 or more every round, so that it comes late and is then dramatic). The rings ≤ 1 never fall; 8 rounds (or 60 s) after only they remain the game ends on points.
+- **The announcement:** one round (Şimşek 15 s) before the first crack, also in Çöküş, everyone gets the event `breaking`: "Tahta çatlamaya başlıyor". Until then `rim` in the view says how far away it is: `late` ("geç oyunda"), or `set` with the round or time.
 
 ## 5. Modes
 
@@ -132,7 +133,7 @@ The board follows from the number of players (section 3). Meydan needs at least 
 
 **Şimşek.** Any time, any piece. A move launches the piece: it leaves its cell at once, is in the air for 650 ms and cannot be captured, then lands and captures whatever enemy is there at that moment (so the target can dodge). Path is checked at launch only. A seat cannot target a cell already targeted by its own team's flying piece. Two enemies landing on one cell: the later landing captures the earlier. After landing the piece cools down for 5 s. 300 ms minimum between launches of one seat.
 
-**Çöküş.** The outermost ring cracks (warning) at the start of round 4 and falls at the start of round 9; after that the next ring cracks as soon as one falls and falls 4 rounds later (10 with 2 seats, whose board has only four rings; 3 with 6). Everything on a falling cell is lost, kings included. No points for falls.
+**Çöküş.** The outermost ring cracks (warning) at the start of round 8 and falls at the start of round 14, so that kings can get out from behind their men; after that the next ring cracks as soon as one falls and falls 4 rounds later (10 with 2 seats, whose board has only four rings; 3 with 6). Everything on a falling cell is lost, kings included. No points for falls.
 
 **Istaka.** Start with 1 tile, draw 1 at the start of every second own turn, hold at most 4. At most one tile per turn, before the move. Opponents see how many tiles you hold, not which.
 
@@ -224,7 +225,8 @@ export interface GameView {
   movedThisTurn: number[];                             // Çift Hamle: may not move again
   hand: HandTile[];                                    // own tiles only
   plans: Plan[];                                       // own plans only
-  recent: RecentMove[];                                // the last 12 moves of the players: { n, seat, piece, type, from, to, took, round }
+  recent: RecentMove[];                                // the last 12 moves of the players: { n, seat, piece, type, from, to, took, round, castle? }
+  rim: { state: 'late' | 'set' | 'breaking'; at: number | null } | null;  // when the board begins to break up; null in Taht and Çaydanlık
   wave: number; waves: number; potHp: number; potMaxHp: number;
   startedAt: number; endsAt: number | null;
   result: GameResult | null;
@@ -261,7 +263,9 @@ export type GameEvent =
   | { e: 'mate'; seat: Seat; king: number; by: Seat | null }        // the king topples in place; `eliminate` follows (Taht: `spawn` instead)
   | { e: 'eliminate'; seat: Seat; by: Seat | null }
   | { e: 'petrify'; pieces: number[] }
+  | { e: 'breaking'; at: number }                      // a round (15 s) before the first crack
   | { e: 'crack'; cells: CellId[] }
+  | { e: 'castle'; seat; king; from; to; rook; rookFrom; rookTo; startAt; arriveAt }  // times only in realtime, then two `land` follow; in Gizli Hamle part of `reveal`
   | { e: 'collapse'; cells: CellId[]; pieces: number[] }
   | { e: 'draw'; seat: Seat }
   | { e: 'tile'; seat: Seat; tile: TileId; cells: CellId[] }
@@ -493,6 +497,10 @@ Next to tea and Turkish coffee: oralet (orange, steaming), ayran with foam, gazo
 - **Tokuştur:** two people who sip within two seconds of each other clink glasses.
 - **Simit:** a plate beside the glass, one bite per sip until it is gone.
 - **Hesap:** on the result screen a small bill: who drank what and who ordered for whom, tonight at this table. It is a joke, the tea debt in the notebook is not touched.
+
+### On the wire
+
+The shapes are in `shared/social.ts`; the classic room speaks only `chat`. The server keeps the last 50 lines, sends them after connecting, and writes talk to storage at most every 5 s. Orders, simit, sips and the bill are saved only together with the room. A glass on the bill is six sips. A bot takes what it is offered after a moment. The bots' lines are in `shared/banter.ts`; who speaks when is decided in `worker/talkers.ts`.
 
 ### More gestures
 

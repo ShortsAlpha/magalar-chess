@@ -2,13 +2,16 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   applyAction, boardFor, createGame, deflateView, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, finishNow,
   humansOut, MODES, nextWakeAt, Pacer, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  type Action, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
+  type Action, type ChatLine, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
   type RoomView, type Seat, type ServerMsg,
 } from '@shared';
+import { Chat, tidy } from './chat';
 import { hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
 import type { GameReport } from './lobby';
 import { MAX_MESSAGE, parseMessage } from './messages';
+import { billOf, emptyTab, extrasOf, Rounds, type Outcome, type Tab } from './rounds';
 import { reviveConfig, reviveGame, saveGame, type SavedGame } from './saved';
+import { Talkers, type Remark } from './talkers';
 
 const SECOND = 1_000;
 /** A reload should cost nobody the host role, a longer absence should not hold up a running game. */
@@ -33,7 +36,9 @@ const BOT_NAMES = ['Çırak', 'Kalfa', 'Usta', 'Ocakçı', 'Garson', 'Dayı'];
 const BURST = 40;
 const PER_SECOND = 15;
 const EMOTE_GAP_MS = 500;
-const SIP_GAP_MS = 3 * SECOND;
+/** A bot speaks once people have seen what it is about, and looks at a tray before it takes the glass. */
+const REMARK_MS = 1_600;
+const BOT_TAKES_MS = 2_500;
 
 interface SeatPlan { playerId: string | null; bot: boolean; team: number }
 /** Someone at the table, seated or watching. `offAt` is when their last connection went away. */
@@ -52,6 +57,7 @@ interface RoomState {
   report: GameReport | null;
   /** What people asked to drink, by player; tea for everyone else. */
   drinks?: Record<string, DrinkKind>;
+  tab?: Tab;
 }
 interface Conn { tokens: number; at: number; heard: number; emoteAt: number }
 
@@ -69,12 +75,15 @@ export class Room extends DurableObject<Env> {
   private toldLobby = '';
   /** Realtime: when each human last did something in the game. */
   private readonly actedAt = new Map<string, number>();
-  private readonly sippedAt = new Map<string, number>();
+  private readonly rounds = new Rounds();
+  private readonly talkers = new Talkers();
+  private readonly chat: Chat;
   private readonly scale: number;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.scale = Number(env.WAIT_SCALE ?? 1);
+    this.chat = new Chat(ctx.storage.kv);
     this.room = ctx.storage.kv.get<RoomState>('room') ?? null;
     if (!this.room) return;
     this.room.config = reviveConfig(this.room.config);
@@ -163,6 +172,7 @@ export class Room extends DurableObject<Env> {
         t: 'game', seq: room.seq, now, events: [], view: deflateView(viewFor(this.game, seat)), full: true,
       });
     }
+    this.say(server, { t: 'chat', lines: this.chat.heardBy((line) => this.mayHear(id, line)), fresh: false });
     this.changed();
     if (events.length || paused) this.publish(events, now, paused);
     this.run();
@@ -259,10 +269,21 @@ export class Room extends DurableObject<Env> {
         return this.changed();
       case 'sip': {
         const seat = this.seatOf(id);
-        if (seat === null || now - (this.sippedAt.get(id) ?? 0) < SIP_GAP_MS) return;
-        this.sippedAt.set(id, now);
-        return this.sayAll({ t: 'sip', seat });
+        const done = seat === null ? null : this.rounds.sip(this.tab, id, seat, this.drinkOf(id), now);
+        if (seat === null || !done) return;
+        this.sayAll({ t: 'sip', seat });
+        for (const news of done.news ?? []) this.sayAll(news);
+        // Not worth a write: the next one takes it along.
+        if (done.changed) this.sayAll({ t: 'room', room: this.view() });
+        return;
       }
+      case 'chat':
+        return this.speak(ws, id, msg.text, msg.team === true, now);
+      case 'order':
+      case 'answer':
+      case 'throw':
+      case 'gesture':
+        return this.serve(ws, id, msg, now);
       case 'act':
         return this.act(ws, id, msg.id, msg.action, now);
       case 'finish':
@@ -386,6 +407,10 @@ export class Room extends DurableObject<Env> {
     }, now);
     room.status = 'playing';
     room.gameId = crypto.randomUUID();
+    room.tab = emptyTab();
+    this.talkers.begin(now);
+    this.chat.clear();
+    this.sayAll({ t: 'chat', lines: [], fresh: false });
     this.bots.reset();
     this.actedAt.clear();
     for (const p of room.people) this.actedAt.set(p.id, now);
@@ -424,6 +449,81 @@ export class Room extends DurableObject<Env> {
     this.run();
   }
 
+  // ---- talk, drinks and gestures: section 12 of the design, never part of the game ----
+
+  private get tab(): Tab {
+    return (this.room!.tab ??= emptyTab());
+  }
+
+  /** Who sits where, for everything that belongs to a person and not to a place. */
+  private get persons(): (string | null)[] {
+    return this.room!.seats.map((s, seat) => s.playerId ?? (s.bot ? `bot-${seat}` : null));
+  }
+
+  private drinkOf(who: string | null): DrinkKind {
+    return (who !== null && this.room!.drinks?.[who]) || 'cay';
+  }
+
+  private mayHear(id: string, line: ChatLine): boolean {
+    if (line.scope !== 'team' || line.by === id) return true;
+    const seat = this.seatOf(id);
+    return seat !== null && line.seat !== null && this.room!.seats[seat]!.team === this.room!.seats[line.seat]?.team;
+  }
+
+  private speak(ws: WebSocket, id: string, raw: string, team: boolean, now: number): void {
+    const text = tidy(raw);
+    if (!text) return;
+    if (!this.chat.allow(id, now)) return this.refuse(ws, 'Biraz soluklan, sonra yazarsın.');
+    const { teams, mode } = this.room!.config;
+    const seat = this.seatOf(id);
+    const scope = team && seat !== null && teams !== 'ffa' && MODES[mode].tempo !== 'coop' ? 'team' : 'all';
+    this.tellChat(this.chat.add({ at: now, by: id, name: nameOf(this.env, id), seat, bot: false, scope, text }));
+  }
+
+  private tellChat(line: ChatLine): void {
+    for (const ws of this.sockets()) {
+      if (this.mayHear(ws.deserializeAttachment() as string, line)) this.say(ws, { t: 'chat', lines: [line], fresh: true });
+    }
+  }
+
+  private remark(remark: Remark | null): void {
+    if (!remark) return;
+    const { seat, text } = remark;
+    const { gameId } = this.room!;
+    setTimeout(() => {
+      const plan = this.room?.seats[seat];
+      if (!plan?.bot || this.room!.gameId !== gameId) return;
+      this.tellChat(this.chat.add({ at: Date.now(), by: `bot-${seat}`, name: this.seatName(plan, seat)!, seat, bot: true, scope: 'all', text }));
+    }, REMARK_MS);
+  }
+
+  private serve(ws: WebSocket, id: string, msg: Extract<ClientMsg, { t: 'order' | 'answer' | 'throw' | 'gesture' }>, now: number): void {
+    const seat = this.seatOf(id);
+    if (seat === null) return this.refuse(ws, 'Bunun için masada oturman gerek.');
+    if (msg.t === 'answer') return this.answer(id, msg.yes);
+    const { persons } = this;
+    const game = this.playing ? this.game : null;
+    const done: Outcome = msg.t === 'order'
+      ? this.rounds.order(this.tab, persons, seat, msg.to, msg.kind, now)
+      : this.rounds.gesture(game, persons, seat, msg.t === 'throw' ? msg.to : null, msg.kind, now);
+    if (done.error) return this.refuse(ws, done.error);
+    if (done.changed) this.changed();
+    for (const news of done.news ?? []) this.sayAll(news);
+    if (msg.t !== 'order' || !this.room!.seats[msg.to]!.bot) return;
+    const bot = persons[msg.to]!;
+    this.remark(this.talkers.thanks(game, msg.to, nameOf(this.env, id), now));
+    if (msg.kind !== 'simit') setTimeout(() => { if (this.room) this.answer(bot, true); }, BOT_TAKES_MS);
+  }
+
+  private answer(who: string, yes: boolean): void {
+    const { tab } = this;
+    const { drink, changed } = this.rounds.answer(tab, who, yes);
+    if (drink) this.room!.drinks = { ...this.room!.drinks, [who]: drink };
+    // Nobody hears a bot sip, so its glass goes on the bill when it takes it.
+    if (drink && who.startsWith('bot-')) tab.sips[who] = { ...tab.sips[who], [drink]: (tab.sips[who]?.[drink] ?? 0) + 6 };
+    if (changed) this.changed();
+  }
+
   // ---- the game loop ----
 
   /** Brings everything up to date and arranges to be called again when the next thing is due. */
@@ -455,8 +555,10 @@ export class Room extends DurableObject<Env> {
         if (!done.ok) continue;
         const quiet = !done.events.length && game.seats.map((s) => s.ready).join() === readyBefore;
         this.publish(done.events, now, false, quiet ? (game.seats[seat]!.playerId ?? '') : undefined);
-      } else return;
+      } else break;
     }
+    const waiting = this.playing && this.pausedAt === null ? this.talkers.waitingAt(this.game!) : null;
+    if (waiting !== null && waiting <= now) this.remark(this.talkers.waiting(this.game!, now));
   }
 
   /** Sends the state after a step to everyone, each with their own view; `only` limits it to one player. */
@@ -477,6 +579,7 @@ export class Room extends DurableObject<Env> {
       }
       send(ws, text);
     }
+    if (events.length) this.remark(this.talkers.about(game, events, now));
     if (game.phase === 'over') this.finish(now);
     else if (game.config.mode !== 'simsek' && game.config.mode !== 'taht') this.save(now);
     else if (now - this.savedAt >= REALTIME_SAVE_MS) this.save(now);
@@ -615,6 +718,8 @@ export class Room extends DurableObject<Env> {
       if (wake !== null) due.push(wake);
       const botAt = this.bots.next(this.game!, now, room.config.botPace);
       if (botAt !== null) due.push(botAt);
+      const waiting = this.talkers.waitingAt(this.game!);
+      if (waiting !== null) due.push(waiting);
       this.timer = setTimeout(() => this.onTimer(), Math.max(0, Math.min(...due, now + HEARTBEAT_MS) - now));
       if (this.alarmAt === null || this.alarmAt < now + HEARTBEAT_MS / 2) this.setAlarm(now + HEARTBEAT_MS);
       return;
@@ -652,6 +757,7 @@ export class Room extends DurableObject<Env> {
       clearTimeout(this.timer ?? null);
       this.room = null;
       this.game = null;
+      this.chat.drop();
       await this.ctx.storage.deleteAll();
       return;
     }
@@ -696,14 +802,16 @@ export class Room extends DurableObject<Env> {
 
   private view(): RoomView {
     const room = this.room!;
+    const { persons } = this;
     const online = (id: string) => room.people.some((p) => p.id === id && p.offAt === null);
     return {
       code: room.code, gameId: room.gameId, hostId: room.hostId, config: room.config, status: room.status,
       seats: room.seats.map((s, seat) => ({
         seat, playerId: s.playerId, name: this.seatName(s, seat), bot: s.bot, team: s.team,
         online: s.bot || (s.playerId !== null && online(s.playerId)),
-        drink: (s.playerId !== null && room.drinks?.[s.playerId]) || 'cay',
+        drink: this.drinkOf(persons[seat]!), ...extrasOf(this.tab, persons, persons[seat]!),
       })),
+      bill: billOf(this.tab, persons),
       spectators: room.people
         .filter((p) => p.offAt === null && !room.seats.some((s) => s.playerId === p.id))
         .map((p) => ({ playerId: p.id, name: nameOf(this.env, p.id) })),
