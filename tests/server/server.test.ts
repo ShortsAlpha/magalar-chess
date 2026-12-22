@@ -402,6 +402,11 @@ describe('games', () => {
 describe('wrong codes', () => {
   it('are limited, and then even the right one has to wait', async () => {
     const answers: number[] = [];
+    const { invite } = (await (await fetch(`${BASE}/api/me`, { headers: { Cookie: cookies.p1! } })).json()) as { invite: string };
+    // Old or broken invites are refused, but do not count.
+    for (let i = 0; i < 12; i++) expect((await post('/api/login', { invite: `${i}.eski` })).status).toBe(401);
+    expect((await post('/api/login', { code: CODE })).status).toBe(200);
+    expect(Number(invite.split('.')[0]) - Date.now() / 1000).toBeLessThanOrEqual(7 * 24 * 60 * 60);
     for (let i = 0; i < 10; i++) answers.push((await post('/api/login', { code: `tahmin ${i}` })).status);
     expect(answers).toContain(401);
     expect(answers.at(-1)).toBe(429);

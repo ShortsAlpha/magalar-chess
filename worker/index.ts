@@ -1,8 +1,10 @@
 import type { ApiError, LoginResponse, MeResponse } from '@shared';
 import { addressOf, closeSession, isInvite, makeInvite, openSession, sameOrigin, sameText, whoIs } from './auth';
-import { lobbyOf, PLAYER_HEADER, roomOf, roster, type Env } from './env';
+import { archiveOf, classicOf, lobbyOf, PLAYER_HEADER, roomOf, roster, type Env } from './env';
 import { ROOM_CODE } from './lobby';
 
+export { Archive } from './classic/archive';
+export { ClassicRoom } from './classic/room';
 export { Lobby } from './lobby';
 export { Room } from './room';
 
@@ -47,6 +49,7 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
     return me ? json({ me, invite: await makeInvite(env) }) : fail(401, 'Önce giriş yap.');
   }
   if (pathname.startsWith('/api/ws/')) return socket(request, env, pathname);
+  if (pathname.startsWith('/api/klasik/')) return archive(request, env);
   return fail(404, 'Böyle bir adres yok.');
 }
 
@@ -57,12 +60,14 @@ async function login(request: Request, env: Env): Promise<Response> {
   if ((!invited && typeof code !== 'string') || (playerId !== undefined && typeof playerId !== 'string')) {
     return fail(400, 'Grup kodunu yaz.');
   }
-  const right = invited ? await isInvite(env, invite) : await sameText((code as string).trim(), env.GROUP_CODE!);
-  // Blocked addresses are refused with the right code too, or guessing could simply go on.
-  const verdict = await lobbyOf(env).guard(addressOf(request), right);
-  if (verdict === 'blocked') return fail(429, 'Çok fazla yanlış kod denendi. 10 dakika sonra yeniden dene.');
-  if (verdict === 'wrong') {
-    return fail(401, invited ? 'Bu davetin süresi dolmuş. Arkadaşından yenisini iste.' : 'Kod yanlış. Gruptan doğru kodu iste.');
+  // Nobody guesses a signature, so invites stay out of the count: an old link must not lock its owner out.
+  if (invited) {
+    if (!(await isInvite(env, invite))) return fail(401, 'Bu davetin süresi dolmuş. Arkadaşından yenisini iste.');
+  } else {
+    // Blocked addresses are refused with the right code too, or guessing could simply go on.
+    const verdict = await lobbyOf(env).guard(addressOf(request), await sameText((code as string).trim(), env.GROUP_CODE!));
+    if (verdict === 'blocked') return fail(429, 'Çok fazla yanlış kod denendi. 10 dakika sonra yeniden dene.');
+    if (verdict === 'wrong') return fail(401, 'Kod yanlış. Gruptan doğru kodu iste.');
   }
 
   if (playerId === undefined) {
@@ -86,20 +91,35 @@ async function readJson(request: Request, limit: number): Promise<Record<string,
   }
 }
 
+/** The archive reads and answers by itself: replaying a game takes more time than the worker has on the free plan. */
+async function archive(request: Request, env: Env): Promise<Response> {
+  const me = await whoIs(request, env);
+  if (!me) return fail(401, 'Önce giriş yap.');
+  if (request.method !== 'GET' && !sameOrigin(request)) return fail(403, 'Bu istek sitenin dışından geldi.');
+  const forwarded = new Request(request);
+  forwarded.headers.set(PLAYER_HEADER, me.id);
+  const answer = await archiveOf(env).fetch(forwarded);
+  const response = new Response(answer.body, answer);
+  for (const [name, value] of Object.entries(HEADERS)) response.headers.set(name, value);
+  return response;
+}
+
 async function socket(request: Request, env: Env, pathname: string): Promise<Response> {
   const me = await whoIs(request, env);
   if (!me) return fail(401, 'Önce giriş yap.');
 
-  const code = pathname.match(/^\/api\/ws\/room\/([^/]+)$/)?.[1]?.toUpperCase();
+  const [, kind, name] = pathname.match(/^\/api\/ws\/(room|klasik)\/([^/]+)$/) ?? [];
+  const code = name?.toUpperCase();
+  const classic = kind === 'klasik';
   if (pathname !== '/api/ws/lobby' && !(code && ROOM_CODE.test(code))) return fail(404, 'Böyle bir masa yok.');
   if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
     // The client asks like this to learn why a connection failed.
-    if (code && !(await lobbyOf(env).hasRoom(code))) return fail(404, 'Böyle bir masa yok.');
+    if (code && !(await lobbyOf(env)[classic ? 'hasClassic' : 'hasRoom'](code))) return fail(404, 'Böyle bir masa yok.');
     return fail(426, 'Bu adres WebSocket ister.');
   }
   if (!sameOrigin(request)) return fail(403, 'Bu istek sitenin dışından geldi.');
 
   const forwarded = new Request(request);
   forwarded.headers.set(PLAYER_HEADER, me.id);
-  return (code ? roomOf(env, code) : lobbyOf(env)).fetch(forwarded);
+  return (!code ? lobbyOf(env) : classic ? classicOf(env, code) : roomOf(env, code)).fetch(forwarded);
 }

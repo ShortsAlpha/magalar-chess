@@ -106,7 +106,7 @@ Radius: `full` → 9, `compact` → 7.
 - `check` is announced the moment it arises, with the attacking pieces.
 - **Turn tempo.** You may not make a move that leaves your own king in check, so when you are in check you must get out: move the king, capture the attacker or block. Mate is judged at the start of your own turn: in check and nothing you can do gets you out of it. Until then others may still save you by accident. Not in check but no legal move (stalemate) = the turn passes. If your time runs out while in check, the engine plays a legal escape for you; it never passes and leaves you there.
 - **Secret tempo.** Plans are judged on the current board: every plan you add must leave your king out of check, so in check your first plan must be the escape. No escape at the start of planning = mate. If you are in check and send no plan in time, the engine plans an escape for you.
-- **Realtime.** You cannot be asked to move, so check runs a clock: when your king comes under attack you have **6 seconds**. Still attacked when it runs out = mate. Leaving check resets the clock. A king in check may move even while cooling down. A king cannot launch to an attacked cell or to one an enemy is flying to.
+- **Realtime.** You cannot be asked to move, so check runs a clock: when your king comes under attack you have **8 seconds**. Still attacked when they are over = mate. Every attacker has its own 8 seconds and the oldest one still attacking decides, so getting rid of it gives you the time left for the next. A move launched before the deadline counts: if one of your pieces is still in the air, mate is judged when it lands. Leaving check resets the clock. A king in check may move even while cooling down. A king cannot launch to an attacked cell or to one an enemy is flying to.
 - Two pieces attacking at once can both be answered by one piece only where their lines meet, which happens at the centre of the pentagon.
 - A piece that would land on a king (it moved there meanwhile) bounces back to its origin, or the nearest free cell. Two kings landing on one cell both bounce.
 - On mate the king topples and leaves the board, the seat is eliminated and gets a `mate` event before `eliminate`; the seat whose piece gives check gets the K points (several: the one that moved last).
@@ -138,7 +138,7 @@ The board follows from the number of players (section 3). Meydan needs at least 
 
 **Turn tempo.** Clockwise. `turnMs` 10 / 20 / 40 s, default 20. Timeout = pass, unless in check (see Check and mate). A seat with no legal move passes automatically. A round = every living seat had a turn.
 
-**Şimşek.** Any time, any piece. A move launches the piece: it leaves its cell at once, is in the air for 650 ms and cannot be captured, then lands and captures whatever enemy is there at that moment (so the target can dodge). Path is checked at launch only. A seat cannot target a cell already targeted by its own team's flying piece. Two enemies landing on one cell: the later landing captures the earlier. After landing the piece cools down for 6 s. 300 ms minimum between launches of one seat.
+**Şimşek.** Any time, any piece. A move launches the piece: it leaves its cell at once, is in the air for 650 ms and cannot be captured, then lands and captures whatever enemy is there at that moment (so the target can dodge). Path is checked at launch only. A seat cannot target a cell already targeted by its own team's flying piece. Two enemies landing on one cell: the later landing captures the earlier. After landing the piece cools down for 5 s. 300 ms minimum between launches of one seat.
 
 **Çöküş.** The outermost ring cracks (warning) at the start of round 4 and falls at the start of round 9; after that the next ring cracks as soon as one falls and falls 4 rounds later. Everything on a falling cell is lost, kings included. No points for falls.
 
@@ -325,7 +325,7 @@ HTTP:
 
 - `POST /api/login` `{ code }` → `{ players: { id, name, taken: boolean }[] }`; `POST /api/login` `{ code, playerId }` → sets the session cookie (HttpOnly, Secure, SameSite=Lax, HMAC-signed, 30 days). Names are never revealed without the right code. Wrong codes are rate-limited per IP; comparison is constant time.
 - `GET /api/me` → `{ me, invite }`, `POST /api/logout`.
-- **Invite links:** `invite` is a signed token (HMAC with the session key, 30 days, void when `GROUP_CODE` changes). `POST /api/login` takes `{ invite }` wherever it takes `{ code }`, under the same rate limit. The code itself is never sent to a client.
+- **Invite links:** `invite` is a signed token (HMAC with the session key, 7 days, void when `GROUP_CODE` changes). `POST /api/login` takes `{ invite }` wherever it takes `{ code }`; old or invalid invites do not count as wrong codes. The code itself is never sent to a client.
 - `GET /api/ws/lobby`, `GET /api/ws/room/:code`: WebSocket upgrade, session and same-origin required.
 
 Lobby socket: server sends `{ t: 'lobby', me, players: { id, name, online, room }[], rooms: RoomSummary[], ledger: LedgerRow[], coopBest }` on every change. Client sends `{ t: 'create', mode }` → `{ t: 'created', code }`.
@@ -431,3 +431,15 @@ If events arrive faster than they can be shown, the scene speeds up and never la
 **Quality floor:** works on a phone in portrait with touch (board and own controls reachable without scrolling), keyboard focus visible, text contrast AA, 60 fps on a normal laptop and usable on a mid-range phone, no layout shift when names are long.
 
 **Copy:** Turkish, informal "sen", short. Buttons say what happens. Errors say what to do next.
+
+## 10. Drinks
+
+Everyone at the table has a drink, and drinking it is part of being there. It never affects the game.
+
+- **Choice:** `cay` (tea in the slim glass, the default) or `kahve` (Turkish coffee in a small patterned porcelain cup with foam, on its saucer, with a glass of water and a piece of lokum). Chosen in the waiting room and changeable during the game; remembered on the device; everyone sees what everyone drinks.
+- **Sip:** tapping your own drink, on the table or in the bar at the bottom, takes a sip: the glass or cup lifts from its saucer towards its owner, tilts, pauses for a moment, and is set down again with a soft clink. Others see and faintly hear it. Works at any time, also while waiting, watching or after elimination. At most one sip every 3 seconds. It must never cover the board, block a tap or delay a move. Bots take one now and then.
+- **Time stays readable.** The level still shows the time left on the turn, in both drinks. For coffee the level sinks until the grounds show; the number in the bar is the same as for tea. A sip does not change the level. When a turn ends the drink is full again.
+- **Fal:** when the game is over, everyone who drank coffee turns the cup upside down onto the saucer, and on the result screen gets a fortune: one or two sentences in the voice of a coffeehouse fortune teller, about their chess ("Fincanda bir at görüyorum; L çizip geliyor, ama arkası açık."). Everyone at the table sees the same fortunes. At least 40 texts, varied by how the game went for that player (won, last, mated early, survived long), never mean. The texts talk about the game only.
+- **Wire:** `RoomView.gameId`; `RoomView.seats[].drink: 'cay' | 'kahve'`; client `{ t: 'drink', kind }` and `{ t: 'sip' }`; server `{ t: 'sip', seat }`. The fortune index comes from the game id and seat, so all clients pick the same text without another message.
+- **Scene:** `setDrinks(d: Record<Seat, 'cay' | 'kahve'>)`, `sip(seat)`, `turnCups(seats)`, and `onDrinkTap(cb)` for a tap on your own drink.
+- The tea debt in the Veresiye Defteri stays tea.

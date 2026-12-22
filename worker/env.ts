@@ -1,4 +1,6 @@
 import type { PlayerRef } from '@shared';
+import type { Archive } from './classic/archive';
+import type { ClassicRoom } from './classic/room';
 import type { Lobby } from './lobby';
 import type { Room } from './room';
 
@@ -6,6 +8,8 @@ export interface Env {
   ASSETS: Fetcher;
   LOBBY: DurableObjectNamespace<Lobby>;
   ROOM: DurableObjectNamespace<Room>;
+  CLASSIC: DurableObjectNamespace<ClassicRoom>;
+  ARCHIVE: DurableObjectNamespace<Archive>;
   /** Secrets. PLAYERS is a JSON array of 2 to 8 names; without it a generic roster is used. */
   PLAYERS?: string;
   GROUP_CODE?: string;
@@ -36,6 +40,8 @@ export const nameOf = (env: Env, id: string): string => roster(env).find((x) => 
 
 export const lobbyOf = (env: Env) => env.LOBBY.get(env.LOBBY.idFromName('lobby'));
 export const roomOf = (env: Env, code: string) => env.ROOM.get(env.ROOM.idFromName(code));
+export const classicOf = (env: Env, code: string) => env.CLASSIC.get(env.CLASSIC.idFromName(code));
+export const archiveOf = (env: Env) => env.ARCHIVE.get(env.ARCHIVE.idFromName('archive'));
 
 /** Set by the worker on requests it forwards to an object; anything a client sent there is overwritten. */
 export const PLAYER_HEADER = 'x-player-id';

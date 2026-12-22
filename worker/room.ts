@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   applyAction, boardFor, boardOf, botAction, createGame, deflateView, DEFAULT_TURN_MS, finishNow,
   humansOut, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  type Action, type ClientMsg, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
+  type Action, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
   type RoomView, type Seat, type ServerMsg,
 } from '@shared';
 import { hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
@@ -34,6 +34,7 @@ const BOT_NAMES = ['Çırak', 'Kalfa', 'Usta', 'Ocakçı', 'Garson', 'Dayı'];
 const BURST = 40;
 const PER_SECOND = 15;
 const EMOTE_GAP_MS = 500;
+const SIP_GAP_MS = 3 * SECOND;
 
 interface SeatPlan { playerId: string | null; bot: boolean; team: number }
 /** Someone at the table, seated or watching. `offAt` is when their last connection went away. */
@@ -50,6 +51,8 @@ interface RoomState {
   gameId: string;
   /** A result the lobby has not confirmed yet. */
   report: GameReport | null;
+  /** What people asked to drink, by player; tea for everyone else. */
+  drinks?: Record<string, DrinkKind>;
 }
 interface Conn { tokens: number; at: number; heard: number; emoteAt: number }
 interface BotPlan { at: number; action: Action | null; moment: string }
@@ -68,6 +71,7 @@ export class Room extends DurableObject<Env> {
   private toldLobby = '';
   /** Realtime: when each human last did something in the game. */
   private readonly actedAt = new Map<string, number>();
+  private readonly sippedAt = new Map<string, number>();
   private readonly scale: number;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -250,6 +254,16 @@ export class Room extends DurableObject<Env> {
         if (now - conn.emoteAt < EMOTE_GAP_MS) return;
         conn.emoteAt = now;
         return this.sayAll({ t: 'emote', playerId: id, id: msg.id });
+      case 'drink':
+        if ((room.drinks?.[id] ?? 'cay') === msg.kind) return;
+        room.drinks = { ...room.drinks, [id]: msg.kind };
+        return this.changed();
+      case 'sip': {
+        const seat = this.seatOf(id);
+        if (seat === null || now - (this.sippedAt.get(id) ?? 0) < SIP_GAP_MS) return;
+        this.sippedAt.set(id, now);
+        return this.sayAll({ t: 'sip', seat });
+      }
       case 'act':
         return this.act(ws, id, msg.id, msg.action, now);
       case 'finish':
@@ -705,10 +719,11 @@ export class Room extends DurableObject<Env> {
     const room = this.room!;
     const online = (id: string) => room.people.some((p) => p.id === id && p.offAt === null);
     return {
-      code: room.code, hostId: room.hostId, config: room.config, status: room.status,
+      code: room.code, gameId: room.gameId, hostId: room.hostId, config: room.config, status: room.status,
       seats: room.seats.map((s, seat) => ({
         seat, playerId: s.playerId, name: this.seatName(s, seat), bot: s.bot, team: s.team,
         online: s.bot || (s.playerId !== null && online(s.playerId)),
+        drink: (s.playerId !== null && room.drinks?.[s.playerId]) || 'cay',
       })),
       spectators: room.people
         .filter((p) => p.offAt === null && !room.seats.some((s) => s.playerId === p.id))

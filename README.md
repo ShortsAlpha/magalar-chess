@@ -23,7 +23,7 @@ The interface is in Turkish. The code and this page are in English.
 
 ## Seven modes
 
-Kings are never captured. You go out by mate, as in ordinary chess, and your army turns to stone where it stands. In the real-time modes a king in check has six seconds to get away.
+Kings are never captured. You go out by mate, as in ordinary chess, and your army turns to stone where it stands. In the real-time modes a king in check has eight seconds to get away.
 
 | Mode | Tempo | What happens |
 |---|---|---|
@@ -121,6 +121,12 @@ client/   Preact UI, three.js table, synthesised sound
 tests/    engine and server tests
 docs/     design document
 ```
+
+## Credits
+
+- **Stockfish** analyses the classic games and plays the coffeehouse regulars. It is a program of its own under the [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html), used here unmodified: the "lite" build of version 19 from the npm package [`stockfish`](https://github.com/nmrugg/stockfish.js), where its source is. It runs in the browser's Web Workers and is only spoken to in UCI text; its licence is shipped with the site.
+- **Opening names** come from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). `shared/classic/openings/build.mjs` turns them into the compact table.
+- **chess.js** (BSD-2-Clause) knows the rules of the classic side.
 
 ## License
 

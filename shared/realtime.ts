@@ -1,6 +1,6 @@
 import { movesOn, refusal, terrainOf } from './moves';
 import {
-  capture, collapse, comeBack, finish, freeCellNear, lose, mate, noteMove, promote, refreshChecks, removePiece, settle,
+  capture, collapse, comeBack, finish, freeCellNear, lose, mate, noteMove, promote, refreshChecks, removePiece, settle, timeUp,
   type Ctx,
 } from './rules';
 import { HILL, REALTIME } from './tuning';
@@ -70,9 +70,9 @@ export function realtimeStep(c: Ctx): void {
   if (s.phase !== 'over' && s.endsAt !== null && s.endsAt <= now) finish(c, 'points');
   s.hidden.immuneUntil = s.hidden.immuneUntil.map((at) => (at <= now ? 0 : at));
   refreshChecks(c);
-  const mated = s.checks.filter((x) => x.until! <= now);
+  const mated = timeUp(c);
   if (!mated.length) return;
-  for (const { seat } of mated) mate(c, seat);
+  for (const seat of mated) mate(c, seat);
   if (!settle(c)) refreshChecks(c);
 }
 

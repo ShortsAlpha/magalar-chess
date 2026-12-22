@@ -8,7 +8,7 @@ export const DEFAULT_TURN_MS = 20_000;
 /** Turns a human may miss in a row before a bot takes over. */
 export const MISSES_TO_AUTO = 2;
 
-export const REALTIME = { flightMs: 650, cooldownMs: 6_000, launchGapMs: 300, checkMs: 6_000 };
+export const REALTIME = { flightMs: 650, cooldownMs: 5_000, launchGapMs: 300, checkMs: 8_000 };
 
 /** Çöküş. Rounds; rings up to `safeRing` never fall. */
 export const COLLAPSE = { firstCrackRound: 4, firstFallRound: 9, crackRounds: 4, safeRing: 1 };

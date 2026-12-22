@@ -46,7 +46,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
     hidden: {
       rng: config.seed | 0, nextId: 1, hands: each(() => []), planned: each(() => []),
       seatMoves: each(() => COOP.movesPerSeat), turnsTaken: each(() => 0), missed: each(() => 0),
-      trail: each(() => []), moveOrder: [], immuneUntil: each(() => 0), lastLaunch: each(() => 0), eliminations: 0,
+      trail: each(() => []), moveOrder: [], attacks: each(() => []), rescue: each(() => null), immuneUntil: each(() => 0), lastLaunch: each(() => 0), eliminations: 0,
       outerRing: 0, crackAt: null, finalAt: null,
       hillAt: mode === 'taht' ? now + HILL.pointMs : null, hillSeat: null,
       promoted: [], lost: [], waveRounds: 0, queue: [],
@@ -172,6 +172,8 @@ export function shiftClock(s: GameState, ms: number): void {
     hidden.finalAt = later(hidden.finalAt);
   }
   s.checks = s.checks.map((x) => ({ ...x, until: later(x.until) }));
+  hidden.attacks = hidden.attacks.map((list) => list.map((x) => ({ ...x, since: x.since + ms })));
+  hidden.rescue = hidden.rescue.map((x) => x && { due: x.due + ms, until: x.until + ms });
   hidden.immuneUntil = hidden.immuneUntil.map((t) => (t ? t + ms : 0));
   for (const p of s.pieces) {
     if (p.readyAt) p.readyAt += ms;

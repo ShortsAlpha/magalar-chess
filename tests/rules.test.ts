@@ -620,7 +620,7 @@ describe('Şimşek', () => {
     expect(man(s, 4)).toMatchObject({ owner: -1, cell: at(s, 2, 0), flight: null });
   });
 
-  it('gives a king six seconds, counted anew after every way out', () => {
+  it('gives a king eight seconds, counted anew after every way out', () => {
     const start = () => game('simsek', 2, [[0, 'K', 0, 6], [1, 'R', 3, 0], [1, 'K', 4, -6], [0, 'P', -5, 0]]);
     const until = land + REALTIME.checkMs;
     const s = start();
@@ -643,6 +643,83 @@ describe('Şimşek', () => {
     move(t, 1, 2, 1, 0, later);
     tick(t, later + REALTIME.flightMs);
     expect(t.checks).toEqual([{ seat: 0, by: [2], until: later + REALTIME.flightMs + REALTIME.checkMs }]);
+  });
+
+  // A rook comes to the king's file, a bishop may join later, and my own rook can take the first of them.
+  const pair: Man[] = [[0, 'K', 7, 3], [0, 'R', 3, 7], [0, 'N', 9, 9], [1, 'K', 10, 10], [1, 'R', 6, 7]];
+  const shot = (...more: Man[]) => game('simsek', 2, [...pair, ...more], { board: 'cross' });
+  /** Runs the clock and gathers every announced check as [attackers, until]. */
+  const checksUpTo = (s: GameState, now: number): [number[], number | null][] =>
+    tick(s, now).flatMap((e) => (e.e === 'check' ? [[e.by, e.until] as [number[], number | null]] : []));
+
+  it('gives every attacker its own clock, and the oldest one still there decides', () => {
+    const s = shot([1, 'B', 5, 7]);
+    move(s, 1, 5, 7, 7);
+    const first = land + REALTIME.checkMs;
+    expect(checksUpTo(s, land)).toEqual([[[5], first]]);
+    const second = first - 700 + REALTIME.checkMs;
+    move(s, 1, 6, 4, 6, first - 700 - REALTIME.flightMs);
+    expect(checksUpTo(s, first - 700)).toEqual([[[5, 6], first]]);
+    // The first attacker is taken just in time: the bishop's own time counts from here, and everyone hears it.
+    move(s, 0, 2, 7, 7, first - 660);
+    expect(checksUpTo(s, first - 10)).toEqual([[[6], second]]);
+    expect(s.checks).toEqual([{ seat: 0, by: [6], until: second }]);
+    expect(nextWakeAt(s)).toBeLessThanOrEqual(second);
+    expect(kinds(tick(s, second - 1))).not.toContain('mate');
+    expect(kinds(tick(s, second))).toContain('mate');
+  });
+
+  it('waits for a rescue that is already in the air', () => {
+    const s = shot();
+    move(s, 1, 5, 7, 7);
+    tick(s, land);
+    const due = land + REALTIME.checkMs;
+    move(s, 0, 2, 7, 7, due - 400);
+    const lands = due - 400 + REALTIME.flightMs;
+    expect(checksUpTo(s, due)).toEqual([[[5], lands]]);
+    expect(viewFor(s, 0).checks).toEqual([{ seat: 0, by: [5], until: lands }]);
+    expect(tick(s, lands - 1)).toEqual([]);
+    const events = kinds(tick(s, lands));
+    expect(events).toContain('capture');
+    expect(events).not.toContain('mate');
+    expect(s.checks).toEqual([]);
+  });
+
+  it('waits only once, and not for a move made too late', () => {
+    const s = shot();
+    move(s, 1, 5, 7, 7);
+    tick(s, land);
+    const due = land + REALTIME.checkMs;
+    move(s, 0, 3, 10, 7, due - 400); // the knight does not help
+    const lands = due - 400 + REALTIME.flightMs;
+    tick(s, due);
+    move(s, 0, 2, 7, 7, due + 10);
+    expect(s.checks).toEqual([{ seat: 0, by: [5], until: lands }]);
+    expect(kinds(tick(s, lands))).toContain('mate');
+    // A launch in the very moment the time is up is too late as well.
+    const t = shot();
+    move(t, 1, 5, 7, 7);
+    tick(t, land);
+    expect(kinds(tick(t, due))).toContain('mate');
+  });
+
+  it('moves all check times along when the server was away', () => {
+    const away = 50_000;
+    const s = shot();
+    move(s, 1, 5, 7, 7);
+    tick(s, land);
+    const due = land + REALTIME.checkMs;
+    shiftClock(s, away);
+    expect(s.checks[0]!.until).toBe(due + away);
+    move(s, 0, 2, 7, 7, due + away - 400);
+    tick(s, due + away);
+    // Once more while the mate is on hold.
+    shiftClock(s, away);
+    const lands = due + 2 * away - 400 + REALTIME.flightMs;
+    expect(s.checks).toEqual([{ seat: 0, by: [5], until: lands }]);
+    expect(tick(s, lands - 1)).toEqual([]);
+    expect(kinds(tick(s, lands))).not.toContain('mate');
+    expect(s.phase).toBe('play');
   });
 
   it('throws back a piece that lands where a king has stepped in', () => {
@@ -686,12 +763,13 @@ describe('Taht', () => {
 
   it('pays for a mate and sends the king home, safe for three seconds', () => {
     const s = game('taht', 2, [[0, 'K', 4, -6], [0, 'R', 1, 0], [0, 'R', -1, 0], [0, 'R', 0, -2], [1, 'K', 0, 6]]);
+    const mated = T0 + 1_000 + REALTIME.checkMs;
     man(s, 5)!.home = at(s, -4, -2); // under the eyes of the third rook
-    expect(tick(s, T0 + 1_000).at(-1)).toMatchObject({ e: 'check', seat: 1, until: T0 + 7_000 });
-    expect(kinds(tick(s, T0 + 7_000)).slice(-2)).toEqual(['mate', 'spawn']);
-    expect(s.seats).toMatchObject([{ score: 7 + HILL.kingPoints }, { alive: true }]);
+    expect(tick(s, T0 + 1_000).at(-1)).toMatchObject({ e: 'check', seat: 1, until: mated });
+    expect(kinds(tick(s, mated)).slice(-2)).toEqual(['mate', 'spawn']);
+    expect(s.seats).toMatchObject([{ score: 1 + REALTIME.checkMs / 1_000 + HILL.kingPoints }, { alive: true }]);
     expect(man(s, 5)!.cell).toBe(at(s, -4, -2));
-    const safe = T0 + 7_000 + HILL.immuneMs;
+    const safe = mated + HILL.immuneMs;
     tick(s, safe - 1);
     expect(s.checks).toEqual([]);
     tick(s, safe);

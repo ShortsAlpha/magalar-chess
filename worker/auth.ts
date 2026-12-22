@@ -4,6 +4,7 @@ import { roster, type Env } from './env';
 
 const COOKIE = 'masa_oturum';
 const SESSION_S = 30 * 24 * 60 * 60;
+const INVITE_S = 7 * 24 * 60 * 60;
 const text = new TextEncoder();
 
 const toBase64Url = (bytes: ArrayBuffer): string =>
@@ -36,7 +37,7 @@ export async function openSession(request: Request, env: Env, playerId: string):
 
 /** For invite links: opens the door like the group code, without giving the code away. */
 export async function makeInvite(env: Env): Promise<string> {
-  const expires = Math.floor(Date.now() / 1000) + SESSION_S;
+  const expires = Math.floor(Date.now() / 1000) + INVITE_S;
   return `${expires}.${await sign(env, `invite:${expires}`)}`;
 }
 

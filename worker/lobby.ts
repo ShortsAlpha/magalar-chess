@@ -2,13 +2,17 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   MODES, type CoopBest, type LedgerRow, type LobbyServerMsg, type ModeId, type RoomSummary,
 } from '@shared';
-import { hangUp, nameOf, PLAYER_HEADER, roomOf, roster, send, type Env } from './env';
+import type { ClassicSummary, ColorWish, TimeId } from '@shared/classic/net';
+import { isTime, isWish } from './classic/messages';
+import { classicOf, hangUp, nameOf, PLAYER_HEADER, roomOf, roster, send, type Env } from './env';
 
 /** No letters that look alike, and none that change under Turkish upper case. */
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
 export const ROOM_CODE = /^[A-HJ-NPR-VYZ]{4}$/;
 
 const MAX_ROOMS = 20;
+/** Unlimited games stay open for days. */
+const MAX_CLASSIC = 60;
 /** Between two invites from the same person to the same person. */
 const INVITE_GAP_MS = 10_000;
 const WRONG_CODES = 8;
@@ -29,6 +33,8 @@ export class Lobby extends DurableObject<Env> {
   private readonly sql = this.ctx.storage.sql;
   /** When someone last invited someone, by "from to". */
   private readonly invitedAt = new Map<string, number>();
+  /** Classic games being opened: who wants what, and its code. */
+  private readonly making = new Map<string, Promise<string>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -36,6 +42,7 @@ export class Lobby extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS ledger (player TEXT PRIMARY KEY, games INTEGER, wins INTEGER, teas INTEGER);
       CREATE TABLE IF NOT EXISTS reported (game TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, summary TEXT, present TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS classic (code TEXT PRIMARY KEY, summary TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS wrong (address TEXT PRIMARY KEY, n INTEGER, until INTEGER);
     `);
   }
@@ -60,11 +67,15 @@ export class Lobby extends DurableObject<Env> {
 
   online(): string[] {
     const ids = this.ctx.getWebSockets().map((ws) => this.playerOf(ws));
-    return [...new Set([...ids, ...this.rooms().flatMap((r) => r.present)])];
+    return [...new Set([...ids, ...this.rooms().flatMap((r) => r.present), ...this.classic().flatMap((r) => r.present)])];
   }
 
   hasRoom(code: string): boolean {
     return this.sql.exec('SELECT 1 FROM rooms WHERE code = ?', code).toArray().length > 0;
+  }
+
+  hasClassic(code: string): boolean {
+    return this.sql.exec('SELECT 1 FROM classic WHERE code = ?', code).toArray().length > 0;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -85,6 +96,13 @@ export class Lobby extends DurableObject<Env> {
         code, JSON.stringify(summary), JSON.stringify(present), Date.now(),
       );
     } else this.sql.exec('DELETE FROM rooms WHERE code = ?', code);
+    this.broadcast();
+  }
+
+  updateClassic(code: string, summary: ClassicSummary | null): void {
+    if (summary) {
+      this.sql.exec('INSERT OR REPLACE INTO classic VALUES (?, ?, ?)', code, JSON.stringify(summary), Date.now());
+    } else this.sql.exec('DELETE FROM classic WHERE code = ?', code);
     this.broadcast();
   }
 
@@ -119,7 +137,7 @@ export class Lobby extends DurableObject<Env> {
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string' || message.length > 500) return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
-    let msg: { t?: unknown; mode?: unknown; playerId?: unknown; path?: unknown } | null;
+    let msg: Partial<Record<'t' | 'mode' | 'playerId' | 'path' | 'time' | 'color', unknown>> | null;
     try {
       msg = JSON.parse(message) as typeof msg;
     } catch {
@@ -128,6 +146,7 @@ export class Lobby extends DurableObject<Env> {
     if (msg?.t === 'invite' && typeof msg.playerId === 'string' && typeof msg.path === 'string') {
       return this.invite(ws, msg.playerId, msg.path);
     }
+    if (msg?.t === 'createClassic' && isTime(msg.time) && isWish(msg.color)) return this.createClassic(ws, msg.time, msg.color);
     if (msg?.t !== 'create' || typeof msg.mode !== 'string' || !Object.hasOwn(MODES, msg.mode)) {
       return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
     }
@@ -146,15 +165,41 @@ export class Lobby extends DurableObject<Env> {
     this.broadcast(ws);
   }
 
+  private async createClassic(ws: WebSocket, time: TimeId, color: ColorWish): Promise<void> {
+    const me = this.playerOf(ws);
+    const open = this.classic();
+    // A second click gets the game that is being made or already waiting.
+    const same = open.find((s) => s.status === 'waiting' && s.host.id === me && s.time === time && s.color === color);
+    if (same) return this.say(ws, { t: 'createdClassic', code: same.code });
+    const wish = `${me} ${time} ${color}`;
+    let making = this.making.get(wish);
+    if (!making) {
+      if (open.length >= MAX_CLASSIC) return this.refuse(ws, 'Çok fazla açık oyun var. Önce birini bitirin.');
+      const code = this.freeCode();
+      making = (async () => {
+        try {
+          await classicOf(this.env, code).open(code, me, time, color);
+        } finally {
+          this.making.delete(wish);
+        }
+        return code;
+      })();
+      this.making.set(wish, making);
+    }
+    this.say(ws, { t: 'createdClassic', code: await making });
+  }
+
   private invite(ws: WebSocket, to: string, path: string): void {
     const players = roster(this.env);
     const from = players.find((x) => x.id === this.playerOf(ws));
     const friend = players.find((x) => x.id === to);
     if (!from || !friend || friend === from) return this.refuse(ws, 'Bu isim listede yok.');
-    const code = path.match(/^\/masa\/([^/]+)$/)?.[1];
-    const room = this.rooms().find((r) => r.summary.code === code);
-    if (!room) return this.refuse(ws, 'Böyle bir masa yok.');
-    if (!room.present.includes(from.id)) return this.refuse(ws, 'Önce o masaya geç, sonra davet et.');
+    const [, kind, code] = path.match(/^\/(masa|klasik\/oyun)\/([^/]+)$/) ?? [];
+    const arcade = kind === 'masa' ? this.rooms().find((r) => r.summary.code === code) : undefined;
+    const classic = kind === 'klasik/oyun' ? this.classic().find((r) => r.code === code) : undefined;
+    const present = (arcade ?? classic)?.present;
+    if (!present) return this.refuse(ws, 'Böyle bir masa yok.');
+    if (!present.includes(from.id)) return this.refuse(ws, 'Önce o masaya geç, sonra davet et.');
 
     const now = Date.now();
     const pair = `${from.id} ${to}`;
@@ -165,7 +210,10 @@ export class Lobby extends DurableObject<Env> {
       return this.refuse(ws, busy ? `${friend.name} şu an başka bir masada, davet ulaşmadı.` : `${friend.name} şu an sitede değil. Ona davet linkini gönder.`);
     }
     this.invitedAt.set(pair, now);
-    for (const door of doors) this.say(door, { t: 'invite', from, path, mode: room.summary.mode });
+    const call: LobbyServerMsg = arcade
+      ? { t: 'invite', from, path, mode: arcade.summary.mode }
+      : { t: 'inviteClassic', from, path, time: classic!.time };
+    for (const door of doors) this.say(door, call);
   }
 
   private refuse(ws: WebSocket, error: string): void {
@@ -184,7 +232,7 @@ export class Lobby extends DurableObject<Env> {
     for (;;) {
       const bytes = crypto.getRandomValues(new Uint8Array(4));
       const code = [...bytes].map((x) => LETTERS[x % LETTERS.length]).join('');
-      if (!this.hasRoom(code)) return code;
+      if (!this.hasRoom(code) && !this.hasClassic(code)) return code;
     }
   }
 
@@ -197,6 +245,14 @@ export class Lobby extends DurableObject<Env> {
       .map((r) => ({ summary: JSON.parse(r.summary) as RoomSummary, present: JSON.parse(r.present) as string[] }));
   }
 
+  /** These close themselves, an unlimited one only after weeks. */
+  private classic(): ClassicSummary[] {
+    return this.sql
+      .exec<{ summary: string }>('SELECT summary FROM classic ORDER BY at DESC')
+      .toArray()
+      .map((r) => JSON.parse(r.summary) as ClassicSummary);
+  }
+
   private coopBest(): CoopBest | null {
     return this.ctx.storage.kv.get<CoopBest>('coopBest') ?? null;
   }
@@ -206,6 +262,7 @@ export class Lobby extends DurableObject<Env> {
     if (!sockets.length) return;
     const players = roster(this.env);
     const rooms = this.rooms();
+    const classics = this.classic();
     const here = new Set(sockets.map((ws) => this.playerOf(ws)));
     const rows = new Map(
       this.sql.exec<{ player: string; games: number; wins: number; teas: number }>('SELECT * FROM ledger').toArray()
@@ -218,9 +275,11 @@ export class Lobby extends DurableObject<Env> {
     const shared = {
       players: players.map((x) => {
         const room = rooms.find((r) => r.present.includes(x.id))?.summary.code ?? null;
-        return { ...x, online: room !== null || here.has(x.id), room };
+        const classic = classics.some((r) => r.present.includes(x.id));
+        return { ...x, online: room !== null || classic || here.has(x.id), room };
       }),
       rooms: rooms.map((r) => r.summary),
+      classic: classics,
       ledger: ledger.sort((a, b) => b.teas - a.teas || b.wins - a.wins || b.games - a.games),
       coopBest: this.coopBest(),
     };

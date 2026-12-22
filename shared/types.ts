@@ -1,3 +1,5 @@
+import type { ClassicSummary, ColorWish, TimeId } from './classic/net';
+
 export type Seat = number;                       // 0..5, also the colour index
 export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
 export type PieceType = 'K' | 'Q' | 'R' | 'B' | 'N' | 'P';
@@ -37,7 +39,7 @@ export interface Piece {
   flight: { from: CellId; to: CellId; startAt: number; arriveAt: number } | null;
   respawnAt: number | null;
 }
-/** `by`: the attacking pieces; `until`: realtime only, server ms at which it becomes mate. */
+/** `by`: the attacking pieces; `until`: realtime only, server ms at which it becomes mate; it can move later. */
 export interface Check { seat: Seat; by: number[]; until: number | null }
 /** Why a move the piece could otherwise make is not legal. See `whyNot` and `MOVE_PROBLEMS`. */
 export type MoveProblem = 'pinned' | 'inCheck' | 'kingAttacked';
@@ -110,7 +112,7 @@ export type GameEvent =
   | { e: 'reveal'; plans: { seat: Seat; piece: number; from: CellId; to: CellId }[] }
   | { e: 'promote'; piece: number; to: PieceType }
   // when a king comes under attack, or under attack by one more piece
-  | { e: 'check'; seat: Seat; by: number[]; until: number | null }
+  | { e: 'check'; seat: Seat; by: number[]; until: number | null }        // a new attacker, or `until` has moved
   // the king topples in place; `eliminate` follows, in Taht `spawn` (the king is back home) instead
   | { e: 'mate'; seat: Seat; king: number; by: Seat | null }
   | { e: 'eliminate'; seat: Seat; by: Seat | null }
@@ -145,21 +147,26 @@ export type ClientMsg =
   | { t: 'finish' }                                      // any seated human, once no human seat is alive (teams: on a living team)
   | { t: 'act'; id: number; action: Action }
   | { t: 'emote'; id: EmoteId }
+  | { t: 'drink'; kind: DrinkKind } | { t: 'sip' }       // section 10; sips closer than 3 s are dropped
   | { t: 'ping'; c: number };
 export type ServerMsg =
   | { t: 'room'; room: RoomView }
   | { t: 'game'; seq: number; now: number; events: GameEvent[]; view: WireView; full: boolean } // full: no animation, just show
   | { t: 'reject'; id: number; error: string }
   | { t: 'emote'; playerId: string; id: EmoteId }
+  | { t: 'sip'; seat: number }
   | { t: 'pong'; c: number; now: number }
   | { t: 'error'; error: string };
 /** `board` follows from mode and seatCount, see boardFor(). */
 export interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number }
 export interface RoomView {
   code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
-  seats: { seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean }[];
+  gameId: string;                                      // of the running or last game; the fortunes follow from it
+  seats: { seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean; drink: DrinkKind }[];
   spectators: { playerId: string; name: string }[];
 }
+/** Tea or Turkish coffee, only for show. */
+export type DrinkKind = 'cay' | 'kahve';
 export type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
 export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
 export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }
@@ -169,22 +176,28 @@ export interface PlayerRef { id: string; name: string }
 export type LoginRequest = ({ code: string } | { invite: string }) & { playerId?: string };
 /** Without `playerId` the server answers with the names; with it, with `MeResponse` and a cookie. */
 export interface LoginResponse { players: (PlayerRef & { taken: boolean })[] }
-/** `invite`: a signed token for an invite link, valid for 30 days or until the group code changes. */
+/** `invite`: a signed token for an invite link, valid for 7 days or until the group code changes. */
 export interface MeResponse { me: PlayerRef; invite: string }
 export interface ApiError { error: string }
 
 export type LobbyClientMsg =
   | { t: 'create'; mode: ModeId }
-  // calls a friend to the table the sender is at; path: `/masa/KODU`. Refusals come back as `error`.
+  | { t: 'createClassic'; time: TimeId; color: ColorWish }        // answered with `createdClassic`
+  // calls a friend to the table the sender is at; path: `/masa/KODU` or `/klasik/oyun/KODU`. Refusals come back as `error`.
   | { t: 'invite'; playerId: string; path: string };
 export type LobbyServerMsg =
   | {
       t: 'lobby'; me: PlayerRef;
       players: (PlayerRef & { online: boolean; room: string | null })[];
-      rooms: RoomSummary[]; ledger: LedgerRow[]; coopBest: CoopBest | null;
+      rooms: RoomSummary[];
+      /** Always sent. */
+      classic?: ClassicSummary[];
+      ledger: LedgerRow[]; coopBest: CoopBest | null;
     }
   | { t: 'created'; code: string }
+  | { t: 'createdClassic'; code: string }
   | { t: 'invite'; from: PlayerRef; path: string; mode: ModeId }
+  | { t: 'inviteClassic'; from: PlayerRef; path: string; time: TimeId }
   | { t: 'error'; error: string };
 /** Best Çaydanlık run so far. */
 export interface CoopBest { wave: number; won: boolean; names: string[] }
@@ -218,6 +231,8 @@ export interface Hidden {
   missed: number[];                                    // turns missed in a row
   trail: { piece: number; from: CellId }[][];          // the last moves of each seat, so that bots do not go in circles
   moveOrder: number[];                                 // piece ids, the one that moved last at the end
+  attacks: { piece: number; since: number }[][];       // realtime: who has been attacking each king, and since when
+  rescue: ({ due: number; until: number } | null)[];   // realtime: a mate due at `due` waits until `until` for a piece in the air
   immuneUntil: number[];                               // Taht: no check for a king that has just come back
   lastLaunch: number[];
   eliminations: number;

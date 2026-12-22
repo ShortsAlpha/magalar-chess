@@ -21,6 +21,7 @@ export function parseMessage(text: string): ClientMsg | null {
     case 'start':
     case 'again':
     case 'finish':
+    case 'sip':
       return { t: m.t };
     case 'sit':
       return isInt(m.seat) ? { t: 'sit', seat: m.seat } : null;
@@ -38,6 +39,8 @@ export function parseMessage(text: string): ClientMsg | null {
     }
     case 'emote':
       return EMOTES.includes(m.id as EmoteId) ? { t: 'emote', id: m.id as EmoteId } : null;
+    case 'drink':
+      return m.kind === 'cay' || m.kind === 'kahve' ? { t: 'drink', kind: m.kind } : null;
     case 'ping':
       return typeof m.c === 'number' ? { t: 'ping', c: m.c } : null;
     default:

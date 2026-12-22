@@ -124,25 +124,58 @@ export function comeBack(s: GameState, p: Piece, cell: CellId): void {
 }
 
 /**
- * Brings `checks` up to date and announces every new attacker. In realtime the clock starts when a
- * king comes under attack and goes on until nothing attacks it any more.
+ * Brings `checks` up to date and announces every new attacker. In realtime each attacker has its own
+ * clock, and the oldest one still there decides; when that changes, the new time is announced too.
  */
 export function refreshChecks(c: Ctx): void {
   const { s } = c;
   if (isOver(s) || s.config.mode === 'caydanlik') return;
   const t = terrainOf(s);
+  const realtime = tempoOf(s) === 'realtime';
+  const { attacks, rescue } = s.hidden;
   const before = s.checks;
   s.checks = [];
   for (const { seat, alive } of s.seats) {
     const king = alive ? kingOf(s, seat) : undefined;
-    if (!king || king.cell === null || s.hidden.immuneUntil[seat]! > c.now) continue;
-    const by = attackersOn(t, s, king.cell, seat).map((p) => p.id);
+    const safe = !king || king.cell === null || s.hidden.immuneUntil[seat]! > c.now;
+    const by = safe ? [] : attackersOn(t, s, king.cell!, seat).map((p) => p.id);
+    if (realtime) attacks[seat] = by.map((piece) => attacks[seat]!.find((x) => x.piece === piece) ?? { piece, since: c.now });
     if (!by.length) continue;
     const old = before.find((x) => x.seat === seat);
-    const until = tempoOf(s) === 'realtime' ? (old?.until ?? c.now + REALTIME.checkMs) : null;
+    let until: number | null = null;
+    if (realtime) {
+      const due = mateDue(s, seat);
+      const wait = rescue[seat];
+      until = wait?.due === due ? wait.until : due;
+    }
     s.checks.push({ seat, by, until });
-    if (by.some((id) => !old?.by.includes(id))) c.ev.push({ e: 'check', seat, by: [...by], until });
+    if (by.some((id) => !old?.by.includes(id)) || until !== old!.until) c.ev.push({ e: 'check', seat, by: [...by], until });
   }
+}
+
+const mateDue = (s: GameState, seat: Seat): number => Math.min(...s.hidden.attacks[seat]!.map((x) => x.since)) + REALTIME.checkMs;
+
+/**
+ * Realtime: the seats that are mated now. A move made in time counts even if it lands a moment later:
+ * then the mate waits for that landing, once, and nothing launched after the deadline can put it off again.
+ */
+export function timeUp(c: Ctx): Seat[] {
+  const { s, now } = c;
+  const mated: Seat[] = [];
+  for (const x of s.checks) {
+    if (x.until! > now) continue;
+    const due = mateDue(s, x.seat);
+    const landings = s.pieces.flatMap(({ owner, flight }) =>
+      owner === x.seat && flight && flight.startAt < due && flight.arriveAt > now ? [flight.arriveAt] : []);
+    if (!landings.length) {
+      mated.push(x.seat);
+      continue;
+    }
+    x.until = Math.max(...landings);
+    s.hidden.rescue[x.seat] = { due, until: x.until };
+    c.ev.push({ e: 'check', seat: x.seat, by: [...x.by], until: x.until });
+  }
+  return mated;
 }
 
 /** The king topples; of several attackers the one that moved last gets the points. `settle` does the rest. */
