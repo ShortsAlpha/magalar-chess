@@ -15,7 +15,8 @@ export function Lobby() {
   return (
     <main class="lobi">
       <header class="ust-serit">
-        <h1 class="kucuk-tabela">Magalar Chess</h1>
+        <RoundButton icon="ev" label="Kahvehaneye dön" onClick={() => go('/')} />
+        <h1 class="kucuk-tabela">Arcade</h1>
         <InviteButton />
         <MuteButton />
         <RoundButton icon="cik" label="Çıkış yap" onClick={() => void leaveSession()} />
@@ -41,7 +42,7 @@ export function Lobby() {
   );
 }
 
-function Friends() {
+export function Friends() {
   const { players } = lobby.value!;
   return (
     <section class="ahali" aria-label="Kimler burada">

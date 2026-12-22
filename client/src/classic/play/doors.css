@@ -1,0 +1,34 @@
+/* The room after coming in. Both places share one wall and one floor; a post stands between them. */
+.kahve { min-height: 100dvh; display: flex; flex-direction: column; background: var(--cuha-koyu); }
+.kahve > .ust-serit { width: 100%; max-width: 1240px; margin: 0 auto; }
+.kahve-ahali { width: min(860px, 100% - 2 * var(--kenar)); margin: 0 auto 20px; min-height: 104px; }
+.kahve .isim-istakasi { --satir: 104px; }
+.kahve-oda { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 440px; border-top: 10px solid #38200f; box-shadow: inset 0 3px 0 #7d4b2d; }
+.yer { position: relative; display: flex; align-items: flex-end; overflow: hidden; color: var(--fildisi); text-decoration: none; isolation: isolate; }
+.yer + .yer { border-left: 14px solid; border-image: linear-gradient(90deg, #38200f, #7d4b2d 45%, #38200f) 1; }
+.yer-resim { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.3, 1), filter 0.4s; transform-origin: 50% 62%; }
+@media (hover: hover) { .yer:hover .yer-resim { transform: scale(1.035); filter: brightness(1.13); } }
+.yer:focus-visible { outline-offset: -6px; box-shadow: none; }
+.yer-yazi { width: 100%; display: grid; gap: 4px; padding: 90px clamp(18px, 3vw, 44px) calc(26px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgb(6 22 16 / 0.9) 42%); }
+.yer-ad { font: 400 clamp(2rem, 4.4vw, 3.4rem)/1.05 var(--tabela); color: #fbf1da; text-shadow: 0 0.03em 0 #c98f2c, 0 0.06em 0 #6c230c, 0 0.12em 0.18em rgb(0 0 0 / 0.6); }
+.yer-soz { font-size: 1.06rem; font-weight: 550; text-wrap: balance; }
+.yer-kim { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 1.5em; font-weight: 700; color: #ffd88b; }
+.yer-kim b { color: var(--fildisi); }
+.cam-yazi { font-family: var(--tabela); fill: #f0c25a; stroke: #7a4d10; stroke-width: 1.5; }
+@media (prefers-reduced-motion: reduce) { .yer:hover .yer-resim { transform: none; } }
+
+@media (max-width: 760px) {
+  .kahve-ahali { margin-bottom: 14px; }
+  .kahve .isim-istakasi { --satir: 84px; }
+  .kahve .isim-tasi.buyuk { font-size: 0.9rem; gap: 5px; padding-bottom: 10px; }
+  .kahve .isim-tasi.buyuk .oyuk { width: 11px; height: 11px; }
+  .kahve-oda { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; min-height: 520px; border-top-width: 7px; }
+  .yer + .yer { border-left: 0; border-top: 9px solid #5b3420; border-image: none; }
+  /* The table has to stay visible above the caption. */
+  .yer-resim { height: 86vw; top: -14vw; }
+  .orta .yer-resim { top: -20vw; }
+  .yer-yazi { padding: 34px 18px 12px; gap: 0; background: linear-gradient(transparent, rgb(6 22 16 / 0.92) 46%); }
+  .yer-ad { font-size: 1.85rem; }
+  .yer-soz, .cam-yazi { display: none; }
+  .yer:last-child .yer-yazi { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+}
