@@ -1,0 +1,756 @@
+import { DurableObject } from 'cloudflare:workers';
+import {
+  applyAction, boardFor, boardOf, botAction, createGame, deflateView, DEFAULT_TURN_MS, finishNow,
+  humansOut, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
+  type Action, type ClientMsg, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
+  type RoomView, type Seat, type ServerMsg,
+} from '@shared';
+import { hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
+import type { GameReport } from './lobby';
+import { MAX_MESSAGE, parseMessage } from './messages';
+
+const SECOND = 1_000;
+/** Raise it when the shape of GameState changes: a running game of another version is given up on. */
+const STATE_VERSION = 2;
+/** A reload should cost nobody the host role, a longer absence should not hold up a running game. */
+const HOST_GRACE_MS = 10 * SECOND;
+const OFFLINE_MS = 30 * SECOND;
+/** Before a game there is no hurry: people leave the page to send the link around. */
+const WAITING_GRACE_MS = 3 * 60 * SECOND;
+const EMPTY_ROOM_MS = 10 * 60 * SECOND;
+/** Clients ping every 10 s, but browsers slow a hidden tab down to once a minute. After this a socket is dead. */
+const SILENT_MS = 90 * SECOND;
+/** In a realtime game they ping every 5 s, and whoever goes quiet counts as away; the socket stays open. */
+const REALTIME_SILENT_MS = 15 * SECOND;
+/** In a realtime game a bot takes over from a human who has not made a move for this long. */
+const REALTIME_IDLE_MS = 45 * SECOND;
+/** While a game runs, an alarm brings the object back should it be evicted or redeployed. */
+const HEARTBEAT_MS = 20 * SECOND;
+/** Realtime games change several times a second; losing a few seconds beats writing each change. */
+const REALTIME_SAVE_MS = 5 * SECOND;
+const BOT_NAMES = ['Çırak', 'Kalfa', 'Usta', 'Ocakçı', 'Garson', 'Dayı'];
+
+/** Messages a socket may send: a burst, then a steady rate. */
+const BURST = 40;
+const PER_SECOND = 15;
+const EMOTE_GAP_MS = 500;
+
+interface SeatPlan { playerId: string | null; bot: boolean; team: number }
+/** Someone at the table, seated or watching. `offAt` is when their last connection went away. */
+interface Person { id: string; since: number; offAt: number | null }
+interface RoomState {
+  code: string;
+  hostId: string;
+  config: RoomConfig;
+  status: RoomView['status'];
+  seats: SeatPlan[];
+  people: Person[];
+  seq: number;
+  emptySince: number | null;
+  gameId: string;
+  /** A result the lobby has not confirmed yet. */
+  report: GameReport | null;
+}
+interface Conn { tokens: number; at: number; heard: number; emoteAt: number }
+interface BotPlan { at: number; action: Action | null; moment: string }
+
+/** One table: seats, settings, and the authoritative game. */
+export class Room extends DurableObject<Env> {
+  private room: RoomState | null;
+  private game: GameState | null = null;
+  private readonly conns = new Map<WebSocket, Conn>();
+  private readonly bots = new Map<Seat, BotPlan>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Set while nobody is connected (or right after a restart): game time stands still. */
+  private pausedAt: number | null = null;
+  private savedAt = 0;
+  private alarmAt: number | null = null;
+  private toldLobby = '';
+  /** Realtime: when each human last did something in the game. */
+  private readonly actedAt = new Map<string, number>();
+  private readonly scale: number;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.scale = Number(env.WAIT_SCALE ?? 1);
+    this.room = ctx.storage.kv.get<RoomState>('room') ?? null;
+    if (!this.room) return;
+    const saved = ctx.storage.kv.get<{ version: number; at: number; state: GameState }>('game');
+    if (saved?.version === STATE_VERSION) {
+      this.game = { ...saved.state, board: boardOf(saved.state.board) };
+      if (this.playing) this.pausedAt = saved.at;
+    } else {
+      this.room.status = 'waiting';
+      this.setBoard();
+    }
+    const now = Date.now();
+    const lost = this.room.people.filter((p) => p.offAt === null && !this.socketsOf(p.id).length);
+    for (const p of lost) p.offAt = now;
+    if (this.anyoneOnline()) this.resume(now);
+    else if (this.room.emptySince === null) this.room.emptySince = now;
+    // Saved, because the object may be evicted and start over many times before the wait is up.
+    if (lost.length) this.saveRoom();
+  }
+
+  private get playing(): boolean {
+    return this.room?.status === 'playing' && this.game !== null;
+  }
+
+  private get realtime(): boolean {
+    return this.playing && MODES[this.game!.config.mode].tempo === 'realtime';
+  }
+
+  private get hostGrace(): number {
+    return (this.room!.status === 'waiting' ? WAITING_GRACE_MS : HOST_GRACE_MS) * this.scale;
+  }
+
+  private get seatGrace(): number {
+    return (this.room!.status === 'waiting' ? WAITING_GRACE_MS : OFFLINE_MS) * this.scale;
+  }
+
+  // ---- called by the lobby ----
+
+  open(code: string, hostId: string, mode: ModeId): void {
+    if (this.room) return;
+    const now = Date.now();
+    this.room = {
+      code, hostId, status: 'waiting', seats: [], people: [{ id: hostId, since: now, offAt: now }], seq: 0, emptySince: now, gameId: '',
+      report: null,
+      config: { mode, seatCount: 4, board: boardFor(mode, 4).kind, teams: 'ffa', turnMs: DEFAULT_TURN_MS },
+    };
+    this.fitSeats();
+    this.room.seats[0]!.playerId = hostId;
+    this.changed();
+    this.run();
+  }
+
+  // ---- sockets ----
+
+  override async fetch(request: Request): Promise<Response> {
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server);
+    const response = new Response(null, { status: 101, webSocket: client });
+    const { room } = this;
+    if (!room) {
+      hangUp(server, 4404, 'Böyle bir masa yok.');
+      return response;
+    }
+    const now = Date.now();
+    const id = request.headers.get(PLAYER_HEADER)!;
+    server.serializeAttachment(id);
+    this.connOf(server, now);
+
+    const person = room.people.find((p) => p.id === id);
+    const wasAway = person !== undefined && person.offAt !== null;
+    if (person) person.offAt = null;
+    else room.people.push({ id, since: now, offAt: null });
+    room.emptySince = null;
+    this.actedAt.set(id, now);
+    const paused = this.pausedAt !== null;
+    this.resume(now);
+    // Coming back takes the seat back from the bot; whoever sat here idle has to do something first.
+    const seat = this.seatOf(id);
+    let events: GameEvent[] = [];
+    if (this.playing && seat !== null && wasAway) events = setAuto(this.game!, seat, false);
+    this.passHostOn(now);
+
+    this.say(server, { t: 'room', room: this.view() });
+    if (this.game) {
+      this.say(server, {
+        t: 'game', seq: room.seq, now, events: [], view: deflateView(viewFor(this.game, seat)), full: true,
+      });
+    }
+    this.changed();
+    if (events.length || paused) this.publish(events, now, paused);
+    this.run();
+    return response;
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    const now = Date.now();
+    const id = ws.deserializeAttachment() as string | null;
+    if (!this.room || id === null) return hangUp(ws, 4404);
+
+    const conn = this.connOf(ws, now);
+    conn.heard = now;
+    conn.tokens = Math.min(BURST, conn.tokens + ((now - conn.at) / SECOND) * PER_SECOND);
+    conn.at = now;
+    if (--conn.tokens < 0) {
+      if (conn.tokens < -BURST * 4) hangUp(ws, 1008);
+      else if (conn.tokens > -2) this.refuse(ws, 'Biraz yavaşla.');
+      return;
+    }
+    this.heardFrom(id, now);
+    const msg = typeof message === 'string' && message.length <= MAX_MESSAGE ? parseMessage(message) : null;
+    if (!msg) return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
+    try {
+      this.handle(ws, conn, id, msg, now);
+    } catch (e) {
+      console.error(e);
+      this.refuse(ws, 'Bu olmadı. Sayfayı yenileyip yeniden dene.');
+    }
+    // After a restart the first message gets the game going again.
+    if (this.playing && this.timer === undefined) this.run();
+  }
+
+  override webSocketClose(ws: WebSocket): void {
+    hangUp(ws, 1000);
+    this.gone(ws);
+  }
+
+  override webSocketError(ws: WebSocket): void {
+    this.gone(ws);
+  }
+
+  private gone(ws: WebSocket): void {
+    this.conns.delete(ws);
+    const id = ws.deserializeAttachment() as string | null;
+    if (!this.room || id === null || this.socketsOf(id, ws).length) return;
+    if (this.markAway(id, Date.now())) this.run();
+  }
+
+  private markAway(id: string, now: number): boolean {
+    const room = this.room!;
+    const person = room.people.find((p) => p.id === id);
+    if (!person || person.offAt !== null) return false;
+    person.offAt = now;
+    if (!this.anyoneOnline()) {
+      room.emptySince = now;
+      if (this.playing) this.pausedAt = now;
+      this.save(now);
+    }
+    this.changed();
+    return true;
+  }
+
+  /** A socket that had gone quiet speaks again. A bot in the seat stays until its human makes a move. */
+  private heardFrom(id: string, now: number): void {
+    const room = this.room!;
+    const person = room.people.find((p) => p.id === id);
+    if (person && person.offAt === null) return;
+    if (person) person.offAt = null;
+    else room.people.push({ id, since: now, offAt: null });
+    room.emptySince = null;
+    const paused = this.pausedAt !== null;
+    this.resume(now);
+    this.changed();
+    // All times have moved, so everyone needs the state again.
+    if (paused) this.publish([], now, true);
+    this.run();
+  }
+
+  // ---- messages ----
+
+  private handle(ws: WebSocket, conn: Conn, id: string, msg: ClientMsg, now: number): void {
+    const room = this.room!;
+    switch (msg.t) {
+      case 'ping':
+        return this.say(ws, { t: 'pong', c: msg.c, now });
+      case 'emote':
+        if (now - conn.emoteAt < EMOTE_GAP_MS) return;
+        conn.emoteAt = now;
+        return this.sayAll({ t: 'emote', playerId: id, id: msg.id });
+      case 'act':
+        return this.act(ws, id, msg.id, msg.action, now);
+      case 'finish':
+        if (!this.playing) return this.refuse(ws, 'Şu an oyun yok.');
+        if (this.seatOf(id) === null) return this.refuse(ws, 'Bu elde izleyicisin.');
+        this.advance(now);
+        if (!this.playing) return;
+        if (!humansOut(this.game!)) return this.refuse(ws, 'Oyunda hâlâ biri var, bitirmek için onu bekle.');
+        return this.publish(finishNow(this.game!, now), now);
+      case 'sit': {
+        const seat = room.seats[msg.seat];
+        if (room.status !== 'waiting') return this.refuse(ws, 'Oyun sürerken yer değiştiremezsin.');
+        if (!seat || (seat.playerId !== null && seat.playerId !== id)) return this.refuse(ws, 'Bu koltuk dolu, başka birine otur.');
+        for (const s of room.seats) if (s.playerId === id) s.playerId = null;
+        seat.playerId = id;
+        seat.bot = false;
+        return this.changed();
+      }
+      case 'stand':
+        if (room.status !== 'waiting') return this.refuse(ws, 'Oyun sürerken kalkamazsın, istersen çekil.');
+        for (const s of room.seats) if (s.playerId === id) s.playerId = null;
+        return this.changed();
+      default: {
+        if (room.hostId !== id) return this.refuse(ws, 'Bunu yalnız masayı kuran yapabilir.');
+        const error = this.hostAction(msg, now);
+        if (error) this.refuse(ws, error);
+      }
+    }
+  }
+
+  private hostAction(msg: Extract<ClientMsg, { t: 'bot' | 'team' | 'config' | 'start' | 'again' }>, now: number): string | null {
+    const room = this.room!;
+    if (msg.t === 'again') {
+      if (room.status !== 'over') return 'Bu el daha bitmedi.';
+      room.status = 'waiting';
+      this.game = null;
+      this.ctx.storage.kv.delete('game');
+      this.seatOffline(now);
+      this.changed();
+      this.run();
+      return null;
+    }
+    if (room.status !== 'waiting') return 'Oyun başladı, ayarlar artık değişmez.';
+    switch (msg.t) {
+      case 'bot': {
+        const seat = room.seats[msg.seat];
+        if (!seat) return 'Böyle bir koltuk yok.';
+        if (seat.playerId !== null) return 'Bu koltukta biri oturuyor.';
+        seat.bot = msg.on;
+        break;
+      }
+      case 'team': {
+        const seat = room.seats[msg.seat];
+        const teams = { ffa: 0, '2v2': 2, '3v3': 2, '2v2v2': 3 }[room.config.teams];
+        if (!seat || msg.team >= teams) return 'Böyle bir takım yok.';
+        seat.team = msg.team;
+        break;
+      }
+      case 'config': {
+        const error = this.configure(msg.patch);
+        if (error) return error;
+        break;
+      }
+      case 'start':
+        return this.start(now);
+    }
+    this.changed();
+    return null;
+  }
+
+  /** Takes a patch and brings every other setting in line with it. */
+  private configure(patch: Partial<Omit<RoomConfig, 'board'>>): string | null {
+    const { config } = this.room!;
+    const before = { ...config };
+    const { name, minSeats, maxSeats } = MODES[patch.mode ?? config.mode];
+    if (patch.seatCount !== undefined && patch.seatCount < minSeats) return `${name} en az ${minSeats} kişiyle oynanır.`;
+    Object.assign(config, patch);
+    config.seatCount = Math.min(maxSeats, Math.max(minSeats, config.seatCount));
+    this.setBoard();
+    if (!teamModesFor(config.mode, config.seatCount).includes(config.teams)) config.teams = 'ffa';
+    this.fitSeats(before.teams !== config.teams || before.mode !== config.mode);
+    return null;
+  }
+
+  private setBoard(): void {
+    const { config } = this.room!;
+    config.board = boardFor(config.mode, config.seatCount).kind;
+  }
+
+  /** Matches the seats to the seat count; people on a seat that goes away move to a free one if there is one. */
+  private fitSeats(resetTeams = false): void {
+    const { seats, config } = this.room!;
+    const { mode, teams, seatCount } = config;
+    const homeless = seats.splice(seatCount).filter((s) => s.playerId !== null);
+    while (seats.length < seatCount) seats.push({ playerId: null, bot: false, team: teamOf(mode, teams, seats.length) });
+    for (const { playerId } of homeless) {
+      const free = seats.find((s) => s.playerId === null && !s.bot) ?? seats.find((s) => s.playerId === null);
+      if (free) Object.assign(free, { playerId, bot: false });
+    }
+    if (resetTeams || teams === 'ffa') seats.forEach((s, i) => { s.team = teamOf(mode, teams, i); });
+  }
+
+  private start(now: number): string | null {
+    const room = this.room!;
+    const { config, seats } = room;
+    const { name, minSeats } = MODES[config.mode];
+    if (seats.length < minSeats) return `${name} en az ${minSeats} kişiyle oynanır.`;
+    if (seats.some((s) => s.playerId === null && !s.bot)) return 'Boş koltuk var. Bot oturt ya da koltuk sayısını azalt.';
+    if (!seats.some((s) => s.playerId !== null)) return 'Oyuna en az bir kişi oturmalı.';
+    if (config.teams !== 'ffa') {
+      const size = config.teams === '3v3' ? 3 : 2;
+      const teams = [...new Set(seats.map((s) => s.team))];
+      if (teams.some((t) => seats.filter((s) => s.team === t).length !== size)) return 'Takımlar eşit değil. Her takımda aynı sayıda kişi olmalı.';
+    }
+    this.game = createGame({
+      mode: config.mode, teams: config.teams, turnMs: config.turnMs,
+      seed: crypto.getRandomValues(new Int32Array(1))[0]!,
+      seats: seats.map((s, seat) => ({
+        seat, name: this.seatName(s, seat)!, playerId: s.playerId, bot: s.bot, team: s.team,
+      })),
+    }, now);
+    room.status = 'playing';
+    room.gameId = crypto.randomUUID();
+    this.bots.clear();
+    this.actedAt.clear();
+    for (const p of room.people) this.actedAt.set(p.id, now);
+    this.pausedAt = null;
+    this.changed();
+    this.publish([], now, true);
+    this.save(now);
+    this.run();
+    return null;
+  }
+
+  private act(ws: WebSocket, id: string, msgId: number, action: Action, now: number): void {
+    const seat = this.seatOf(id);
+    const { game } = this;
+    if (!this.playing || !game || seat === null) {
+      return this.say(ws, { t: 'reject', id: msgId, error: this.playing ? 'Bu elde izleyicisin.' : 'Şu an oyun yok.' });
+    }
+    // Catch up first, so a move that arrives after the deadline does not count.
+    this.advance(now);
+    if (!this.playing) return this.say(ws, { t: 'reject', id: msgId, error: 'Oyun bitti.' });
+
+    this.actedAt.set(id, now);
+    // Any sign of life takes the seat back from the bot.
+    const back = setAuto(game, seat, false);
+    if (back.length) this.bots.delete(seat);
+    const readyBefore = game.seats.map((s) => s.ready).join();
+    const done = applyAction(game, seat, action, now);
+    if (!done.ok) {
+      this.say(ws, { t: 'reject', id: msgId, error: done.error });
+      if (back.length) this.publish(back, now);
+      return this.run();
+    }
+    const events = [...back, ...done.events];
+    // A secret plan is nobody else's business, not even that there is one.
+    const quiet = events.length === 0 && game.phase === 'plan' && game.seats.map((s) => s.ready).join() === readyBefore;
+    this.publish(events, now, false, quiet ? id : undefined);
+    this.run();
+  }
+
+  // ---- the game loop ----
+
+  /** Brings everything up to date and arranges to be called again when the next thing is due. */
+  private run(): void {
+    const now = Date.now();
+    if (!this.room) return;
+    this.checkPeople(now);
+    this.advance(now);
+    this.schedule(now);
+  }
+
+  /** Runs the engine and the bots up to `now`, one published batch per step. */
+  private advance(now: number): void {
+    // Bounded, so that a clock that jumped cannot keep one call busy for long; the rest follows at once.
+    for (let i = 0; i < 50 && this.playing && this.pausedAt === null; i++) {
+      const game = this.game!;
+      const wake = nextWakeAt(game);
+      this.planBots(now);
+      const bot = [...this.bots].filter(([, x]) => x.at <= now).sort((a, b) => a[1].at - b[1].at)[0];
+      if (wake !== null && wake <= now && (!bot || wake <= bot[1].at)) {
+        const events = tick(game, now);
+        // An empty hill is worth nothing, not even a message.
+        if (events.length) this.publish(events, now);
+      } else if (bot) {
+        const [seat, { action }] = bot;
+        this.bots.delete(seat);
+        if (!action) continue;
+        const readyBefore = game.seats.map((s) => s.ready).join();
+        const done = applyAction(game, seat, action, now);
+        if (!done.ok) continue;
+        const quiet = !done.events.length && game.seats.map((s) => s.ready).join() === readyBefore;
+        this.publish(done.events, now, false, quiet ? (game.seats[seat]!.playerId ?? '') : undefined);
+      } else return;
+    }
+  }
+
+  private planBots(now: number): void {
+    const game = this.game!;
+    const realtime = game.phase === 'play' && game.turn === null;
+    const moment = `${game.round}:${game.turn}:${game.phase}`;
+    for (const { seat, bot, auto, alive } of game.seats) {
+      const plan = this.bots.get(seat);
+      if (!alive || !(bot || auto)) {
+        this.bots.delete(seat);
+        continue;
+      }
+      if (plan && plan.moment === moment) continue;
+      const idea = botAction(game, seat, now);
+      if (idea) this.bots.set(seat, { at: now + idea.delayMs, action: idea.action, moment });
+      else if (realtime) this.bots.set(seat, { at: now + SECOND, action: null, moment });
+      else this.bots.delete(seat);
+    }
+  }
+
+  /** Sends the state after a step to everyone, each with their own view; `only` limits it to one player. */
+  private publish(events: GameEvent[], now: number, full = false, only?: string): void {
+    const room = this.room!;
+    const game = this.game!;
+    room.seq++;
+    const texts = new Map<Seat | null, string>();
+    for (const ws of this.sockets()) {
+      const id = ws.deserializeAttachment() as string;
+      if (only !== undefined && id !== only) continue;
+      const seat = this.seatOf(id);
+      let text = texts.get(seat);
+      if (text === undefined) {
+        const msg: ServerMsg = { t: 'game', seq: room.seq, now, events, view: deflateView(viewFor(game, seat)), full };
+        texts.set(seat, (text = JSON.stringify(msg)));
+      }
+      send(ws, text);
+    }
+    if (game.phase === 'over') this.finish(now);
+    else if (game.config.mode !== 'simsek' && game.config.mode !== 'taht') this.save(now);
+    else if (now - this.savedAt >= REALTIME_SAVE_MS) this.save(now);
+  }
+
+  private finish(now: number): void {
+    const room = this.room!;
+    const { seats, result } = this.game!;
+    if (room.status !== 'playing' || !result) return;
+    room.status = 'over';
+    this.bots.clear();
+    const human = (seat: Seat) => (seats[seat]!.bot ? null : seats[seat]!.playerId);
+    const ids = (list: Seat[]) => list.map(human).filter((x) => x !== null);
+    room.report = {
+      gameId: room.gameId, humans: ids(seats.map((s) => s.seat)), winners: ids(result.winners), tea: ids(result.tea),
+      coop: result.coop,
+    };
+    this.save(now);
+    this.changed();
+    this.deliverReport();
+  }
+
+  /** The lobby ignores a game it already knows, so trying again is safe. */
+  private deliverReport(): void {
+    const report = this.room?.report;
+    if (!report) return;
+    this.ctx.waitUntil(
+      lobbyOf(this.env).report(report).then(
+        () => {
+          if (this.room?.report?.gameId !== report.gameId) return;
+          this.room.report = null;
+          this.saveRoom();
+        },
+        (e: unknown) => console.error('report failed, the next alarm tries again', e),
+      ),
+    );
+  }
+
+  // ---- people ----
+
+  private checkPeople(now: number): void {
+    const room = this.room!;
+    for (const ws of this.sockets()) {
+      if (now - this.connOf(ws, now).heard < SILENT_MS) continue;
+      hangUp(ws, 4408);
+      this.gone(ws);
+    }
+    if (this.realtime) {
+      for (const p of room.people) {
+        const quiet = this.socketsOf(p.id).every((ws) => now - this.connOf(ws, now).heard >= REALTIME_SILENT_MS);
+        if (p.offAt === null && quiet) this.markAway(p.id, now);
+      }
+    }
+    let changed = this.passHostOn(now);
+    if (room.status !== 'playing') changed = this.seatOffline(now) || changed;
+    else if (this.pausedAt === null) {
+      for (const p of room.people) {
+        const seat = this.seatOf(p.id);
+        if (seat === null || !this.game!.seats[seat]!.alive || this.game!.seats[seat]!.auto) continue;
+        if (now < this.takeoverAt(p, now)) continue;
+        this.publish(setAuto(this.game!, seat, true), now);
+      }
+    }
+    if (changed) this.changed();
+  }
+
+  /** When a bot takes over from this person if nothing changes; Infinity when nothing points that way. */
+  private takeoverAt(p: Person, now: number): number {
+    const gone = p.offAt === null ? Infinity : p.offAt + this.seatGrace;
+    if (!this.realtime) return gone;
+    const acted = this.actedAt.get(p.id);
+    if (acted === undefined) this.actedAt.set(p.id, now);
+    return Math.min(gone, (acted ?? now) + REALTIME_IDLE_MS);
+  }
+
+  /** Before and after a game, people who have been away for a while lose their seat. */
+  private seatOffline(now: number): boolean {
+    const room = this.room!;
+    if (room.status !== 'waiting') return false;
+    const left = room.people.filter((p) => p.offAt !== null && now - p.offAt >= this.seatGrace).map((p) => p.id);
+    if (!left.length) return false;
+    room.people = room.people.filter((p) => !left.includes(p.id));
+    for (const s of room.seats) if (s.playerId !== null && left.includes(s.playerId)) s.playerId = null;
+    return true;
+  }
+
+  /** Gives the host role to whoever has been here longest once the host has been gone for a while. */
+  private passHostOn(now: number): boolean {
+    const room = this.room!;
+    const host = room.people.find((p) => p.id === room.hostId);
+    if (host ? host.offAt === null || now - host.offAt < this.hostGrace : room.people.length === 0) return false;
+    const next = room.people.filter((p) => p.offAt === null).sort((a, b) => a.since - b.since)[0];
+    if (!next) return false;
+    room.hostId = next.id;
+    return true;
+  }
+
+  private anyoneOnline(): boolean {
+    return this.room!.people.some((p) => p.offAt === null);
+  }
+
+  /** Continues a paused game as if no time had passed. */
+  private resume(now: number): void {
+    if (this.pausedAt === null) return;
+    shiftClock(this.game!, Math.max(0, now - this.pausedAt));
+    this.pausedAt = null;
+    this.bots.clear();
+    // Everyone gets their full grace period from here.
+    for (const p of this.room!.people) if (p.offAt !== null) p.offAt = now;
+    for (const id of this.actedAt.keys()) this.actedAt.set(id, now);
+  }
+
+  // ---- waking up again ----
+
+  private schedule(now: number): void {
+    clearTimeout(this.timer ?? null);
+    this.timer = undefined;
+    const room = this.room!;
+    const due: number[] = [];
+    const running = this.playing && this.pausedAt === null;
+    for (const p of room.people) {
+      if (p.offAt !== null && p.id === room.hostId && this.anyoneOnline()) due.push(p.offAt + this.hostGrace);
+      if (p.offAt !== null && room.status === 'waiting') due.push(p.offAt + this.seatGrace);
+      const seat = running ? this.seatOf(p.id) : null;
+      if (seat !== null && this.game!.seats[seat]!.alive && !this.game!.seats[seat]!.auto) due.push(this.takeoverAt(p, now));
+    }
+    if (this.realtime) {
+      const online = this.sockets().map((ws) => this.connOf(ws, now).heard + REALTIME_SILENT_MS);
+      due.push(...online.filter((at) => at > now));
+    }
+    if (room.emptySince !== null) due.push(room.emptySince + EMPTY_ROOM_MS * this.scale);
+    if (room.report) due.push(now + HEARTBEAT_MS);
+
+    if (running) {
+      const wake = nextWakeAt(this.game!);
+      if (wake !== null) due.push(wake);
+      for (const { at } of this.bots.values()) due.push(at);
+      this.timer = setTimeout(() => this.onTimer(), Math.max(0, Math.min(...due, now + HEARTBEAT_MS) - now));
+      if (this.alarmAt === null || this.alarmAt < now + HEARTBEAT_MS / 2) this.setAlarm(now + HEARTBEAT_MS);
+      return;
+    }
+    // No timer here: an idle table may hibernate, and the alarm wakes it.
+    for (const ws of this.sockets()) due.push(this.connOf(ws, now).heard + SILENT_MS);
+    const next = Math.max(now + SECOND, Math.min(...due));
+    if (next === Infinity) return;
+    // An alarm that comes too early only looks around and sets the next one, which saves writes.
+    if (this.alarmAt === null || this.alarmAt > next || this.alarmAt <= now) this.setAlarm(next);
+  }
+
+  private onTimer(): void {
+    this.timer = undefined;
+    try {
+      this.run();
+    } catch (e) {
+      console.error(e);
+      this.timer = setTimeout(() => this.onTimer(), 5 * SECOND);
+    }
+  }
+
+  private setAlarm(at: number): void {
+    this.alarmAt = at;
+    this.ctx.waitUntil(this.ctx.storage.setAlarm(at));
+  }
+
+  override async alarm(): Promise<void> {
+    this.alarmAt = null;
+    const { room } = this;
+    if (!room) return;
+    const now = Date.now();
+    if (room.emptySince !== null && now - room.emptySince >= EMPTY_ROOM_MS * this.scale && !room.report) {
+      await lobbyOf(this.env).updateRoom(room.code, null, []);
+      clearTimeout(this.timer ?? null);
+      this.room = null;
+      this.game = null;
+      await this.ctx.storage.deleteAll();
+      return;
+    }
+    this.deliverReport();
+    this.run();
+  }
+
+  // ---- telling and saving ----
+
+  /** After any change to the table itself: save it, show it to everyone here and in the lobby. */
+  private changed(): void {
+    const room = this.room!;
+    this.saveRoom();
+    this.sayAll({ t: 'room', room: this.view() });
+    const present = room.people.filter((p) => p.offAt === null).map((p) => p.id);
+    const summary: RoomSummary = {
+      code: room.code, mode: room.config.mode, status: room.status, hostName: nameOf(this.env, room.hostId),
+      seated: room.seats.map((s, i) => this.seatName(s, i)).filter((x) => x !== null),
+      seatCount: room.config.seatCount,
+    };
+    const news = JSON.stringify([summary, present]);
+    if (news === this.toldLobby) return;
+    this.toldLobby = news;
+    this.ctx.waitUntil(
+      lobbyOf(this.env).updateRoom(room.code, summary, present).catch((e: unknown) => {
+        console.error('lobby update failed', e);
+        this.toldLobby = '';
+      }),
+    );
+  }
+
+  private saveRoom(): void {
+    this.ctx.storage.kv.put('room', this.room);
+  }
+
+  private save(now: number): void {
+    this.saveRoom();
+    if (!this.game) return;
+    // The cells follow from the shape, and they are a third of the state.
+    const state = { ...this.game, board: { ...this.game.board, cells: [] } };
+    this.ctx.storage.kv.put('game', { version: STATE_VERSION, at: now, state });
+    this.savedAt = now;
+  }
+
+  private view(): RoomView {
+    const room = this.room!;
+    const online = (id: string) => room.people.some((p) => p.id === id && p.offAt === null);
+    return {
+      code: room.code, hostId: room.hostId, config: room.config, status: room.status,
+      seats: room.seats.map((s, seat) => ({
+        seat, playerId: s.playerId, name: this.seatName(s, seat), bot: s.bot, team: s.team,
+        online: s.bot || (s.playerId !== null && online(s.playerId)),
+      })),
+      spectators: room.people
+        .filter((p) => p.offAt === null && !room.seats.some((s) => s.playerId === p.id))
+        .map((p) => ({ playerId: p.id, name: nameOf(this.env, p.id) })),
+    };
+  }
+
+  private seatName(s: SeatPlan, seat: number): string | null {
+    if (s.playerId !== null) return nameOf(this.env, s.playerId);
+    return s.bot ? BOT_NAMES[seat]! : null;
+  }
+
+  private seatOf(id: string): Seat | null {
+    const seat = this.room!.seats.findIndex((s) => s.playerId === id);
+    return seat < 0 ? null : seat;
+  }
+
+  private sockets(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN && ws.deserializeAttachment() !== null);
+  }
+
+  private socketsOf(id: string, except?: WebSocket): WebSocket[] {
+    return this.sockets().filter((ws) => ws !== except && ws.deserializeAttachment() === id);
+  }
+
+  /** Per-connection bookkeeping; lost on hibernation, which only makes it start fresh. */
+  private connOf(ws: WebSocket, now: number): Conn {
+    let conn = this.conns.get(ws);
+    if (!conn) this.conns.set(ws, (conn = { tokens: BURST, at: now, heard: now, emoteAt: 0 }));
+    return conn;
+  }
+
+  private say(ws: WebSocket, msg: ServerMsg): void {
+    send(ws, JSON.stringify(msg));
+  }
+
+  private sayAll(msg: ServerMsg): void {
+    const text = JSON.stringify(msg);
+    for (const ws of this.sockets()) send(ws, text);
+  }
+
+  private refuse(ws: WebSocket, error: string): void {
+    this.say(ws, { t: 'error', error });
+  }
+}

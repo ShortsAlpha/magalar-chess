@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { ablative, accusative, genitive, locative, teaLine } from './ek';
+
+describe('ablative', () => {
+  it.each([
+    ['Ali', "Ali'den"], ['Ayşe', "Ayşe'den"], ['Umut', "Umut'tan"], ['Yunus', "Yunus'tan"],
+    ['Burak', "Burak'tan"], ['Elif', "Elif'ten"], ['Barış', "Barış'tan"], ['Genç', "Genç'ten"],
+    ['Recep', "Recep'ten"], ['Fatih', "Fatih'ten"], ['Gül', "Gül'den"], ['Songül', "Songül'den"],
+    ['Doğan', "Doğan'dan"], ['Özgür', "Özgür'den"], ['Ilgın', "Ilgın'dan"], ['Banu', "Banu'dan"],
+    ['IŞIK', "IŞIK'tan"], ['İPEK', "İPEK'ten"], ['Kemal', "Kemal'den"], ['Vural', "Vural'dan"],
+    ['Resul', "Resul'den"], ['Ali Umut', "Ali Umut'tan"], ['Lâle', "Lâle'den"], ['Max', "Max'tan"],
+    ['Oyuncu 1', "Oyuncu 1'den"], ['Oyuncu 3', "Oyuncu 3'ten"], ['Oyuncu 6', "Oyuncu 6'dan"],
+    ['Oyuncu 10', "Oyuncu 10'dan"], ['Oyuncu 40', "Oyuncu 40'tan"], ['Bot 9', "Bot 9'dan"], ['BJK', "BJK'den"],
+  ])('%s', (name, want) => expect(ablative(name)).toBe(want));
+});
+
+it('locative', () => {
+  expect(locative('Umut')).toBe("Umut'ta");
+  expect(locative('Oyuncu 2')).toBe("Oyuncu 2'de");
+});
+
+it('genitive', () => {
+  expect(['Ali', 'Umut', 'Ayşe', 'Banu', 'Gül', 'Kemal', 'Oyuncu 3', 'Oyuncu 6'].map(genitive)).toEqual([
+    "Ali'nin", "Umut'un", "Ayşe'nin", "Banu'nun", "Gül'ün", "Kemal'in", "Oyuncu 3'ün", "Oyuncu 6'nın",
+  ]);
+});
+
+it('accusative', () => {
+  expect(['Ali', 'Umut', 'Banu', 'Doğan', 'Oyuncu 4', 'Oyuncu 2'].map(accusative)).toEqual([
+    "Ali'yi", "Umut'u", "Banu'yu", "Doğan'ı", "Oyuncu 4'ü", "Oyuncu 2'yi",
+  ]);
+});
+
+it('tea line', () => {
+  expect(teaLine(['Ali'])).toBe("Çaylar Ali'den!");
+  expect(teaLine(['Ali', 'Umut'])).toBe("Çaylar Ali ve Umut'tan!");
+  expect(teaLine(['Ali', 'Umut', 'Ayşe'])).toBe("Çaylar Ali, Umut ve Ayşe'den!");
+});

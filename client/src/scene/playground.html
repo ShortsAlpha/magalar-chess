@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Scene playground</title>
+    <style>
+      body { margin: 0; background: #07281f; color: #f3e9d2; font: 13px system-ui, sans-serif; overflow: hidden; }
+      #stage { position: fixed; inset: 0; }
+      #panel { position: fixed; left: 8px; top: 8px; width: 210px; max-height: calc(100vh - 16px); overflow: auto; background: #0009; padding: 8px; border-radius: 6px; }
+      body.bare #panel { display: none; }
+      #panel button { margin: 2px; font: inherit; }
+      #info { white-space: pre; margin-top: 6px; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="panel"></div>
+    <script type="module" src="./playground.ts"></script>
+  </body>
+</html>

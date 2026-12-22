@@ -1,0 +1,127 @@
+<p align="center">
+  <img src="docs/media/hero.webp" width="100%" alt="A six-player hexagonal chess board on a green felt table; the outer ring cracks and falls into the dark" />
+</p>
+
+<h1 align="center">Magalar Chess</h1>
+
+<p align="center">
+  Arcade chess for up to six friends around one coffeehouse table.<br />
+  Live rooms, seven modes, and the loser pays for the tea.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ShortsAlpha/magalar-chess/actions/workflows/ci.yml"><img src="https://github.com/ShortsAlpha/magalar-chess/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/TypeScript-strict-3178c6" alt="TypeScript, strict" />
+  <img src="https://img.shields.io/badge/three.js-table-0E4B3A" alt="three.js" />
+  <img src="https://img.shields.io/badge/Cloudflare-Durable%20Objects-f38020" alt="Cloudflare Durable Objects" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D9A441" alt="MIT license" /></a>
+</p>
+
+Chess is a game for two, and there are six of us. So this is a *kıraathane*, a Turkish coffeehouse table at night, where everyone sits down at once. Names are ivory okey tiles on a wooden rack, your remaining time is the tea left in your glass, and whoever finishes last gets a tally mark in the credit notebook.
+
+The interface is in Turkish. The code and this page are in English.
+
+## Seven modes
+
+Kings are never captured. You go out by mate, as in ordinary chess, and your army turns to stone where it stands. In the real-time modes a king in check has six seconds to get away.
+
+| Mode | Tempo | What happens |
+|---|---|---|
+| **Meydan** | Turns | Full armies on one board. The last king standing wins. |
+| **Şimşek** | Real time | No turns. Any piece can jump at any moment, then has to cool down. A piece in the air cannot be hit, so you can dodge. |
+| **Çöküş** | Turns | The board cracks and falls away ring by ring, with whoever is still standing on it. |
+| **Istaka** | Turns | Ten power tiles: freeze, bomb, teleport, shield, double move, swap, recruit, promote, dig a hole, steal. |
+| **Gizli Hamle** | Simultaneous | Everyone plans in secret, then all moves happen at once. Two pieces landing on one cell destroy each other. |
+| **Taht** | Real time | Hold the centre for points. Captured pieces come back. |
+| **Çaydanlık** | Co-op | All players together defend a teapot against eight waves. |
+
+The board takes its shape from the number of players: a square for two, a triangle for three, a cross for four, a pentagon for five and a hexagon for six. Every seat is the same as every other. Play alone against everyone or in teams, and fill empty seats with bots.
+
+<p align="center">
+  <img src="docs/media/boards.webp" width="100%" alt="The five boards from above: square, triangle, cross, pentagon and hexagon" />
+</p>
+
+<p align="center">
+  <img src="docs/media/login.webp" width="49%" alt="Login screen: player names on okey tiles standing on a wooden rack" />
+  <img src="docs/media/lobby.webp" width="49%" alt="Lobby with open tables, seven mode tiles and the tea debt notebook" />
+</p>
+<p align="center">
+  <img src="docs/media/teapot.webp" width="49%" alt="Co-op mode: six armies around a brass teapot, enemies closing in from the rim" />
+  <img src="docs/media/result.webp" width="49%" alt="Result screen with a podium and a tray of tea for the loser" />
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["UI<br/>Preact + signals"]
+    Scene["Table<br/>three.js"]
+    UI <--> Scene
+  end
+  subgraph Cloudflare
+    Worker["Worker<br/>login, static files"]
+    Lobby["Lobby<br/>Durable Object"]
+    Room["Room<br/>Durable Object, one per table"]
+    Worker --> Lobby
+    Worker --> Room
+    Room -- result --> Lobby
+  end
+  UI <-- WebSocket --> Room
+  UI <-- WebSocket --> Lobby
+  Engine(["shared/ engine"]) -.-> UI
+  Engine -.-> Room
+```
+
+- **One engine, two homes.** `shared/` is a pure, deterministic state machine: no clock, no DOM, seeded randomness, plain JSON state. The room runs it as the authority; the browser uses the same code to show legal moves without asking.
+- **Events and a snapshot.** Every update carries what happened and what is now true. The 3D table animates the events and always settles on the snapshot, so a lost or late message cannot leave a ghost piece on the board.
+- **Secrets stay on the server.** Each player gets their own view. Hidden plans and the tiles in someone else's hand are never sent.
+- **Rooms survive.** A table keeps its state in storage and continues after a restart. If you lose your connection, a bot plays for you until you are back.
+- **Everything is made in code.** Pieces, wood grain, tea, steam and every sound are generated at runtime. There are no model, texture or audio files.
+
+The full rules and contracts are in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Run it
+
+You need Node.js 22 or newer.
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars   # player names, group code, session secret
+npm run dev                      # http://localhost:5180
+```
+
+| Command | What it does |
+|---|---|
+| `npm test` | Rules, and bot games through every mode, seat count, board and team setup |
+| `npm run test:server` | Plays full games over real WebSockets against a local worker (a few minutes) |
+| `npm run typecheck` | Type checks everything |
+| `npm run build` | Builds the client |
+
+## Host your own table
+
+It fits the free plan of Cloudflare Workers for a group of friends.
+
+```bash
+npx wrangler login
+npm run deploy
+npx wrangler secret put PLAYERS          # ["Ada","Deniz","Ege"], 2 to 8 names
+npx wrangler secret put GROUP_CODE       # the code your friends type in
+npx wrangler secret put SESSION_SECRET   # a long random string
+```
+
+There are no accounts: friends enter the group code and pick their name.
+
+## Layout
+
+```
+shared/   game engine, boards, bots, types
+worker/   Worker, Lobby and Room Durable Objects
+client/   Preact UI, three.js table, synthesised sound
+tests/    engine and server tests
+docs/     design document
+```
+
+## License
+
+[MIT](LICENSE)

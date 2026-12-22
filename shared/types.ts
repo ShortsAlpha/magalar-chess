@@ -1,0 +1,232 @@
+export type Seat = number;                       // 0..5, also the colour index
+export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
+export type PieceType = 'K' | 'Q' | 'R' | 'B' | 'N' | 'P';
+export type BoardKind = 'square' | 'tri' | 'cross' | 'penta' | 'hex';
+export type ModeId = 'meydan' | 'simsek' | 'cokus' | 'istaka' | 'gizli' | 'taht' | 'caydanlik';
+export type Tempo = 'turn' | 'realtime' | 'secret' | 'coop';
+export type TeamMode = 'ffa' | '2v2' | '3v3' | '2v2v2';
+export type TileId = 'buz' | 'bomba' | 'isinlan' | 'kalkan' | 'cift' | 'takas' | 'ajan' | 'terfi' | 'cukur' | 'asir';
+export type CellId = number;                     // index into Board.cells
+
+export interface Cell {
+  id: CellId;
+  /** Hex: 0, with a, b the axial q, r. Elsewhere the board is cut into one sector per corner: a, b are the distances from sides `sector` and `sector + 1`. */
+  sector: number; a: number; b: number;
+  shade: 0 | 1 | 2;                              // 2 only on hex; on tri and penta equal shades meet where two sectors do
+  ring: number;                                  // 0 = centre
+}
+/** size: cells from the rim to the centre (square 4, cross 7), or the hex radius. cut: cells missing along each corner. */
+export interface BoardShape { kind: BoardKind; size: number; cut: number }
+export interface Board extends BoardShape { cells: Cell[] }
+
+export interface SeatInfo {
+  seat: Seat; name: string; playerId: string | null;   // null = bot
+  bot: boolean; auto: boolean; team: number;
+  alive: boolean; eliminatedAt: number | null;         // order counter
+  score: number; tileCount: number; ready: boolean;
+  angle: number;                                       // radians; the seat sits at x = cos, z = sin (seat 0 at +z, then clockwise from above)
+  deadline: number | null;                             // server ms; what the tea glass shows
+}
+export interface Piece {
+  id: number; type: PieceType; owner: Owner;
+  cell: CellId | null;                                 // null while flying or waiting to respawn
+  home: CellId; moved: boolean; forward: number;       // forward: which way it faces; dirAngle(kind, forward) is the angle
+  hp: number;                                          // 1 except bosses
+  shield: boolean; frozen: number;                     // owner turns left
+  readyAt: number;                                     // realtime cooldown end, 0 = ready
+  flight: { from: CellId; to: CellId; startAt: number; arriveAt: number } | null;
+  respawnAt: number | null;
+}
+/** `by`: the attacking pieces; `until`: realtime only, server ms at which it becomes mate. */
+export interface Check { seat: Seat; by: number[]; until: number | null }
+/** Why a move the piece could otherwise make is not legal. See `whyNot` and `MOVE_PROBLEMS`. */
+export type MoveProblem = 'pinned' | 'inCheck' | 'kingAttacked';
+export interface HandTile { uid: number; tile: TileId }
+export interface Bomb { id: number; cell: CellId; seat: Seat; turnsLeft: number }
+export interface Plan { piece: number; to: CellId }
+
+export interface GameConfig {
+  mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seed: number;
+  seats: { seat: Seat; name: string; playerId: string | null; bot: boolean; team: number }[];
+}
+/** What a client gets: the state minus other people's secrets. */
+export interface GameView {
+  config: Omit<GameConfig, 'seed'>;
+  board: Board;
+  holes: CellId[];                                     // fallen cells
+  cracked: CellId[]; crackFallsAt: number | null;      // round number (turn/secret) or ms (realtime)
+  hill: CellId[];
+  potCells: CellId[];                                  // Çaydanlık: the cells under the teapot; nothing can enter them
+  seats: SeatInfo[]; pieces: Piece[]; bombs: Bomb[];
+  checks: Check[];                                     // every king under attack right now
+  phase: 'play' | 'plan' | 'players' | 'horde' | 'over';
+  round: number; turn: Seat | null; deadline: number | null; movesLeft: number;
+  tileUsed: boolean;                                   // Istaka: a tile was played this turn
+  movedThisTurn: number[];                             // Çift Hamle: these may not move again
+  hand: HandTile[];                                    // own tiles only
+  plans: Plan[];                                       // own plans only
+  wave: number; waves: number; potHp: number; potMaxHp: number;
+  startedAt: number; endsAt: number | null;
+  result: GameResult | null;
+}
+/** GameView as it travels: the board's cells follow from its shape. See inflateView(). */
+export type WireView = Omit<GameView, 'board'> & { board: BoardShape };
+
+export interface GameResult {
+  placements: { seat: Seat; place: number; score: number }[];
+  winners: Seat[];
+  tea: Seat[];                                         // who owes a tea: worst-placed humans if ≥ 2 humans played; in coop everyone on a loss, nobody on a win
+  coop: { won: boolean; wave: number } | null;
+  reason: 'last' | 'points' | 'coop';
+}
+export type Action =
+  | { type: 'move'; piece: number; to: CellId }        // in secret tempo: adds or replaces a plan
+  | { type: 'unplan'; piece: number }
+  | { type: 'tile'; uid: number; picks: CellId[] }
+  | { type: 'ready' }                                  // secret and coop
+  | { type: 'resign' };
+
+/**
+ * In the order things visibly happen. A move into an occupied cell is `move` (or `land`) first, then what it
+ * did there: `capture`, or `shield` off / `hit` followed by `bounce` when the attacker is thrown back.
+ * `clash` lists the pieces that break; a king that landed there too keeps the cell, two kings `bounce`.
+ * A king is never captured: whoever lands on one gets a `bounce`. `back` is usually where the piece came from.
+ * A seat that goes out loses its king without a further event (after `mate`, `collapse` or a resignation).
+ */
+export type GameEvent =
+  | { e: 'turn'; seat: Seat; deadline: number }
+  | { e: 'round'; n: number }
+  | { e: 'phase'; phase: GameView['phase']; deadline: number | null }
+  | { e: 'pass'; seat: Seat; why: 'timeout' | 'stuck' }
+  | { e: 'move'; piece: number; from: CellId; to: CellId; how: 'slide' | 'hop' }
+  | { e: 'launch'; piece: number; from: CellId; to: CellId; startAt: number; arriveAt: number }
+  | { e: 'land'; piece: number; cell: CellId }
+  // seat: who captured (null: horde, or a flying stone breaking on something)
+  | { e: 'capture'; piece: number; by: number | null; seat: Seat | null; cell: CellId; points: number }
+  | { e: 'hit'; piece: number; by: number | null; hp: number }
+  | { e: 'bounce'; piece: number; at: CellId; back: CellId }
+  | { e: 'clash'; cell: CellId; pieces: number[] }
+  // all listed pieces fly from `from` to `to` together; no `move` events follow, only clash, capture, promote, …
+  | { e: 'reveal'; plans: { seat: Seat; piece: number; from: CellId; to: CellId }[] }
+  | { e: 'promote'; piece: number; to: PieceType }
+  // when a king comes under attack, or under attack by one more piece
+  | { e: 'check'; seat: Seat; by: number[]; until: number | null }
+  // the king topples in place; `eliminate` follows, in Taht `spawn` (the king is back home) instead
+  | { e: 'mate'; seat: Seat; king: number; by: Seat | null }
+  | { e: 'eliminate'; seat: Seat; by: Seat | null }
+  | { e: 'petrify'; pieces: number[] }
+  | { e: 'crack'; cells: CellId[] }
+  // also a single piece landing in a hole, and the cell dropped by Çukur
+  | { e: 'collapse'; cells: CellId[]; pieces: number[] }
+  | { e: 'draw'; seat: Seat }
+  | { e: 'tile'; seat: Seat; tile: TileId; cells: CellId[] }
+  | { e: 'freeze'; piece: number } | { e: 'thaw'; piece: number }
+  | { e: 'shield'; piece: number; on: boolean }
+  | { e: 'teleport'; piece: number; from: CellId; to: CellId }
+  | { e: 'swap'; a: number; b: number }
+  | { e: 'convert'; piece: number; to: Seat }
+  | { e: 'bomb'; bomb: Bomb }
+  | { e: 'explode'; cell: CellId; cells: CellId[]; pieces: number[] }
+  | { e: 'spawn'; pieces: number[] }                   // horde, respawns, returned pieces
+  | { e: 'wave'; n: number }
+  // piece `by` hits the teapot and shatters
+  | { e: 'pot'; hp: number; by: number }
+  // once a second while someone holds the hill; seat null once when it becomes contested or empty
+  | { e: 'hill'; seat: Seat | null; points: number }
+  | { e: 'auto'; seat: Seat; on: boolean }
+  | { e: 'end'; result: GameResult };
+
+// ---- rooms and messages (section 7) ----
+
+export type ClientMsg =
+  | { t: 'sit'; seat: number } | { t: 'stand' }
+  | { t: 'bot'; seat: number; on: boolean } | { t: 'team'; seat: number; team: number }      // host
+  | { t: 'config'; patch: Partial<Omit<RoomConfig, 'board'>> } | { t: 'start' } | { t: 'again' }             // host
+  | { t: 'finish' }                                      // any seated human, once no human seat is alive (teams: on a living team)
+  | { t: 'act'; id: number; action: Action }
+  | { t: 'emote'; id: EmoteId }
+  | { t: 'ping'; c: number };
+export type ServerMsg =
+  | { t: 'room'; room: RoomView }
+  | { t: 'game'; seq: number; now: number; events: GameEvent[]; view: WireView; full: boolean } // full: no animation, just show
+  | { t: 'reject'; id: number; error: string }
+  | { t: 'emote'; playerId: string; id: EmoteId }
+  | { t: 'pong'; c: number; now: number }
+  | { t: 'error'; error: string };
+/** `board` follows from mode and seatCount, see boardFor(). */
+export interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number }
+export interface RoomView {
+  code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
+  seats: { seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean }[];
+  spectators: { playerId: string; name: string }[];
+}
+export type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
+export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
+export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }
+
+export interface PlayerRef { id: string; name: string }
+/** An invite does wherever the group code does. */
+export type LoginRequest = ({ code: string } | { invite: string }) & { playerId?: string };
+/** Without `playerId` the server answers with the names; with it, with `MeResponse` and a cookie. */
+export interface LoginResponse { players: (PlayerRef & { taken: boolean })[] }
+/** `invite`: a signed token for an invite link, valid for 30 days or until the group code changes. */
+export interface MeResponse { me: PlayerRef; invite: string }
+export interface ApiError { error: string }
+
+export type LobbyClientMsg =
+  | { t: 'create'; mode: ModeId }
+  // calls a friend to the table the sender is at; path: `/masa/KODU`. Refusals come back as `error`.
+  | { t: 'invite'; playerId: string; path: string };
+export type LobbyServerMsg =
+  | {
+      t: 'lobby'; me: PlayerRef;
+      players: (PlayerRef & { online: boolean; room: string | null })[];
+      rooms: RoomSummary[]; ledger: LedgerRow[]; coopBest: CoopBest | null;
+    }
+  | { t: 'created'; code: string }
+  | { t: 'invite'; from: PlayerRef; path: string; mode: ModeId }
+  | { t: 'error'; error: string };
+/** Best Çaydanlık run so far. */
+export interface CoopBest { wave: number; won: boolean; names: string[] }
+
+// ---- static descriptions and the server-side state ----
+
+export type ArmyId = 'full' | 'compact' | 'special';
+
+export interface ModeInfo {
+  id: ModeId; name: string; tagline: string;
+  how: string[];                                       // at most three short lines
+  tempo: Tempo; army: ArmyId;
+  minSeats: number; maxSeats: number;
+  teams: TeamMode[];                                   // see teamModesFor() for a given seat count
+}
+export interface TileInfo { id: TileId; name: string; text: string; picks: number; endsTurn: boolean }
+
+/** Full server state: a GameView plus what no client may see. `hand` and `plans` stay empty here. */
+export interface GameState extends GameView {
+  config: GameConfig;
+  hidden: Hidden;
+}
+/** Lists are indexed by seat. "When" is a round number, or ms in realtime modes. */
+export interface Hidden {
+  rng: number;
+  nextId: number;
+  hands: HandTile[][];
+  planned: Plan[][];
+  seatMoves: number[];                                 // coop: moves left this phase
+  turnsTaken: number[];
+  missed: number[];                                    // turns missed in a row
+  trail: { piece: number; from: CellId }[][];          // the last moves of each seat, so that bots do not go in circles
+  moveOrder: number[];                                 // piece ids, the one that moved last at the end
+  immuneUntil: number[];                               // Taht: no check for a king that has just come back
+  lastLaunch: number[];
+  eliminations: number;
+  outerRing: number;                                   // outermost ring still standing
+  crackAt: number | null;                              // when the next ring cracks
+  finalAt: number | null;                              // when the game ends on points
+  hillAt: number | null; hillSeat: Seat | null;        // next hill second, current holder
+  promoted: number[];                                  // pieces that started as pawns
+  lost: Piece[];                                       // coop: may come back between waves
+  waveRounds: number;
+  queue: { type: PieceType; hp: number }[][];          // coop: groups of this wave still to come
+}

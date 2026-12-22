@@ -1,0 +1,309 @@
+import { useSignal } from '@preact/signals';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { humansOut, MODES, kingCells, pieceAt, REALTIME, type CellId, type GameView, type SeatInfo } from '@shared';
+import { sound } from '../../audio';
+import { serverNow } from '../../net/clock';
+import { go } from '../../net/route';
+import { act, mySeat, notice, onGame, roomLink, room, takeBack, tell, view } from '../../net/store';
+import { EmoteArt, EMOTES, Icon, PieceIcon, Symbol, PIECE_NAMES, SEAT_NAMES } from '../art';
+import { Button, cx, Dialog, fit, MuteButton, RoundButton, secondsLeft, Stop, TeaGlass } from '../bits';
+import { locative } from '../ek';
+import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, showGame, tableBusy, tableState } from '../table';
+import { advice, attackers, myCheck } from './check';
+import { cancel, canMove, picked, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
+import { clearNews, news, remember, report } from './news';
+import { Bubble } from './Bubble';
+import { Rail } from './Rail';
+import { Result } from './Result';
+import { Strip } from './Strip';
+
+export function Game() {
+  const v = view.value!;
+  const seat = mySeat.value;
+  const top = useRef<HTMLDivElement>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const leaving = useSignal(false);
+  const talking = useSignal(false);
+  const showResult = useSignal(false);
+
+  useEffect(() => {
+    showGame(view.peek()!, mySeat.peek());
+    redraw();
+    remember(view.peek()!);
+    onTableTap(tap);
+    const off = onGame((events, next, full) => {
+      if (full) { showGame(next, mySeat.peek()); redraw(); remember(next); return; }
+      playEvents(events, next);
+      report(events, next);
+    });
+    return () => { off(); onTableTap(null); clearNews(); cancel(); };
+  }, []);
+
+  // The HUD says how much room it takes; the scene fits the board into the rest.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const a = top.current?.getBoundingClientRect();
+      const b = bottom.current?.getBoundingClientRect();
+      if (!a || !b) return;
+      const side = matchMedia('(min-width: 900px), (orientation: landscape) and (max-height: 540px)').matches;
+      setInsets({ top: side ? 12 : a.bottom, left: side ? a.right : 0, right: side ? Math.min(a.right, 24) : 0, bottom: innerHeight - b.top + 6 });
+    };
+    const watch = new ResizeObserver(measure);
+    if (top.current) watch.observe(top.current);
+    if (bottom.current) watch.observe(bottom.current);
+    addEventListener('resize', measure);
+    measure();
+    return () => { watch.disconnect(); removeEventListener('resize', measure); };
+  }, [tableState.value]);
+
+  // The spoon rings when the board has settled and it is really your move.
+  const now = stance.value;
+  useEffect(() => {
+    if (now !== 'mine' && now !== 'plan' && now !== 'coop') return;
+    return whenSettled(1200, () => { sound.spoon(); if (now === 'mine' && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(25); });
+  }, [now, now === 'mine' || now === 'plan' || now === 'coop' ? v.round : 0]);
+
+  // Sounds again when one more piece joins the attack.
+  const check = myCheck.value;
+  const threat = check ? check.by.join() : '';
+  useEffect(() => {
+    if (!threat) return;
+    return whenSettled(700, () => { sound.check(); if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 60]); });
+  }, [threat]);
+
+  const over = v.phase === 'over' && !!v.result;
+  useEffect(() => {
+    if (!over) { showResult.value = false; return; }
+    cancel();
+    let settled: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      settled = whenSettled(5000, () => {
+        showResult.value = true;
+        const lost = v.result!.coop ? !v.result!.coop.won : seat !== null && v.result!.tea.includes(seat);
+        if (lost) sound.lose(); else sound.win();
+      });
+    }, news.peek()?.mate ? 3200 : 900);
+    return () => { clearTimeout(timer); settled?.(); };
+  }, [over]);
+
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => { if (e.key === 'Escape' && !leaving.value) { cancel(); talking.value = false; } };
+    addEventListener('keydown', keys);
+    return () => removeEventListener('keydown', keys);
+  }, []);
+
+  if (tableState.value === 'missing') {
+    return (
+      <Stop icon="kopuk" title="Tahta çizilemiyor" text="Tarayıcın 3B çizimi (WebGL) açamadı. Tarayıcı ayarlarından donanım hızlandırmayı aç ya da başka bir tarayıcıyla gir. Koltuğun duruyor.">
+        <Button onClick={() => location.reload()}>Yeniden dene</Button>
+        <Button kind="ikincil" onClick={() => go('/')}>Masalara dön</Button>
+      </Stop>
+    );
+  }
+
+  const others = seat === null ? v.seats : [...v.seats.slice(seat + 1), ...v.seats.slice(0, seat)];
+  const me = seat === null ? null : v.seats[seat]!;
+  const online = roomLink.state.value === 'open';
+  return (
+    <div class={cx('oyun', `mod-${v.config.mode}`, now === 'mine' && 'sira-bende')}>
+      <h1 class="gizli-yazi">{MODES[v.config.mode].name}, masa {room.value?.code}</h1>
+      <div ref={top} class="oyun-ust">
+        <ol class={cx('istaka', 'oyuncular', `n${others.length}`)}>
+          {others.map((s) => <Player key={s.seat} v={v} s={s} ally={me !== null && v.config.teams !== 'ffa' && s.team === me.team} />)}
+        </ol>
+        <Strip v={v} />
+      </div>
+
+      <div class="oyun-orta">
+        <News />
+        {threat && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
+        {check?.until != null && <Countdown until={check.until} />}
+        {tableState.value === 'ready' && seat !== null && <Cursor v={v} />}
+      </div>
+
+      <div ref={bottom} class="oyun-alt">
+        <div class="araclar">
+          <RoundButton icon="cik" label="Masadan kalk" onClick={() => { leaving.value = true; }} />
+          <MuteButton />
+          <RoundButton icon={camera.value === 'top' ? 'egik' : 'ust'} label={camera.value === 'top' ? 'Koltuğundan bak' : 'Tepeden bak'} onClick={() => setCamera(camera.value === 'top' ? 'seat' : 'top')} />
+          <div class="soz-yeri">
+            <RoundButton icon="soz" label="Laf at" expanded={talking.value} onClick={() => { talking.value = !talking.value; }} />
+            {talking.value && (
+              <div class="soz-menu istaka" role="group" aria-label="Laf at">
+                {EMOTES.map((e) => (
+                  <button key={e.id} type="button" class="tas soz-tasi" onClick={() => { sound.pop(); tell({ t: 'emote', id: e.id }); talking.value = false; }}>
+                    <EmoteArt id={e.id} /><span>{e.text}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        {me?.auto && me.alive && online && !over && (
+          <div class="kagit uzakta" role="status">
+            <span>Uzak kaldın, yerine bot oynuyor.</span>
+            <Button onClick={takeBack}>Oyuna dön</Button>
+          </div>
+        )}
+        {me && online && !over && humansOut(v) && (
+          <div class="kagit uzakta" role="status">
+            <span>Masada yalnız botlar kaldı.</span>
+            <Button onClick={() => tell({ t: 'finish' })}>Eli bitir</Button>
+          </div>
+        )}
+        <Prompt v={v} />
+        <Rail v={v} me={me} />
+      </div>
+
+      {!online && (
+        <div class="kagit koptu" role="alert">
+          <Icon name="kopuk" />
+          <span><b>{roomLink.state.value === 'down' ? 'Sunucuya ulaşılamıyor.' : 'Bağlantın koptu.'}</b> {roomLink.state.value === 'down' ? 'Denemeye devam ediyoruz.' : 'Yeniden bağlanıyor, koltuğun duruyor.'}</span>
+          <Button kind="ikincil" onClick={() => roomLink.nudge()}>Şimdi dene</Button>
+        </div>
+      )}
+      {showResult.value && v.result && <Result v={v} result={v.result} />}
+
+      <Dialog open={leaving.value} onClose={() => { leaving.value = false; }} label="Masadan kalk">
+        <h2>Masadan kalkıyor musun?</h2>
+        <p>{me?.alive && !over ? 'Yerine bot oynar. Masa açık kaldıkça geri dönebilirsin.' : 'Masa açık kaldıkça geri dönebilirsin.'}</p>
+        <div class="dugmeler">
+          <Button onClick={() => go('/')}>Masalara dön</Button>
+          {me?.alive && !over && v.config.mode !== 'caydanlik' && (
+            <Button kind="ikincil" onClick={() => { act({ type: 'resign' }); leaving.value = false; }}>Pes et</Button>
+          )}
+          <Button kind="sade" onClick={() => { leaving.value = false; }}>Oyunda kal</Button>
+        </div>
+      </Dialog>
+    </div>
+  );
+}
+
+/** Runs once the table has stopped moving, or after `max` ms. Returns a canceller. */
+function whenSettled(max: number, run: () => void): () => void {
+  const start = performance.now();
+  let timer: ReturnType<typeof setTimeout>;
+  const look = () => {
+    if (tableBusy() && performance.now() - start < max) timer = setTimeout(look, 80);
+    else run();
+  };
+  timer = setTimeout(look, 60);
+  return () => clearTimeout(timer);
+}
+
+function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
+  const tempo = MODES[v.config.mode].tempo;
+  const active = v.phase !== 'over' && v.turn === s.seat;
+  const thinking = active || (s.deadline !== null && !s.ready && s.alive);
+  const seconds = active ? secondsLeft(s.deadline ?? v.deadline) : null;
+  const checked = s.alive && v.checks.some((c) => c.seat === s.seat);
+  const live = room.value?.seats[s.seat];
+  const gone = !s.bot && live !== undefined && !live.online;
+  return (
+    <li class={cx('oyuncu', active && 'sirasi', !s.alive && 'elendi')} aria-current={active ? 'true' : undefined}>
+      <TeaGlass deadline={thinking ? s.deadline ?? (active ? v.deadline : null) : null} total={turnTotal(v)} out={!s.alive} idle={s.ready ? 'empty' : 'full'} />
+      <span class="tas isim-tasi" style={{ '--yazi': `var(--yazi-${s.seat})` }}>
+        <Symbol seat={s.seat} />
+        <span class={cx('isim', fit(s.name))} title={s.name}>{s.name}</span>
+      </span>
+      <span class="oyuncu-alt">
+        {!s.alive ? <b>elendi</b> : (
+          <>
+            {seconds !== null ? <b class={cx('saniye', seconds <= 5 && 'az')}>{seconds} sn</b> : tempo !== 'coop' && !(tempo === 'secret' && s.ready) && <span>{s.score} puan</span>}
+            {ally && tempo !== 'coop' && <span class="ortak">ortağın</span>}
+            {(tempo === 'secret' || tempo === 'coop') && s.ready && <span class="hazir"><Icon name="tamam" />hazır</span>}
+            {v.config.mode === 'istaka' && (
+              <span class="gizli-taslar" role="img" aria-label={`${s.tileCount} güç taşı`}>{Array.from({ length: s.tileCount }, (_, i) => <i key={i} />)}</span>
+            )}
+            {(s.bot || s.auto) && <span class="bot-isareti" title={s.auto ? 'Yerine bot oynuyor' : 'Bot'}><Icon name="bot" /><span class="gizli-yazi">bot</span></span>}
+            {gone && <span class="kopuk-isareti" title="Bağlantısı yok"><Icon name="kopuk" /><span class="gizli-yazi">bağlantısı yok</span></span>}
+          </>
+        )}
+      </span>
+      {checked && <span class="sahta" title="Şah altında"><PieceIcon type="K" /><span class="gizli-yazi">şah altında</span></span>}
+      <Bubble playerId={s.playerId} />
+    </li>
+  );
+}
+
+function Prompt({ v }: { v: GameView }) {
+  const line = prompt(v);
+  const hint = notice.value;
+  useEffect(() => {
+    if (!hint) return;
+    const timer = setTimeout(() => { if (notice.value === hint) notice.value = null; }, 2400);
+    return () => clearTimeout(timer);
+  }, [hint]);
+  const waiting = stance.value === 'wait' && v.turn !== null ? `Sıra ${locative(v.seats[v.turn]!.name)}` : null;
+  const check = myCheck.value;
+  const alarm = check && !using.value && !picked.value && `${attackers(v, check.by)} şahını tehdit ediyor. ${advice(v, check, canMove(stance.value))}`;
+  const text = hint?.text ?? (alarm || (waiting && !selected.value ? waiting : line.text));
+  return (
+    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : line.strong && 'guclu')}>
+      {check && <b role="alert">Şah!</b>}
+      <p key={hint?.n ?? 0} class={cx(hint && 'silkin')} role="status" aria-live="polite">{text}</p>
+      {(using.value || selected.value !== null) && <button type="button" class="vazgec" onClick={cancel}><Icon name="kapat" />Vazgeç</button>}
+    </div>
+  );
+}
+
+function News() {
+  const n = news.value;
+  return (
+    <div class="haber-yeri" role="status" aria-live="polite">
+      {n && <p key={n.n} class={cx('kagit', 'haber', n.loud && 'manset')}>{n.text}{n.why && <small>{n.why}</small>}</p>}
+    </div>
+  );
+}
+
+/** Realtime only: this long to get out of check, big beside the board. */
+function Countdown({ until }: { until: number }) {
+  const left = secondsLeft(until) ?? 0;
+  useEffect(() => { if (left > 0) sound.second(left); }, [left]);
+  const run = useMemo(() => ({ '--sure': `${REALTIME.checkMs}ms`, '--gecen': `${until - serverNow() - REALTIME.checkMs}ms` }), [until]);
+  return (
+    <div class={cx('sah-sayac', left <= 2 && 'son')} role="timer" aria-label={`Şahtan çıkmak için ${left} saniye`}>
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="43" />
+        <circle key={until} class="kalan" cx="50" cy="50" r="43" pathLength="1" style={run} />
+      </svg>
+      <b key={left}>{left}</b>
+    </div>
+  );
+}
+
+/** Playing without a pointer: the arrows walk a brass ring over the board, Enter taps the cell. */
+function Cursor({ v }: { v: GameView }) {
+  const cell = useSignal<CellId | null>(null);
+  const spot = useSignal<{ x: number; y: number } | null>(null);
+  const start = () => v.pieces.find((p) => p.owner === mySeat.value && p.type === 'K' && p.cell !== null)?.cell ?? 0;
+  const put = (to: CellId) => { cell.value = to; spot.value = cellOnScreen(to); };
+  const keys = (e: KeyboardEvent) => {
+    const at = cell.value ?? start();
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(at); return; }
+    const want = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+    const from = cellOnScreen(at);
+    if (!want || !from) return;
+    e.preventDefault();
+    let best: { to: CellId; score: number } | null = null;
+    for (const to of kingCells(v.board, at)) {
+      const p = cellOnScreen(to);
+      if (!p || v.holes.includes(to)) continue;
+      const [dx, dy] = [p.x - from.x, p.y - from.y];
+      const length = Math.hypot(dx, dy) || 1;
+      const straight = (dx * want[0]! + dy * want[1]!) / length;
+      const score = straight - length / 2000;
+      if (straight > 0.5 && (!best || score > best.score)) best = { to, score };
+    }
+    if (best) put(best.to);
+  };
+  const piece = cell.value === null ? undefined : pieceAt(v, cell.value);
+  const what = !piece ? 'boş' : piece.owner === -1 ? 'taş kesmiş parça' : piece.owner === -2 ? `düşman ${PIECE_NAMES[piece.type]}` : `${SEAT_NAMES[piece.owner]} ${PIECE_NAMES[piece.type]}`;
+  return (
+    <div
+      class="imlec" tabIndex={0} role="application" aria-label="Tahta. Ok tuşlarıyla gez, Enter ile seç."
+      style={spot.value ? { left: `${spot.value.x}px`, top: `${spot.value.y}px` } : undefined}
+      onFocus={() => put(cell.value ?? start())} onKeyDown={keys}
+    ><span class="gizli-yazi" aria-live="polite">{what}</span></div>
+  );
+}

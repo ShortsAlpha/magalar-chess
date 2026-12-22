@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "magalar-chess",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Own domain instead of *.workers.dev:
+  // "routes": [{ "pattern": "satranc.example.com", "custom_domain": true }],
+  "assets": {
+    "directory": "dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "LOBBY", "class_name": "Lobby" },
+      { "name": "ROOM", "class_name": "Room" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby", "Room"] }],
+  // PLAYERS, GROUP_CODE and SESSION_SECRET are secrets: .dev.vars locally (see .dev.vars.example),
+  // `wrangler secret put <NAME>` in production.
+  "observability": { "enabled": true },
+  "dev": { "ip": "127.0.0.1", "port": 8790 }
+}

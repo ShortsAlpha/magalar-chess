@@ -1,0 +1,364 @@
+/**
+ * Development only: the whole server in the browser, so every screen opens by URL.
+ *
+ *   ?mock=giris | lobi | lobi-bos | masa | oyun | sonuc | kopuk | yok | bitti | kapali
+ *   &mod=istaka  &n=5  &takim=2v2  &uzun (long names)  &adlar (names for pictures)  &duz (flat table)
+ *   &misafir (not the host)  &izle (spectator)  &tek (nobody moves but me; with &saat the clock still runs)  &sure=5000 (turn length)
+ *   &ileri=5 (bots play up to that round, or wave in Çaydanlık, before you see anything)
+ *   &durum=bekle | sah | mat (I am mated after 5 s) | rakip-sah | elendi | botlar (only bots left) | uzakta | dalga | taht | catlak | hazir | tepki
+ *   &haber (a friend comes in, opens a table, calls me); #davet=ornek-davet opens the door, any other invite is too old
+ *   &son=kazandim | borclu | ikili | takim | coop | coopkayip   (with mock=sonuc)
+ */
+import {
+  applyAction, attackersOf, boardFor, botAction, createGame, deflateView, finishNow, legalMoves, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
+  type ClientMsg, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
+  type RoomView, type ServerMsg, type TeamMode,
+} from '@shared';
+import { context, refreshChecks } from '@shared/rules';
+import { backend, type Wire } from '../../net/backend';
+
+const q = new URLSearchParams(location.search);
+const state = q.get('mock') ?? 'lobi';
+const mode = (q.get('mod') ?? 'meydan') as ModeId;
+const count = Number(q.get('n') ?? 4);
+const takim = (q.get('takim') ?? 'ffa') as TeamMode;
+const durum = q.get('durum');
+const names = q.has('uzun')
+  ? ['Pamukkaleli', 'Karabatakcan', 'Gümüşservi', 'Çınaraltıbeyi', 'Su', 'Yıldızparmak']
+  : q.has('adlar') ? ['Ada', 'Deniz', 'Ege', 'Defne', 'Kerem', 'Lale']
+  : ['Oyuncu 1', 'Oyuncu 2', 'Oyuncu 3', 'Oyuncu 4', 'Oyuncu 5', 'Oyuncu 6'];
+const ids = names.map((_, i) => `p${i + 1}`);
+const mine = q.has('izle') ? 'p6' : 'p1';
+const clone = <T>(x: T): T => structuredClone(x);
+
+class MockWire implements Wire {
+  onopen: Wire['onopen'] = null;
+  onmessage: Wire['onmessage'] = null;
+  onclose: Wire['onclose'] = null;
+  open = true;
+  constructor(private readonly hear: (msg: unknown, wire: MockWire) => void) {}
+  send(data: string): void { setTimeout(() => this.open && this.hear(JSON.parse(data), this), 50); }
+  close(): void { this.open = false; }
+  tell(msg: ServerMsg | LobbyServerMsg): void {
+    const data = JSON.stringify(msg);
+    setTimeout(() => this.open && this.onmessage?.({ data } as MessageEvent), 40);
+  }
+  drop(code = 1006): void { this.open = false; this.onclose?.({ code } as CloseEvent); }
+}
+
+export function install(): void {
+  let inside = state !== 'giris';
+  if (!location.pathname.startsWith('/masa/') && ['masa', 'oyun', 'sonuc', 'kopuk', 'yok'].includes(state)) {
+    history.replaceState(null, '', `/masa/ÇAY7K${location.search}`.replace('Ç', 'C'));
+    dispatchEvent(new PopStateEvent('popstate'));
+  }
+
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  backend.request = async (path, init) => {
+    await new Promise((done) => setTimeout(done, 80));
+    if (state === 'kapali') throw new TypeError('offline');
+    if (path === '/api/me') return inside ? json({ me: { id: mine, name: names[ids.indexOf(mine)] }, invite: 'ornek-davet' }) : json({ error: 'Önce giriş yap.' }, 401);
+    if (path === '/api/logout') { inside = false; return json({ ok: true }); }
+    if (path === '/api/login') {
+      const { code, invite, playerId } = JSON.parse(init!.body as string) as { code?: string; invite?: string; playerId?: string };
+      if (invite && invite !== 'ornek-davet') return json({ error: 'Bu davetin süresi dolmuş. Arkadaşından yenisini iste.' }, 401);
+      if (!invite && code !== 'cay') return json({ error: 'Kod tutmadı. Gruptan doğrusunu iste.' }, 403);
+      if (!playerId) return json({ players: names.map((name, i) => ({ id: ids[i], name, taken: i === 2 || i === 4 })) });
+      inside = true;
+      return json({ me: { id: playerId, name: names[ids.indexOf(playerId)] }, invite: 'ornek-davet' });
+    }
+    return json({ error: 'yok' }, state === 'yok' ? 404 : 426);
+  };
+
+  backend.open = (path) => {
+    const wire: MockWire = new MockWire((msg) => (path.includes('/lobby') ? lobbyHears(msg as LobbyClientMsg, wire) : roomHears(msg as ClientMsg, wire)));
+    setTimeout(() => {
+      if (state === 'yok') return wire.drop();
+      if (path.includes('/room/') && state === 'kopuk' && opened++ > 0) return wire.drop();
+      wire.onopen?.(new Event('open'));
+      // The session runs out while the lobby is open.
+      if (state === 'bitti') { inside = false; return wire.drop(4401); }
+      if (path.includes('/lobby')) { wire.tell(lobbyState()); if (q.has('haber')) visitors(wire); }
+      else roomOpens(wire);
+    }, 60);
+    return wire;
+  };
+  Object.assign(window, { sahte: { kopar: () => seat0?.drop(), oyun: () => game } });
+}
+let opened = 0;
+
+// ---- lobby ----
+
+function lobbyState(): LobbyServerMsg {
+  const empty = state === 'lobi-bos';
+  const full = q.has('adlar');
+  const teas = empty ? [0, 0, 0, 0, 0, 0] : [3, 11, 0, 5, 7, 1];
+  const here = location.pathname.startsWith('/masa/') ? room.seats.map((s) => s.playerId) : [];
+  return {
+    t: 'lobby', me: { id: mine, name: names[ids.indexOf(mine)]! },
+    players: names.map((name, i) => ({ id: ids[i]!, name, online: empty ? i === 0 : full || (i !== 3 && i !== 5), room: here.includes(ids[i]!) ? 'CAY7K' : empty || !i ? null : i < 3 ? 'KAHVE' : full || i === 4 ? 'SEKER' : null })),
+    rooms: empty ? [] : [
+      { code: 'KAHVE', mode: 'istaka', status: 'waiting', hostName: names[1]!, seated: [names[1]!, names[2]!], seatCount: 4 },
+      { code: 'SEKER', mode: 'taht', status: 'playing', hostName: names[4]!, seated: [names[4]!, full ? names[3]! : 'Bot Cezve', full ? names[5]! : 'Bot Semaver'], seatCount: 3 },
+    ],
+    ledger: names.map((name, i) => ({ playerId: ids[i]!, name, games: empty ? 0 : 14 + i, wins: empty ? 0 : [4, 1, 6, 2, 0, 3][i]!, teas: teas[i]! })),
+    coopBest: empty ? null : { wave: 6, won: false, names: names.slice(0, 3) },
+  };
+}
+function visitors(wire: MockWire): void {
+  const now = lobbyState() as Extract<LobbyServerMsg, { t: 'lobby' }>;
+  const host = now.players[3]!;
+  setTimeout(() => { host.online = true; host.room = null; wire.tell(now); }, 1500);
+  setTimeout(() => { now.rooms.push({ code: 'DEMLK', mode: 'istaka', status: 'waiting', hostName: host.name, seated: [host.name], seatCount: 4 }); host.room = 'DEMLK'; wire.tell(now); }, 5000);
+  setTimeout(() => wire.tell({ t: 'invite', from: { id: host.id, name: host.name }, path: '/masa/DEMLK', mode: 'istaka' }), 9000);
+}
+function lobbyHears(msg: LobbyClientMsg, wire: MockWire): void {
+  if (msg.t !== 'create') return;
+  room = freshRoom(msg.mode, 4);
+  wire.tell({ t: 'created', code: 'CAY7K' });
+}
+
+// ---- room ----
+
+let room: RoomView = freshRoom(mode, count);
+let game: GameState | null = null;
+let seat0: MockWire | null = null;
+let seq = 0;
+let timers: ReturnType<typeof setTimeout>[] = [];
+
+function freshRoom(m: ModeId, n: number): RoomView {
+  const seats = Array.from({ length: n }, (_, seat) => {
+    const taken = state !== 'masa' || seat < Math.min(3, n - 1);
+    const bot = state === 'masa' && seat === 2;
+    const spare = (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
+    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : bot || spare ? 'Bot Cezve' : names[seat]!, bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa' };
+  });
+  return {
+    code: 'CAY7K', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
+    config: { mode: m, board: boardFor(m, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n },
+    seats, spectators: q.has('izle') ? [{ playerId: 'p6', name: names[5]! }] : [],
+  };
+}
+
+function roomOpens(wire: MockWire): void {
+  seat0 = wire;
+  wire.tell({ t: 'room', room: clone(room) });
+  if (room.status === 'waiting') return;
+  if (!game) start();
+  send([], true);
+  if (state === 'kopuk') setTimeout(() => wire.drop(), 900);
+  if (durum === 'tepki') {
+    const say = () => room.seats.forEach((s, i) => s.playerId && wire.tell({ t: 'emote', playerId: s.playerId, id: (['cay', 'eyvah', 'helal', 'hadi', 'kahkaha', 'nazar'] as const)[i]! }));
+    setTimeout(say, 700);
+    setInterval(say, 2700);
+  }
+}
+
+function roomHears(msg: ClientMsg, wire: MockWire): void {
+  const tellRoom = () => wire.tell({ t: 'room', room: clone(room) });
+  switch (msg.t) {
+    case 'ping': wire.tell({ t: 'pong', c: msg.c, now: Date.now() }); return;
+    case 'emote': wire.tell({ t: 'emote', playerId: mine, id: msg.id }); return;
+    case 'sit':
+      for (const s of room.seats) if (s.playerId === mine) Object.assign(s, { playerId: null, name: null });
+      Object.assign(room.seats[msg.seat]!, { playerId: mine, name: names[0]!, bot: false, online: true });
+      return tellRoom();
+    case 'stand':
+      for (const s of room.seats) if (s.playerId === mine) Object.assign(s, { playerId: null, name: null });
+      return tellRoom();
+    case 'bot': Object.assign(room.seats[msg.seat]!, { bot: msg.on, name: msg.on ? 'Bot Cezve' : null }); return tellRoom();
+    case 'team': room.seats[msg.seat]!.team = msg.team; return tellRoom();
+    case 'config': {
+      const c = { ...room.config, ...msg.patch };
+      c.board = boardFor(c.mode, c.seatCount).kind;
+      if (!teamModesFor(c.mode, c.seatCount).includes(c.teams)) {
+        wire.tell({ t: 'error', error: 'Bu ayar bu kişi sayısına uymuyor.' });
+        return;
+      }
+      room.config = c;
+      room.seats = Array.from({ length: c.seatCount }, (_, seat) => ({
+        ...(room.seats[seat] ?? { seat, playerId: null, name: null, bot: false, online: false }), team: teamOf(c.mode, c.teams, seat),
+      }));
+      return tellRoom();
+    }
+    case 'start': room.status = 'playing'; tellRoom(); start(); return send([], true);
+    case 'again': room.status = 'waiting'; game = null; timers.forEach(clearTimeout); return tellRoom();
+    case 'finish': {
+      const ev = game ? finishNow(game, Date.now()) : [];
+      if (!ev.length) { wire.tell({ t: 'error', error: 'El daha bitmedi.' }); return; }
+      room.status = 'over';
+      tellRoom();
+      send(ev);
+      return run();
+    }
+    case 'act': {
+      if (!game) return;
+      const seat = game.seats.find((s) => s.playerId === mine)?.seat;
+      if (seat === undefined) return;
+      const back = setAuto(game, seat, false);
+      const did = applyAction(game, seat, msg.action, Date.now());
+      if (!did.ok) wire.tell({ t: 'reject', id: msg.id, error: did.error });
+      if (did.ok || back.length) send([...back, ...(did.ok ? did.events : [])]);
+      run();
+    }
+  }
+}
+
+// ---- game: the real engine, bots in the other seats ----
+
+function start(): void {
+  const { config, seats } = room;
+  game = createGame({
+    mode: config.mode, board: config.board, teams: config.teams, turnMs: config.turnMs, seed: 7,
+    seats: seats.map((s) => ({ seat: s.seat, name: s.name ?? 'Bot Cezve', playerId: s.playerId, bot: !s.playerId, team: s.team })),
+  }, Date.now());
+  if (q.has('ileri')) forward(game, Number(q.get('ileri')));
+  pose(game);
+  run();
+}
+
+function send(events: GameEvent[], full = false): void {
+  if (!game) return;
+  const me = game.seats.find((s) => s.playerId === mine)?.seat ?? null;
+  seat0?.tell({ t: 'game', seq: ++seq, now: Date.now(), events, view: deflateView(viewFor(game, me)), full });
+}
+
+function run(): void {
+  timers.forEach(clearTimeout);
+  timers = [];
+  if (!game || game.phase === 'over' || state === 'sonuc') return;
+  if (q.has('tek') && !q.has('saat')) return;
+  const now = Date.now();
+  const wake = nextWakeAt(game);
+  if (wake !== null) timers.push(setTimeout(() => { const ev = tick(game!, Date.now()); if (ev.length) send(ev); run(); }, Math.max(10, wake - now)));
+  if (q.has('tek')) return;
+  for (const s of game.seats) {
+    if (s.playerId === mine && !s.auto) continue;
+    const plan = botAction(game, s.seat, now);
+    if (plan) timers.push(setTimeout(() => {
+      const again = game && botAction(game, s.seat, Date.now());
+      const did = again && applyAction(game!, s.seat, again.action, Date.now());
+      if (did?.ok) send(did.events);
+      run();
+    }, plan.delayMs));
+  }
+}
+
+/** Lets bots play on in no time. */
+function forward(g: GameState, goal: number): void {
+  let now = Date.now();
+  const there = () => (g.config.mode === 'caydanlik'
+    ? g.wave >= goal && g.phase === 'players' && g.pieces.filter((p) => p.owner === -2).length > 11
+    : g.round >= goal);
+  for (let i = 0; i < 6000 && !there() && g.phase !== 'over'; i++) {
+    const next = g.seats.map((s) => ({ seat: s.seat, plan: botAction(g, s.seat, now) })).filter((x) => x.plan)
+      .sort((a, b) => a.plan!.delayMs - b.plan!.delayMs)[0];
+    const wake = nextWakeAt(g);
+    if (next && (wake === null || now + next.plan!.delayMs < wake)) {
+      now += next.plan!.delayMs;
+      applyAction(g, next.seat, next.plan!.action, now);
+    } else if (wake !== null) tick(g, now = Math.max(now, wake));
+    else break;
+  }
+  shiftClock(g, Date.now() - now);
+}
+
+/** Puts the game into the situation the URL asks for. */
+function pose(g: GameState): void {
+  const seats = g.seats;
+  const now = Date.now();
+  if (durum === 'bekle' && seats[1]) {
+    g.turn = 1;
+    seats[0]!.deadline = null;
+    seats[1].deadline = g.deadline = now + g.config.turnMs * 0.6;
+  }
+  if (durum === 'uzakta') setAuto(g, 0, true);
+  if (durum === 'elendi' || durum === 'botlar') applyAction(g, 0, { type: 'resign' }, now);
+  if (durum === 'hazir') for (const s of seats.slice(1, 3)) s.ready = true;
+  if (durum === 'sah') {
+    // Some room around the king, so that running, blocking and taking are all possible.
+    const pawns = g.pieces.filter((p) => p.owner === 0 && p.type === 'P');
+    g.pieces = g.pieces.filter((p) => !pawns.includes(p) || pawns.indexOf(p) % 2 === 0);
+    threaten(g, 0, 1);
+  }
+  if (durum === 'rakip-sah') threaten(g, 1, 0);
+  if (durum === 'mat') {
+    corner(g);
+    g.turn = seats.length - 1;
+    if (MODES[g.config.mode].tempo === 'turn') setTimeout(() => {
+      const plan = botAction(g, seats.length - 1, Date.now());
+      const did = plan && applyAction(g, seats.length - 1, plan.action, Date.now());
+      if (did?.ok) send(did.events);
+      run();
+    }, 5000);
+  }
+  if (durum === 'taht') seats.forEach((s, i) => { s.score = [31, 12, 44, 27, 8, 19][i]!; });
+  if (durum === 'dalga') { g.wave = 4; g.potHp = 3; }
+  if (durum === 'catlak') {
+    const rim = Math.max(...g.board.cells.map((c) => c.ring));
+    g.cracked = g.board.cells.filter((c) => c.ring === rim).map((c) => c.id);
+    g.round = 6;
+    g.crackFallsAt = MODES[g.config.mode].tempo === 'realtime' ? now + 9000 : 7;
+  }
+  refreshChecks(context(g, now));
+  if (state === 'sonuc') finish(g);
+}
+
+const kingCell = (g: GameState, seat: number) => g.pieces.find((p) => p.owner === seat && p.type === 'K')!.cell!;
+const escapes = (g: GameState, seat: number) => {
+  refreshChecks(context(g, Date.now()));
+  return g.pieces.filter((p) => p.owner === seat && legalMoves(g, p.id, Date.now()).length);
+};
+
+/** Moves one piece of `by` to where it gives check, leaving as many ways out as the position allows. */
+function threaten(g: GameState, seat: number, by: number): void {
+  const king = kingCell(g, seat);
+  let best = { cell: -1, piece: g.pieces[0]!, score: 0 };
+  for (const type of ['B', 'R', 'Q', 'N'] as const) {
+    const piece = g.pieces.find((p) => p.owner === by && p.type === type);
+    if (!piece) continue;
+    const was = piece.cell;
+    for (const { id } of g.board.cells) {
+      if (g.pieces.some((p) => p.cell === id) || g.holes.includes(id)) continue;
+      piece.cell = id;
+      if (!attackersOf(g, king, seat).includes(piece.id)) continue;
+      const score = 1 + new Set(escapes(g, seat).map((p) => p.type)).size;
+      if (score > best.score) best = { cell: id, piece, score };
+    }
+    piece.cell = was;
+  }
+  if (best.score) best.piece.cell = best.cell;
+}
+
+/** My king with two pawns against pieces set at random, until nothing helps any more. */
+function corner(g: GameState): void {
+  const king = kingCell(g, 0);
+  const pawns = g.pieces.filter((p) => p.owner === 0 && p.type === 'P').slice(0, 2);
+  g.pieces = g.pieces.filter((p) => p.owner !== 0 || p.type === 'K' || pawns.includes(p));
+  const hunters = (['Q', 'R', 'N'] as const).map((type) => g.pieces.find((p) => p.owner === 1 && p.type === type)!);
+  const free = g.board.cells.filter((c) => !g.pieces.some((p) => p.cell === c.id)).map((c) => c.id);
+  for (let i = 0; i < 20_000; i++) {
+    const cells = new Set(hunters.map(() => free[Math.floor(Math.random() * free.length)]!));
+    if (cells.size < hunters.length) continue;
+    hunters.forEach((p, n) => { p.cell = [...cells][n]!; });
+    if (attackersOf(g, king, 0).length && !escapes(g, 0).length) return;
+  }
+}
+
+function finish(g: GameState): void {
+  const son = q.get('son') ?? 'kazandim';
+  const order = son === 'borclu' ? [...g.seats].reverse() : [...g.seats];
+  const coop = son.startsWith('coop') ? { won: son === 'coop', wave: 6 } : null;
+  const teams = g.config.teams !== 'ffa';
+  const placements = order.map((s, i) => ({ seat: s.seat, place: teams ? (s.team === 0 ? 1 : 2) : i + 1, score: [41, 27, 19, 12, 6, 2][i]! }));
+  const last = placements.at(-1)!.place;
+  const result: GameResult = {
+    placements: placements.sort((a, b) => a.place - b.place), winners: placements.filter((p) => p.place === 1).map((p) => p.seat),
+    tea: coop ? (coop.won ? [] : g.seats.map((s) => s.seat)) : son === 'ikili' ? placements.slice(-2).map((p) => p.seat) : placements.filter((p) => p.place === last).map((p) => p.seat),
+    coop, reason: coop ? 'coop' : 'last',
+  };
+  g.phase = 'over';
+  g.turn = null;
+  g.result = result;
+  room.status = 'over';
+}

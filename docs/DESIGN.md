@@ -1,0 +1,433 @@
+# Magalar Chess: design and contract
+
+Online arcade chess for a small friend group: 2 to 6 players at one table, seven modes, live rooms.
+This file is the single source of truth for game rules, the shared types, and the look. Code and comments are in English; everything the player reads is in Turkish.
+
+## 1. Concept
+
+The site is a Turkish coffeehouse (kıraathane) table at night. Friends sit around green felt under one warm lamp.
+
+- **Okey tiles** are the UI material: player names are ivory okey tiles standing on a wooden rack (ıstaka); power-ups are okey tiles on your own rack.
+- **Tea is time.** Each player has a slim-waisted tea glass (ince belli bardak). The tea level is the time left on your turn.
+- **The loser pays for the tea.** Last place owes one tea, written in the **Veresiye Defteri** (the credit notebook), which is the group's leaderboard.
+- The teaspoon clinking on glass is the "your turn" sound.
+
+## 2. Stack and layout
+
+TypeScript everywhere, one npm package, no monorepo tooling.
+
+```
+shared/    pure game engine, no DOM, no Cloudflare, no Date.now(), no Math.random()
+worker/    Cloudflare Worker + Durable Objects (Lobby, Room)
+client/    Vite app: Preact + @preact/signals for UI, three.js for the table
+  src/scene/   three.js table, pieces, animations, effects
+  src/ui/      screens and HUD
+  src/net/     sockets, clock sync, stores
+  src/audio/   synthesised sounds (WebAudio, no audio files)
+tests/     vitest: engine, server
+docs/      this file, README images
+```
+
+Hosting: Cloudflare Workers with static assets and SQLite-backed Durable Objects (must work on the free plan). Fonts are self-hosted (`@fontsource`), no third-party requests at runtime.
+
+Scripts: `npm run dev` (client + worker locally, one command), `npm run build`, `npm run typecheck`, `npm test`, `npm run deploy`.
+
+### Privacy
+
+The repo is public. No real player names, group code or secrets in it. Configuration comes from the environment:
+
+- `PLAYERS`: JSON array of 2 to 8 display names. The default in the repo is generic (`["Oyuncu 1", …, "Oyuncu 6"]`).
+- `GROUP_CODE`: shared access code (secret).
+- `SESSION_SECRET`: HMAC key (secret).
+
+Local values live in `.dev.vars` (git-ignored); `.dev.vars.example` is committed.
+
+## 3. Boards
+
+**The board takes its shape from the number of players.** The owner's rule: three people do not play on a hexagon. There is no board option; `boardFor(mode, seatCount)` decides.
+
+| Players | Board | Name | Built from |
+|---|---|---|---|
+| 2 | square 8×8 | Kare | square cells |
+| 3 | triangle, three arms | Üçgen | arm board, N = 3 |
+| 4 | the 14×14 cross | Artı | arm board, N = 4 |
+| 5 | pentagon, five arms | Beşgen | arm board, N = 5 |
+| 6 | hexagon | Altıgen | hex cells, one army per corner |
+
+So every seat on a board is equivalent by rotation, and nobody sits next to an empty corner.
+
+**Arm boards** (3, 4 and 5 players) are one construction, the four-player chess board generalised. Take a regular N-gon, one player per side. Cut it into N kites (centre, middle of a side, corner, middle of the next side), divide each kite into k×k four-sided cells by straight interpolation, and remove the c×c cells at each corner. The square is the same construction with N = 4, k = 4 and c = 0. A cell is `(sector, i, j)`: i and j count from the two sides that meet at that sector's corner.
+
+- `full` boards: k = 7, c = 3, so 120 / 160 / 200 cells for N = 3 / 4 / 5. For N = 4 this is exactly the 14×14 cross.
+- `compact` boards: k = 6, c = 3 (81 / 108 / 135 cells).
+- Every player has a normal chess front: `full` is the standard 8+8 on the first two rows of the own arm, `compact` is `R B Q K N R` with 6 pawns (12 pieces).
+
+**Movement on arm boards is ordinary chess**, following lines through the cells:
+
+- Every cell has four edge neighbours. "Straight on" means leaving through the edge opposite the one you came in by, also across the seam between two sectors. "Diagonal" means passing through a corner to the cell opposite around that corner.
+- Only the centre point is special, because N cells meet there instead of four. N = 4: ordinary. N = 3: a diagonal ends at the centre. N = 5: a diagonal through the centre splits, and the piece may continue on either of the two opposite lines.
+- Knight: two steps straight and one to the side, or one straight and two to the side, along those neighbours; all distinct results count.
+- Pawns move away from their own side, two cells from the start row, capture diagonally forward, and promote when they cross into the far half (the step after row k). So a pawn never has to choose a direction beyond the seam.
+
+**Implementation:** precompute per board, for every cell, the rook rays, bishop rays, knight targets and king targets as plain lists of cells, and let all move generation, check detection and bots work on these tables. Square, cross, arm and hex boards then share one code path. Colouring: two shades alternate where possible; with N odd two equal shades meet at the seams, which may be drawn with a thin brass inlay.
+
+**Square** (2 players): 8×8, armies face to face; `full` is the normal chess position, pawns promote on the last row. Meydan starts at 3 players, because with 2 it is ordinary chess and that lives in Klasik.
+
+**Hexagon** (6 players): hex cells, one army per corner, three-colour shading. A corner of a hexagon opens at 120°, so the cells at distance d from the corner number 2d+1: 1, 3, 5, 7. That is exactly the army shape:
+
+| Army | Rows from the corner | Pieces |
+|---|---|---|
+| `full` | `K` / `B Q B` / `R N P N R` / 7 pawns | 16 |
+| `compact` | `Q` / `N N R` / `K P P P P` | 9 |
+
+Radius: `full` → 9, `compact` → 7.
+
+**Çaydanlık** uses the same shapes: compact board for 3, 4 and 5 players without cutting the corners, a 12×12 square for 1 and 2, the hexagon for 6. The pot covers the centre: the centre cell on hex, the cells around the centre point elsewhere (`potCells`). The horde comes from the rim, the armies stand around the pot facing outward.
+
+**Start position guarantee:** in every board × army × player-count combination no piece can capture anything on the first move. If a layout above breaks this, rearrange inside the same shape until a test proves it, and note the change here.
+
+*Changed from the first draft:* a hex bishop or queen leaps diagonally past the row in front of it, so it is only a safe start at least two rows behind the front. With the king amid the third row two bishops mated it in round 1 or 2 in most bot games; `full` is now an ordinary chess set with the king in the corner, and `compact` has the king at the end of the front row (mates by round 5 fell from 21 to 8 of 40 games).
+
+### Hex movement
+
+- Rook: slides in the 6 edge directions. Bishop: slides in the 6 diagonal directions (vertex directions, distance-2 cells of the same shade). Queen: both. King: one step in all 12. Knight: the 12 cells at two edge steps plus one step turned 60°, i.e. the nearest cells not on any queen line. Knights jump.
+- Pawn: forward is the edge direction from its corner to the centre. Moves 1 forward (2 from its start cell if both are empty); captures on the two edge neighbours at ±60° from forward.
+
+### All boards
+
+- Pawns promote to a queen automatically when they pass the middle of the board (arm boards: as soon as they leave the own half, on the cross that is the 8th rank; square: the last row; hex: one row past the centre row along their forward axis).
+- No castling, no en passant.
+
+### Check and mate
+
+**A king is never captured.** This is the owner's explicit rule: a game must not end because someone took a king. No move, tile, flight or clash may target or remove a king; a seat goes out by **mate**, as in ordinary chess and chess.com's four-player chess.
+
+- A king is **in check** while a piece of a living enemy team attacks its cell. Stone pieces, frozen pieces and pieces in the air give no check. Realtime cooldown does not stop a piece from giving check.
+- `check` is announced the moment it arises, with the attacking pieces.
+- **Turn tempo.** You may not make a move that leaves your own king in check, so when you are in check you must get out: move the king, capture the attacker or block. Mate is judged at the start of your own turn: in check and nothing you can do gets you out of it. Until then others may still save you by accident. Not in check but no legal move (stalemate) = the turn passes. If your time runs out while in check, the engine plays a legal escape for you; it never passes and leaves you there.
+- **Secret tempo.** Plans are judged on the current board: every plan you add must leave your king out of check, so in check your first plan must be the escape. No escape at the start of planning = mate. If you are in check and send no plan in time, the engine plans an escape for you.
+- **Realtime.** You cannot be asked to move, so check runs a clock: when your king comes under attack you have **6 seconds**. Still attacked when it runs out = mate. Leaving check resets the clock. A king in check may move even while cooling down. A king cannot launch to an attacked cell or to one an enemy is flying to.
+- Two pieces attacking at once can both be answered by one piece only where their lines meet, which happens at the centre of the pentagon.
+- A piece that would land on a king (it moved there meanwhile) bounces back to its origin, or the nearest free cell. Two kings landing on one cell both bounce.
+- On mate the king topples and leaves the board, the seat is eliminated and gets a `mate` event before `eliminate`; the seat whose piece gives check gets the K points (several: the one that moved last).
+- Two bare kings, or only kings left on the board: the game ends on points at once.
+- Falling is not capture: a king on a cell that collapses is lost with it. That is what Çöküş and sudden death are about, and it is announced rounds ahead.
+
+## 4. Common rules
+
+- When a seat is eliminated its remaining pieces turn to **stone** (owner −1): grey, immobile, they block, and can be captured for 0 points.
+- Points: P 1, N 3, B 3, R 5, Q 9, mate 10. Points only break ties and feed the stats, unless the mode says otherwise.
+- Placement: later elimination is better, then points.
+- **Teams** (`ffa`, `2v2`, `3v3`, `2v2v2`): teammates cannot capture each other and share placement; a team is out when all its kings are gone. Teammates sit alternately around the table.
+- **Bots** can fill any seat. A seat whose human misses 2 turns in a row, or is disconnected for 30 s, is played by a bot (`auto: true`) until that human acts again.
+- **Sudden death** (all modes except Taht and Çaydanlık): if the game drags on, the board starts to collapse ring by ring (see Çöküş). It starts at round 28 / 24 / 18 / 14 / 14 for 2 / 3 / 4 / 5 / 6 seats (turn), round 25 (secret) or 5 min (realtime), and a ring falls every 2 rounds (12 s). The rings ≤ 1 never fall; 8 rounds (or 60 s) after only they remain the game ends on points. Every game therefore terminates.
+
+## 5. Modes
+
+| id | Name | Tempo | Army | Seats | One-line rule (shown in the UI) |
+|---|---|---|---|---|---|
+| `meydan` | Meydan | turn | full | 3-6 | Sırayla oyna, son kalan şah kazanır. |
+| `simsek` | Şimşek | realtime | compact | 2-6 | Sıra yok. Her taş oynadıktan sonra soğur. |
+| `cokus` | Çöküş | turn | compact | 2-6 | Tahta kenardan dökülüyor. Ortaya kaç. |
+| `istaka` | Istaka | turn | compact | 2-6 | Istakandaki güç taşlarını hamlenden önce oyna. |
+| `gizli` | Gizli Hamle | secret | compact | 2-6 | Herkes gizlice seçer, hamleler aynı anda açılır. |
+| `taht` | Taht | realtime | compact | 2-6 | Ortayı tut, puanı topla. Yenen taş geri gelir. |
+| `caydanlik` | Çaydanlık | coop | special | 1-6 | Hep birlikte çaydanlığı dalgalara karşı koruyun. |
+
+The board follows from the number of players (section 3). Meydan needs at least 3.
+
+**Turn tempo.** Clockwise. `turnMs` 10 / 20 / 40 s, default 20. Timeout = pass, unless in check (see Check and mate). A seat with no legal move passes automatically. A round = every living seat had a turn.
+
+**Şimşek.** Any time, any piece. A move launches the piece: it leaves its cell at once, is in the air for 650 ms and cannot be captured, then lands and captures whatever enemy is there at that moment (so the target can dodge). Path is checked at launch only. A seat cannot target a cell already targeted by its own team's flying piece. Two enemies landing on one cell: the later landing captures the earlier. After landing the piece cools down for 6 s. 300 ms minimum between launches of one seat.
+
+**Çöküş.** The outermost ring cracks (warning) at the start of round 4 and falls at the start of round 9; after that the next ring cracks as soon as one falls and falls 4 rounds later. Everything on a falling cell is lost, kings included. No points for falls.
+
+**Istaka.** Start with 1 tile, draw 1 at the start of every second own turn, hold at most 4. At most one tile per turn, before the move. Opponents see how many tiles you hold, not which.
+
+| Tile id | Name | Picks | Effect | Ends turn |
+|---|---|---|---|---|
+| `buz` | Buz | enemy piece, not king | cannot move for its owner's next 2 turns | no |
+| `bomba` | Bomba | empty cell within 3 steps of an own piece | ticking bomb, explodes at the start of your next turn: destroys the cell's and neighbours' pieces, everyone's; kings survive | no |
+| `isinlan` | Işınlan | own piece, then empty cell within 4 steps | teleport | yes |
+| `kalkan` | Kalkan | own piece, not king | absorbs one capture: the attacker bounces back to its origin | no |
+| `cift` | Çift Hamle | none | two moves this turn with different pieces; your king must be safe after each | no |
+| `takas` | Takas | two own pieces | swap places | no |
+| `ajan` | Ajan | enemy pawn next to an own piece | becomes yours | yes |
+| `terfi` | Terfi | own pawn | becomes a random N, B or R | no |
+| `cukur` | Çukur | empty cell | the cell falls out of the board for good | no |
+| `asir` | Taş Aşır | none | steals a random tile from the opponent with the most tiles | no |
+
+A tile may be played while in check. A turn-ending tile must leave your king safe; any other tile must leave you at least one legal move. It is only mate if no tile in hand helps either. `takas` may include the king if it ends up safe; `cukur` cannot open under a piece.
+
+**Gizli Hamle.** Each round has a 15 s planning phase (ends when everyone is ready). Each seat plans up to 2 moves with different pieces and different targets, legal on the current board. Then all planned pieces lift off together and land together: two or more pieces landing on one cell **clash** and all of them are destroyed except a king, which keeps the cell (whatever stood on the cell survives); a single piece captures the enemy that stayed there; if the target left, it just moves in. Paths crossing do not matter. Plans are secret until the reveal; others only see "hazır".
+
+**Taht.** Şimşek movement rules, no elimination. The hill is the cells with ring ≤ 1. Every second the side with strictly the most pieces on the hill gets 1 point; a mate gives 5, and the mated king returns to its home cell with 3 seconds of immunity from check. Captured pieces respawn after 10 s on their home cell, or the nearest free cell to it. First to 150 points, or most after 10 minutes.
+
+**Çaydanlık.** The teapot stands in the centre with 10 HP. Each player has Q R B N P P (no king) in their sector on rings 2-4, pawns outermost and facing outward. Each round: a 12 s player phase where everyone acts at the same time in any order, 2 moves per seat, ending early when all are done or press "Hazır"; then the horde phase. Horde pieces (owner −2) spawn on the rim and head for the pot; a horde piece that reaches a cell next to the pot hits it next phase and shatters (pawn 1, N/B 2, R 3, Q 4 damage). Horde pawns step one cell in any edge direction towards the pot and capture where they step; the others move like their type, preferring pot distance, then captures. 8 waves, scaled by player count and arriving in three groups each, bosses in waves 4 and 8 (a queen that takes 3 hits). Between waves each seat gets back 2 lost pieces. Player pawns promote on the rim. Win: survive wave 8. If the pot breaks, **everyone** owes a tea.
+
+Numbers here are starting values; keep them in one `shared/tuning.ts` so they are easy to change.
+
+## 6. Engine contract (`shared/`)
+
+The engine is a pure, deterministic state machine. State is plain JSON. Randomness comes from a seeded PRNG stored in the state. Time is always passed in as `now` (server ms).
+
+```ts
+// shared/types.ts
+export type Seat = number;                       // 0..5, also the colour index
+export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
+export type PieceType = 'K' | 'Q' | 'R' | 'B' | 'N' | 'P';
+export type BoardKind = 'square' | 'tri' | 'cross' | 'penta' | 'hex';
+export type ModeId = 'meydan' | 'simsek' | 'cokus' | 'istaka' | 'gizli' | 'taht' | 'caydanlik';
+export type Tempo = 'turn' | 'realtime' | 'secret' | 'coop';
+export type TeamMode = 'ffa' | '2v2' | '3v3' | '2v2v2';
+export type TileId = 'buz' | 'bomba' | 'isinlan' | 'kalkan' | 'cift' | 'takas' | 'ajan' | 'terfi' | 'cukur' | 'asir';
+export type CellId = number;                     // index into Board.cells
+
+export interface Cell {
+  id: CellId;
+  sector: number; a: number; b: number;          // arm boards and square: sector, distances from its two sides; hex: 0, axial q, r
+  shade: 0 | 1 | 2;                              // cross uses 0 and 1
+  ring: number;                                  // 0 = centre
+}
+export interface BoardShape { kind: BoardKind; size: number; cut: number }   // size: k or hex radius; cut: c
+export interface Board extends BoardShape { cells: Cell[] }
+
+export interface SeatInfo {
+  seat: Seat; name: string; playerId: string | null;   // null = bot
+  bot: boolean; auto: boolean; team: number;
+  alive: boolean; eliminatedAt: number | null;         // order counter
+  score: number; tileCount: number; ready: boolean;
+  angle: number;                                       // radians, where this seat sits around the table
+  deadline: number | null;                             // server ms; what the tea glass shows
+}
+export interface Piece {
+  id: number; type: PieceType; owner: Owner;
+  cell: CellId | null;                                 // null while flying or waiting to respawn
+  home: CellId; moved: boolean; forward: number;       // forward: direction index
+  hp: number;                                          // 1 except bosses
+  shield: boolean; frozen: number;                     // owner turns left
+  readyAt: number;                                     // realtime cooldown end, 0 = ready
+  flight: { from: CellId; to: CellId; startAt: number; arriveAt: number } | null;
+  respawnAt: number | null;
+}
+export interface HandTile { uid: number; tile: TileId }
+export interface Bomb { id: number; cell: CellId; seat: Seat; turnsLeft: number }
+export interface Plan { piece: number; to: CellId }
+
+export interface GameConfig {
+  mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seed: number;
+  seats: { seat: Seat; name: string; playerId: string | null; bot: boolean; team: number }[];
+}
+/** What a client gets: the state minus other people's secrets. */
+export interface GameView {
+  config: Omit<GameConfig, 'seed'>;
+  board: Board;
+  holes: CellId[];                                     // fallen cells
+  cracked: CellId[]; crackFallsAt: number | null;      // round number (turn/secret) or ms (realtime)
+  hill: CellId[];
+  seats: SeatInfo[]; pieces: Piece[]; bombs: Bomb[];
+  phase: 'play' | 'plan' | 'players' | 'horde' | 'over';
+  round: number; turn: Seat | null; deadline: number | null; movesLeft: number;
+  tileUsed: boolean;
+  movedThisTurn: number[];                             // Çift Hamle: may not move again
+  hand: HandTile[];                                    // own tiles only
+  plans: Plan[];                                       // own plans only
+  wave: number; waves: number; potHp: number; potMaxHp: number;
+  startedAt: number; endsAt: number | null;
+  result: GameResult | null;
+}
+export interface GameResult {
+  placements: { seat: Seat; place: number; score: number }[];
+  winners: Seat[];
+  tea: Seat[];                                         // who owes a tea: worst-placed humans if ≥ 2 humans played; in coop everyone on a loss, nobody on a win
+  coop: { won: boolean; wave: number } | null;
+  reason: 'last' | 'points' | 'coop';
+}
+export type Action =
+  | { type: 'move'; piece: number; to: CellId }        // in secret tempo: adds or replaces a plan
+  | { type: 'unplan'; piece: number }
+  | { type: 'tile'; uid: number; picks: CellId[] }
+  | { type: 'ready' }                                  // secret and coop
+  | { type: 'resign' };
+
+export type GameEvent =
+  | { e: 'turn'; seat: Seat; deadline: number }
+  | { e: 'round'; n: number }
+  | { e: 'phase'; phase: GameView['phase']; deadline: number | null }
+  | { e: 'pass'; seat: Seat; why: 'timeout' | 'stuck' }
+  | { e: 'move'; piece: number; from: CellId; to: CellId; how: 'slide' | 'hop' }
+  | { e: 'launch'; piece: number; from: CellId; to: CellId; startAt: number; arriveAt: number }
+  | { e: 'land'; piece: number; cell: CellId }
+  | { e: 'capture'; piece: number; by: number | null; seat: Seat | null; cell: CellId; points: number }
+  | { e: 'hit'; piece: number; by: number | null; hp: number }
+  | { e: 'bounce'; piece: number; at: CellId; back: CellId }
+  | { e: 'clash'; cell: CellId; pieces: number[] }
+  | { e: 'reveal'; plans: { seat: Seat; piece: number; from: CellId; to: CellId }[] }
+  | { e: 'promote'; piece: number; to: PieceType }
+  | { e: 'check'; seat: Seat; by: number[]; until: number | null }   // until: realtime only, server ms
+  | { e: 'mate'; seat: Seat; king: number; by: Seat | null }        // the king topples in place; `eliminate` follows (Taht: `spawn` instead)
+  | { e: 'eliminate'; seat: Seat; by: Seat | null }
+  | { e: 'petrify'; pieces: number[] }
+  | { e: 'crack'; cells: CellId[] }
+  | { e: 'collapse'; cells: CellId[]; pieces: number[] }
+  | { e: 'draw'; seat: Seat }
+  | { e: 'tile'; seat: Seat; tile: TileId; cells: CellId[] }
+  | { e: 'freeze'; piece: number } | { e: 'thaw'; piece: number }
+  | { e: 'shield'; piece: number; on: boolean }
+  | { e: 'teleport'; piece: number; from: CellId; to: CellId }
+  | { e: 'swap'; a: number; b: number }
+  | { e: 'convert'; piece: number; to: Seat }
+  | { e: 'bomb'; bomb: Bomb }
+  | { e: 'explode'; cell: CellId; cells: CellId[]; pieces: number[] }
+  | { e: 'spawn'; pieces: number[] }                   // horde, respawns, returned pieces
+  | { e: 'wave'; n: number }
+  | { e: 'pot'; hp: number; by: number }
+  | { e: 'hill'; seat: Seat | null; points: number }
+  | { e: 'auto'; seat: Seat; on: boolean }
+  | { e: 'end'; result: GameResult };
+```
+
+Functions exported from `shared/index.ts`:
+
+```ts
+createGame(config: GameConfig, now: number): GameState;
+applyAction(s: GameState, seat: Seat, action: Action, now: number):
+  { ok: true; events: GameEvent[] } | { ok: false; error: string };          // mutates s only when ok; error is Turkish, shown to the player
+tick(s: GameState, now: number): GameEvent[];                                 // timeouts, landings, collapse, reveal, horde, scoring
+nextWakeAt(s: GameState): number | null;                                      // when tick must run next
+setAuto(s: GameState, seat: Seat, on: boolean): GameEvent[];                  // the server calls it with false when that human acts again
+shiftClock(s: GameState, ms: number): void;                                   // after a pause or a restart
+viewFor(s: GameState, seat: Seat | null): GameView;                           // redacted; null = spectator
+botAction(s: GameState, seat: Seat, now: number): { action: Action; delayMs: number } | null;
+
+// usable on a GameView too, so the client can show legal moves without asking the server
+legalMoves(v: GameView | GameState, pieceId: number, now: number): CellId[];
+tileTargets(v: GameView | GameState, seat: Seat, tile: TileId, picks: CellId[]): CellId[];  // legal cells for the next pick; [] when none is needed
+tilePickCount(tile: TileId): number;
+attackersOf(v: GameView | GameState, cell: CellId, seat: Seat): number[];     // enemy pieces attacking a cell
+cellToWorld(board: Board, cell: CellId): { x: number; z: number };            // 1 unit = one cell pitch, centre at 0,0
+cellPolygon(board: Board, cell: CellId): { x: number; z: number }[];              // corners in order, same units; the scene builds the cell bodies from this
+boardOutline(board: Board): { x: number; z: number }[];                       // rim of the whole board, for the frame
+boardFor(mode: ModeId, seatCount: number): BoardShape;
+boardOf(shape: BoardShape): Board;
+seatSides(kind: BoardKind, seatCount: number): number[];                      // dirAngle(kind, side) is where a seat sits, also before the game
+whyNot(v, pieceId, to, now): 'pinned' | 'inCheck' | 'kingAttacked' | null;    // texts in MOVE_PROBLEMS
+humansOut(v): boolean;                                                        // only bots are still in it, see 'finish'
+finishNow(s, now): GameEvent[];
+MODES: Record<ModeId, ModeInfo>;                                              // name, tagline, how-to lines, tempo, seats, teams
+```
+
+Horde moves arrive as ordinary `move` / `capture` / `pot` events in one batch.
+
+## 7. Server contract (`worker/`)
+
+HTTP:
+
+- `POST /api/login` `{ code }` → `{ players: { id, name, taken: boolean }[] }`; `POST /api/login` `{ code, playerId }` → sets the session cookie (HttpOnly, Secure, SameSite=Lax, HMAC-signed, 30 days). Names are never revealed without the right code. Wrong codes are rate-limited per IP; comparison is constant time.
+- `GET /api/me` → `{ me, invite }`, `POST /api/logout`.
+- **Invite links:** `invite` is a signed token (HMAC with the session key, 30 days, void when `GROUP_CODE` changes). `POST /api/login` takes `{ invite }` wherever it takes `{ code }`, under the same rate limit. The code itself is never sent to a client.
+- `GET /api/ws/lobby`, `GET /api/ws/room/:code`: WebSocket upgrade, session and same-origin required.
+
+Lobby socket: server sends `{ t: 'lobby', me, players: { id, name, online, room }[], rooms: RoomSummary[], ledger: LedgerRow[], coopBest }` on every change. Client sends `{ t: 'create', mode }` → `{ t: 'created', code }`.
+
+**Inviting someone who is online:** `{ t: 'invite', playerId, path }` with `path` `/masa/KODU`, from someone who is at that table; the friend's open lobby sockets get `{ t: 'invite', from: { id, name }, path, mode }`. Once per sender and target every 10 s; refusals come back as `{ t: 'error', error }`. The lobby socket works alongside a room socket, so a client that keeps it open in a waiting room hears who comes online there and can send and receive invites.
+
+Room socket, client → server:
+
+```ts
+type ClientMsg =
+  | { t: 'sit'; seat: number } | { t: 'stand' }
+  | { t: 'bot'; seat: number; on: boolean } | { t: 'team'; seat: number; team: number }      // host
+  | { t: 'config'; patch: Partial<Omit<RoomConfig, 'board'>> } | { t: 'start' } | { t: 'again' }   // host
+  | { t: 'finish' }                                                                           // any seated human, once humansOut()
+  | { t: 'act'; id: number; action: Action }
+  | { t: 'emote'; id: EmoteId }
+  | { t: 'ping'; c: number };
+type ServerMsg =
+  | { t: 'room'; room: RoomView }
+  | { t: 'game'; seq: number; now: number; events: GameEvent[]; view: WireView; full: boolean } // full: no animation, just show
+  | { t: 'reject'; id: number; error: string }
+  | { t: 'emote'; playerId: string; id: EmoteId }
+  | { t: 'pong'; c: number; now: number }
+  | { t: 'error'; error: string };
+interface RoomConfig { mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seatCount: number }
+interface RoomView {
+  code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
+  seats: { seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean }[];
+  spectators: { playerId: string; name: string }[];
+}
+type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
+interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
+interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }
+```
+
+Behaviour:
+
+- The room is authoritative: it runs the engine, schedules `nextWakeAt` and bot delays, sends every client its own `viewFor`.
+- A player who reloads or loses the connection gets the full state back on reconnect. A room survives Durable Object eviction or a redeploy mid-game (snapshot in storage). Snapshots are throttled in realtime modes to stay inside the free plan's write limits.
+- The board follows from mode and seat count; a `board` in a patch is ignored. A seat count below the mode's minimum is refused with a reason.
+- The host is the creator; if they are away for 10 s during a game or 3 min before one, the longest-present human takes over. Before a game a seat is freed after 3 min as well.
+- Realtime games: a person counts as away after 15 s without a message (clients ping every 5 s), and a bot also takes over after 45 s without a move. A single action brings the human back.
+- Once no human is alive (in teams: on a living team) any seated human may send `finish`; the game ends on points at once. Empty rooms disappear after 10 minutes.
+- One player can have several tabs open; the same seat follows them.
+- When a game ends, the room reports the result to the lobby once (idempotent by game id). Games with fewer than 2 humans do not count, except the Çaydanlık record.
+- While nobody is connected the game is paused; it continues when someone returns.
+- Malformed, oversized or too frequent messages are rejected without crashing the room.
+
+## 8. Scene contract (`client/src/scene/`)
+
+```ts
+export interface TableScene {
+  mount(el: HTMLElement): void;
+  dispose(): void;
+  idle(): void;                                                    // attract scene behind login and lobby
+  load(view: GameView, mySeat: Seat | null): void;                 // build board and pieces at once, no animation
+  play(events: GameEvent[], view: GameView): void;                 // queue animations; always ends exactly at `view`
+  select(sel: Selection | null): void;
+  setServerOffset(ms: number): void;                               // serverNow = Date.now() + offset
+  setCamera(mode: 'seat' | 'top'): void;
+  onTap(cb: (cell: CellId | null) => void): void;                  // tap on a cell or the piece on it
+  onHover(cb: (cell: CellId | null) => void): void;
+  onBeat(cb: (beat: Beat) => void): void;                          // fires at the visual moment of an event, so sound matches
+  toScreen(cell: CellId): { x: number; y: number };
+  setReducedMotion(on: boolean): void;
+}
+export interface Selection { piece: CellId | null; moves: CellId[]; captures: CellId[]; picks: CellId[]; plans: { from: CellId; to: CellId }[] }
+export interface Beat { e: GameEvent['e']; cell?: CellId; strength: number }
+export function createScene(): TableScene;
+```
+
+If events arrive faster than they can be shown, the scene speeds up and never lags more than about a second behind; in realtime modes animations use the real `startAt` / `arriveAt`.
+
+## 9. Look
+
+**Palette**
+
+| Token | Hex | Use |
+|---|---|---|
+| `--cuha` | `#0E4B3A` | felt, page background |
+| `--cuha-koyu` | `#07281F` | room darkness, vignette |
+| `--fildisi` | `#F3E9D2` | okey tile, light cells |
+| `--ceviz` | `#5B3420` | rack, table rim, dark cells (lighter walnut) |
+| `--dem` | `#B3401C` | brewed tea: time, primary action |
+| `--pirinc` | `#D9A441` | brass: teapot, focus ring, selection |
+
+**Seat colours**, in order: kırmızı `#D62839`, mavi `#2563EB`, sarı `#F5B700`, siyah `#23262D`, pembe `#F472B6`, turkuaz `#14B8A6`. Each seat also has a symbol (▲ ● ■ ◆ ★ ✚) shown on the piece base, name tile and player chip, so colour is never the only cue.
+
+**Type:** Alfa Slab One for names, titles and tile numerals (the painted coffeehouse sign and the okey digit); Albert Sans for everything else. Both must render ğ ş ı İ ç ö ü.
+
+**Table:** three.js, one warm key light from above with soft shadows and a dark room around it. The board is a slab of inlaid ivory and walnut cells with a brass edge. Pieces are lathe-turned lacquered wood in the seat colour, with clear silhouettes; the knight is a carved profile. Each seat has a tea glass on the felt at its side whose level follows `deadline`. Steam rises from it. The camera sits behind your seat, tilted; `top` is a straight-down view with flat piece icons for reading the position.
+
+**Motion.** Money goes where it matters: a piece hop with squash on landing, a capture that shatters the piece into lacquer chips, tiles that crack, shake and drop into the dark, a bomb whose fuse visibly burns down, the simultaneous reveal in Gizli Hamle in slow motion, the king's fall with a camera push. Everything else stays quiet. `prefers-reduced-motion` turns off camera moves, shake and particles.
+
+**Screens**
+
+1. **Giriş:** the lamp-lit table behind; a code field; then six name tiles standing on a rack, pick yours. Taken-and-online names are face down.
+2. **Masalar (lobby):** the rack with everyone's tile (upright = online, lying flat = offline), open tables, "Masa kur" with the seven modes, and the Veresiye Defteri as a ruled notebook page with tally marks for teas owed.
+3. **Masa (room, `/masa/KODU`):** seats around the table, mode, board, teams, turn time, bots, "Linki kopyala", "Başla". Each mode explains itself in at most three short lines.
+4. **Oyun:** the board owns the screen. Player chips with tea glasses, points and state; the current turn is unmistakable; your rack at the bottom in Istaka; "Hazır" in Gizli Hamle and Çaydanlık; emotes; top view, sound and leave buttons.
+5. **Sonuç:** podium, then "Çaylar … 'dan!" with the right Turkish suffix, a tray of tea sliding to that player, "Bir el daha" and "Masalara dön".
+
+**Quality floor:** works on a phone in portrait with touch (board and own controls reachable without scrolling), keyboard focus visible, text contrast AA, 60 fps on a normal laptop and usable on a mid-range phone, no layout shift when names are long.
+
+**Copy:** Turkish, informal "sen", short. Buttons say what happens. Errors say what to do next.
