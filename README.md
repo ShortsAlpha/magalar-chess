@@ -6,7 +6,7 @@
 
 <p align="center">
   Arcade chess for up to six friends around one coffeehouse table, and a quiet corner for ordinary chess.<br />
-  Live rooms, seven modes, a game review that explains itself, and the loser pays for the tea.
+  Live rooms, ten modes, a game review that explains itself, and the loser pays for the tea.
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@ The interface is in Turkish. The code and this page are in English.
   <img src="docs/media/doors.webp" width="100%" alt="The two doors after login: Arcade, a round table under a lamp, and Klasik, a chessboard by the window" />
 </p>
 
-## Arcade: seven modes
+## Arcade: ten modes
 
 Kings are never captured. You go out by mate, as in ordinary chess, and your army turns to stone where it stands. In the real-time modes a king in check has eight seconds to get away.
 

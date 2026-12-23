@@ -68,7 +68,8 @@ export function report(events: GameEvent[], v: GameView): void {
       }
       case 'eliminate':
         if (mated.has(e.seat)) break;
-        if (e.seat === me) offer(9, fell ? 'Şahın tahtayla düştü, elendin' : 'Elendin');
+        if (e.why === 'alone') offer(e.seat === me ? 9 : 8, e.seat === me ? 'Şahın tek başına kaldı, elendin' : `${genitive(name(e.seat))} şahı tek başına kaldı`);
+        else if (e.seat === me) offer(9, fell ? 'Şahın tahtayla düştü, elendin' : 'Elendin');
         else offer(8, fell ? `${genitive(name(e.seat))} şahı tahtayla düştü` : `${name(e.seat)} elendi`);
         break;
       case 'move': if (tempo === 'turn' && rescued(e.piece, e.to)) offer(7, rescue); break;

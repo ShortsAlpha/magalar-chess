@@ -11,6 +11,7 @@ import type { Selection } from '../../scene/types';
 import { PIECE_NAMES } from '../art';
 import { onTableHover, showSelection, tableState } from '../table';
 import { helpers, myCheck } from './check';
+import { lastOnes } from './blast';
 import { dicePrompt, rolling } from './dice';
 
 /** What this player can do right now. */
@@ -70,7 +71,14 @@ export function targetsOf(tile: TileId, picks: CellId[]): CellId[] {
 /** Tapped once: on a touch screen the second tap means it. */
 const aimed = signal<CellId | null>(null);
 const under = signal<CellId | null>(null);
-onTableHover((cell) => { under.value = cell; });
+let aimedAt = 0;
+/** A double click is not a second thought. */
+const THINK_MS = 350;
+onTableHover((cell) => {
+  under.value = cell;
+  // With the mouse somewhere else the question starts again.
+  if (cell !== aimed.peek()) aimed.value = null;
+});
 effect(() => { void selected.value; aimed.value = null; });
 /** What the capture under the mouse, or tapped once, would blow up. */
 export const blast = computed(() => {
@@ -80,7 +88,8 @@ export const blast = computed(() => {
   const cells = legal(v, piece);
   for (const cell of [under.value, aimed.value]) {
     const what = cell !== null && cells.includes(cell) ? blastOf(v, piece.id, cell) : null;
-    if (what) return { ...what, sure: cell === under.value };
+    // `last`: it leaves my king alone, which puts me out. That is asked twice, with a mouse as well.
+    if (what) return { ...what, last: lastOnes(v, what, piece.owner), armed: cell === aimed.value };
   }
   return null;
 });
@@ -196,8 +205,12 @@ export function tap(cell: CellId | null): void {
   const piece = picked.value;
   if (piece && legal(v, piece).includes(cell)) {
     // Nobody blows something up without having seen what goes with it.
-    if (under.value !== cell && aimed.value !== cell && blastOf(v, piece.id, cell)) {
+    const what = blastOf(v, piece.id, cell);
+    const last = !!what && lastOnes(v, what, piece.owner);
+    if (last && aimed.value === cell && performance.now() - aimedAt < THINK_MS) return;
+    if (what && aimed.value !== cell && (last || under.value !== cell)) {
       aimed.value = cell;
+      aimedAt = performance.now();
       notice.value = null;
       sound.pop();
       return;

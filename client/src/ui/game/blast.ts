@@ -1,4 +1,4 @@
-import type { Blast, GameView, Piece, PieceType, Seat } from '@shared';
+import type { Blast, GameView, Owner, Piece, PieceType, Seat } from '@shared';
 import { sameSide } from '@shared/moves';
 import { PIECE_NAMES } from '../art';
 import { ablative, andList } from '../ek';
@@ -8,6 +8,10 @@ const named = (pieces: Piece[]): string => andList(ORDER.flatMap((type) => {
   const n = pieces.filter((p) => p.type === type).length;
   return n ? [n > 1 ? `${n} ${PIECE_NAMES[type]}` : PIECE_NAMES[type]] : [];
 }));
+
+/** Barut: nothing but my king would be left, and a king alone is out. */
+export const lastOnes = (v: GameView, blast: Blast, me: Owner): boolean =>
+  v.pieces.every((p) => p.owner !== me || p.type === 'K' || blast.pieces.includes(p.id));
 
 /** Barut: who loses what if this capture goes through, mine first. "Senden at, Kalfa'dan vezir ve at gider." */
 export function blastText(v: GameView, blast: Blast, me: Seat): string {
