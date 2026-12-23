@@ -38,6 +38,9 @@ Kings are never captured. You go out by mate, as in ordinary chess, and your arm
 | **Gizli Hamle** | Simultaneous | Everyone plans in secret, then all moves happen at once. Two pieces landing on one cell destroy each other. |
 | **Taht** | Real time | Hold the centre for points. Captured pieces come back. |
 | **Çaydanlık** | Co-op | All players together defend a teapot against eight waves. |
+| **Zar** | Turns | Two dice show which pieces you may move. A double gives two moves, and in check the dice do not count. |
+| **Esir** | Turns | What you capture comes to your rack and returns to the board as your own piece. In teams it goes to your partner. |
+| **Barut** | Turns | Every capture explodes and takes the neighbours with it. A king left alone is out. |
 
 The board takes its shape from the number of players: a square for two, a triangle for three, a cross for four, a pentagon for five and a hexagon for six. Every seat is the same as every other. Play alone against everyone or in teams, and fill empty seats with bots, who take their time and talk now and then.
 
