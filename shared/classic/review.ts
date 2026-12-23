@@ -122,7 +122,8 @@ export function judge(step: Played, prev: Played | undefined, prevPly: PlyReview
 
   const matedNow = mate1 !== null && mate1 < 0 && !(mate0 !== null && mate0 < 0);
   // When the engine would have played the same, it has only seen the mate one move later: the game was lost before.
-  const walksIntoMate = matedNow && !first;
+  // Unless the mate is short and the position was playable: then the first look was blind (Réti's 9.Qd8+).
+  const walksIntoMate = matedNow && (!first || (mate1 >= -5 && w0 >= 35));
   const letsMateGo = mate0 !== null && mate0 > 0 && !(mate1 !== null && mate1 >= 0);
   let cls: MoveClass = loss < 0.4 ? 'best' : loss <= 2 ? 'excellent' : loss <= 5 ? 'good' : loss <= 10 ? 'inaccuracy' : loss <= 20 ? 'mistake' : 'blunder';
 
@@ -158,7 +159,8 @@ export function judge(step: Played, prev: Played | undefined, prevPly: PlyReview
       }
     }
   }
-  if (cls === 'best' && first && gap >= 10 && w0 >= 40 && second! < 75 && mate0 !== 1 && !retakes(step, prev) && step.move.promo !== 'q'
+  // What it really led to must still stand above the runner-up (17.Qa6 before Morphy's 17…Qxf3 does not).
+  if (cls === 'best' && first && gap >= 10 && raw - second! >= 5 && w0 >= 40 && second! < 75 && mate0 !== 1 && !retakes(step, prev) && step.move.promo !== 'q'
     && !(step.move.captured && step.before.gain(step.move) >= 2)
     && !(step.before.checked() && choices(step.before) <= 5) && !flees(step)) cls = 'great';
 

@@ -8,7 +8,11 @@ import { mv, sanOf, type Say, type Voice } from './voice';
  * Why a move is strong when it wins nothing on the spot. Each reason is a plain fact about the board right after the move,
  * or about the next few moves of the engine's line. None of them promises material: that is the business of `tacticIn`.
  */
-export interface Reason { head?: string; motif?: Motif; say: Say }
+export interface Reason {
+  head?: string; motif?: Motif; say: Say;
+  /** How much of a fall this can explain, in pawns; absent where it cannot be counted (a mate, a nailed piece). */
+  worth?: number;
+}
 /** "it will come" for the opponent's answer, "it would have" for the better move. */
 type Tense = 'will' | 'would';
 
@@ -130,17 +134,17 @@ export function reasonFor(v: Voice, line: readonly Played[], tense: Tense, prior
 
   const cause = tense === 'will' && m.captured && prior && prior.move.piece.c !== side ? causeOf(prior, m.capturedAt!) : null;
   if (cause?.kind === 'leftGuard' && s.before.gain(m) > 0) {
-    return { head: 'Koruma kalktı', motif: 'guard', say: v.say(`${v.at(prior!.before, cause.guard, 'nom')} ${tr.the(sq(m.capturedAt!))} koruyordu; oynayınca ${san} mümkün oldu.`) };
+    return { head: 'Koruma kalktı', motif: 'guard', worth: VALUE[m.captured!.t], say: v.say(`${v.at(prior!.before, cause.guard, 'nom')} ${tr.the(sq(m.capturedAt!))} koruyordu; oynayınca ${san} mümkün oldu.`) };
   }
   if (cause?.kind === 'openedLine' && s.before.gain(m) > 0) {
-    return { head: 'Hat açıldı', motif: 'opened', say: v.say(`${tr.piece(prior!.move.piece.t)} ${tr.from(sq(prior!.move.from))} çekilince ${v.at(s.before, cause.by, 'gen')} yolu açıldı ve ${san} mümkün oldu.`) };
+    return { head: 'Hat açıldı', motif: 'opened', worth: VALUE[m.captured!.t], say: v.say(`${tr.piece(prior!.move.piece.t)} ${tr.from(sq(prior!.move.from))} çekilince ${v.at(s.before, cause.by, 'gen')} yolu açıldı ve ${san} mümkün oldu.`) };
   }
   // The same capture was a mistake as long as the man who has just moved could answer it.
   const guard = tense === 'will' && m.captured && prior && prior.move.piece.c !== side && !prior.before.checked() && prior.before.board[m.capturedAt!] === m.captured
     && prior.before.attacks(prior.move.from).includes(m.to) && !after.attacks(prior.move.to).includes(m.to) ? prior.before.pass() : null;
   const then = guard?.movesFrom(m.from).find((x) => x.to === m.to && x.promo === m.promo);
   if (guard && then && guard.gain(then) < 0 && s.before.gain(m) > 0) {
-    return { head: 'Koruma kalktı', motif: 'guard', say: v.say(`${v.at(prior!.before, { s: prior!.move.from, piece: prior!.move.piece }, 'nom')} ${tr.the(sq(m.to))} koruyordu; oynayınca ${san} mümkün oldu.`) };
+    return { head: 'Koruma kalktı', motif: 'guard', worth: VALUE[m.captured!.t], say: v.say(`${v.at(prior!.before, { s: prior!.move.from, piece: prior!.move.piece }, 'nom')} ${tr.the(sq(m.to))} koruyordu; oynayınca ${san} mümkün oldu.`) };
   }
   const fork = forkBy(after, m.to);
   if (fork) {
@@ -149,7 +153,7 @@ export function reasonFor(v: Voice, line: readonly Played[], tense: Tense, prior
   }
   if (freeTake(line, prior)) {
     const prey: Man = { s: m.capturedAt!, piece: m.captured! };
-    return { say: v.say(`${san} ile ${v.at(s.before, prey, 'acc')} bedavaya ${w(you ? 'alırsın' : 'alır', you ? 'alabilirdin' : 'alabilirdi')}.`) };
+    return { worth: VALUE[prey.piece.t], say: v.say(`${san} ile ${v.at(s.before, prey, 'acc')} bedavaya ${w(you ? 'alırsın' : 'alır', you ? 'alabilirdin' : 'alabilirdi')}.`) };
   }
 
   const bared = discoveries(s).filter((d) => 'qr'.includes(d.prey.piece.t)).sort((a, b) => VALUE[b.prey.piece.t] - VALUE[a.prey.piece.t])[0];
@@ -165,19 +169,21 @@ export function reasonFor(v: Voice, line: readonly Played[], tense: Tense, prior
 }
 
 /** A check first, and what the next move does: takes something that stands there now, threatens mate, or goes on checking. */
-export function afterCheck(v: Voice, line: readonly Played[], played?: Played): Say | null {
-  const [r, , next] = line;
+export function afterCheck(v: Voice, line: readonly Played[], played?: Played): Reason | null {
+  const [r, , next, answer] = line;
   if (!r || !next || !r.after.checked()) return null;
   const m = next.move, lead = `${sanOf(r)} şah çeker`;
   // The piece that has just taken one of its kind is only taken back.
   const back = !!played?.move.captured && m.capturedAt === played.move.to && !!m.captured && VALUE[played.move.captured.t] >= VALUE[m.captured.t];
   if (!back && m.captured && m.captured.t !== 'k' && r.before.board[m.capturedAt!] === m.captured && next.before.gain(m) > 0 && !next.after.takers(m.to).length) {
-    return v.say(`${lead}, ardından ${sanOf(next)} ${v.at(next.before, { s: m.capturedAt!, piece: m.captured }, 'acc')} alır.`);
+    return { worth: VALUE[m.captured.t], say: v.say(`${lead}, ardından ${sanOf(next)} ${v.at(next.before, { s: m.capturedAt!, piece: m.captured }, 'acc')} alır.`) };
   }
-  if (mateThreat(next)) return v.say(`${lead}, ardından ${sanOf(next)} mat tehdit eder.`);
+  if (!(answer?.move.captured && answer.move.to === m.to) && mateThreat(next)) return { say: v.say(`${lead}, ardından ${sanOf(next)} mat tehdit eder.`) };
   const own = line.filter((_, i) => i % 2 === 0), run = own.findIndex((x) => !x.after.checked());
   const n = run < 0 ? own.length : run;
-  return n >= 3 ? v.say(`${sanOf(r)} ile başlayıp art arda ${tr.count(n)} şah çeker${v.mine(r.move.piece.c) ? 'sin' : ''}.`) : null;
+  // Checks alone are no reason; checks that collect something are.
+  const won = n >= 3 ? netOf([...(played ? [played] : []), ...line.slice(0, 2 * n - 1)], r.move.piece.c).taken : 0;
+  return won >= 1 ? { worth: won, say: v.say(`${sanOf(r)} ile başlayıp art arda ${tr.count(n)} şah çeker${v.mine(r.move.piece.c) ? 'sin' : ''}.`) } : null;
 }
 
 /** Smaller things, for when nothing else was found. */
@@ -187,24 +193,18 @@ export function plainFact(v: Voice, line: readonly Played[], played: Played): Re
   const { move: m, after, before } = r;
   const you = v.mine(m.piece.c), side: Color = m.piece.c;
   const san = sanOf(r), y = (theirs: string, yours: string) => (you ? yours : theirs);
-  // Queens come off.
   const back = line[1]?.move;
-  if (m.captured?.t === 'q' && m.piece.t === 'q' && back?.captured && back.to === m.to) {
-    const ahead = balance(before, side);
-    return { say: v.say(`${san} vezirleri değiştirir${ahead >= 3 ? `; taşça ${y('önde olan rakibin', 'önde olduğun için senin')} işine gelir` : ''}.`) };
+  // Like for like is nobody's mistake, except when the one who is ahead gets the queens off.
+  if (m.captured && back?.captured && back.to === m.to && VALUE[m.piece.t] === VALUE[m.captured.t]) {
+    if (m.captured.t !== 'q' || m.piece.t !== 'q' || balance(before, side) < 3) return null;
+    return { say: v.say(`${san} vezirleri değiştirir; taşça ${y('önde olan rakibin', 'önde olduğun için senin')} işine gelir.`) };
   }
-  // The piece that has just taken is taken back: name the trade for what it is.
-  if (played.move.captured && m.captured && m.to === played.move.to && !played.move.promo && VALUE[played.move.piece.t] === VALUE[played.move.captured.t]) {
-    const one = played.move.piece.t, two = played.move.captured.t;
-    return { say: v.say(one === two ? `${san} geri ${y('alır', 'alırsın')} ve ${tr.pair(one).slice(0, -1)} değişilmiş olur.` : `${san} geri ${y('alır', 'alırsın')}: ${tr.piece(one)} ile ${tr.piece(two)} değişilmiş olur.`) };
-  }
-  // Nothing more than what is seen: it takes something and does not lose by it, or it swaps like for like.
+  // Taking back is the other half of a swap, not a win.
+  if (m.captured && played.move.captured && m.to === played.move.to && VALUE[played.move.captured.t] >= VALUE[m.captured.t]) return null;
+  // Nothing more than what is seen: it takes something and does not lose by it.
   if (m.captured && !m.promo && before.gain(m) > 0 && !(back?.captured && back.to === m.to)) {
     const next = after.checked() ? undefined : targets(after, m.to).filter((x) => x.piece.t !== 'k' && VALUE[x.piece.t] >= 3).sort((a, b) => VALUE[b.piece.t] - VALUE[a.piece.t])[0];
-    return { say: v.say(`${san} ${v.at(before, { s: m.capturedAt!, piece: m.captured }, 'acc')} alır${next ? ` ve ${v.at(after, next, 'dat')} saldırır` : ''}.`) };
-  }
-  if (m.captured && m.captured.t !== 'p' && back?.captured && back.to === m.to && VALUE[m.piece.t] === VALUE[m.captured.t]) {
-    return { say: v.say(`${san} ile ${tr.on(sq(m.to))} ${y('kendi ', '')}${tr.piece(m.piece.t, 'acc', you ? 'yours' : 'theirs')} ${y('senin ', 'rakibin ')}${tr.piece(m.captured.t, 'ins', you ? 'theirs' : 'yours')} ${y('değiştirir', 'değiştirirsin')}.`) };
+    return { worth: before.gain(m) + (next ? 2 : 0), say: v.say(`${san} ${v.at(before, { s: m.capturedAt!, piece: m.captured }, 'acc')} alır${next ? ` ve ${v.at(after, next, 'dat')} saldırır` : ''}.`) };
   }
   if (!sound(r)) return null;
   if (m.piece.t === 'p' && !m.captured && !m.promo && passed(after, m.to) && stays(line, m.to, after.board[m.to]!, 2)) {
@@ -213,6 +213,6 @@ export function plainFact(v: Voice, line: readonly Played[], played: Played): Re
   }
   // A loose pawn is worth naming only if it really falls.
   const aim = !m.captured && targets(after, m.to).find((x) => x.piece.t === 'p' && [2, 4].some((i) => line[i]?.move.capturedAt === x.s) && line.slice(0, 2).every((l) => l.after.board[x.s] === x.piece));
-  if (aim) return { say: v.say(`${san} ${v.at(after, aim, 'dat')} saldırır.`) };
+  if (aim) return { worth: 1, say: v.say(`${san} ${v.at(after, aim, 'dat')} saldırır.`) };
   return null;
 }

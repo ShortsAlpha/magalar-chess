@@ -43,16 +43,18 @@ describe('reasons, one by one', () => {
     expect(reasonFor(new Voice('b'), nb4, 'will')?.say.text).toBe("[[Nb4]] ile at yoldan çekilir; rakibin d1'deki kalesi d8'deki vezirine saldırır.");
     expect(reasonFor(new Voice('w'), nb4, 'would')?.say.text).toBe("[[Nb4]] ile at yoldan çekilirdi; d1'deki kalen rakibin d8'deki vezirine saldırırdı.");
   });
-  it('what follows a check', () => {
+  it('checks that collect something are a reason, checks alone are none', () => {
     const run = line('3r3r/1R3p1p/p4Qp1/1p6/1Pq5/k4PPB/2P4P/1K6 w - - 0 32', 'f6a6 a3b4 c2c3 b4c3 a6a1 c3d2 a1b2 d2d1');
-    expect(afterCheck(new Voice('w'), run)?.text).toBe('[[Qxa6+]] ile başlayıp art arda dört şah çekersin.');
-    expect(afterCheck(new Voice('w'), run.slice(1))).toBeNull();
+    // Two pawns for two pawns: nothing is won by it.
+    expect(afterCheck(new Voice('w'), run)).toBeNull();
+    const greedy = line('6k1/5ppp/8/8/8/8/r4PPP/1Q4K1 w - - 0 1', 'b1b8');
+    expect(afterCheck(new Voice('w'), greedy)).toBeNull();
   });
-  it('an even trade is called one', () => {
+  it('a swap of like for like is nobody\'s mistake', () => {
     const fen = '4k3/1p6/n7/8/8/8/8/4KB2 w - - 0 1', [take, back] = line(fen, 'f1a6 b7a6');
-    expect(plainFact(new Voice('w'), [back!], take!)?.say.text).toBe('[[bxa6]] geri alır: fil ile at değişilmiş olur.');
-    const [pawn, again] = line('4k3/8/3p4/4p3/3P4/8/8/4K3 w - - 0 1', 'd4e5 d6e5');
-    expect(plainFact(new Voice('w'), [again!], pawn!)?.say.text).toBe('[[dxe5]] geri alır ve piyonlar değişilmiş olur.');
+    expect(plainFact(new Voice('w'), [back!], take!)).toBeNull();
+    const rooks = line('3r2k1/8/8/8/8/8/8/3R2K1 w - - 0 1', 'd1d8');
+    expect(plainFact(new Voice('b'), rooks, one('3r2k1/7p/8/8/8/8/8/3R2K1 b - - 0 1', 'h7h6'))?.worth).toBe(5);
   });
 });
 

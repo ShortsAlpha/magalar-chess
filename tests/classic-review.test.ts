@@ -296,12 +296,37 @@ describe('where an earlier coach was wrong', () => {
     ['a threat that is taken back, 23.Be2', null, /mat tehdit/],
     ['rook for rook with a check first, 33…Rxe3', null, /kaleni alır/],
     ['a queen that is won back, 15…Bxd3', null, /bedavaya/],
-    ['knight for knight, 17.Qb4', /kendi atını senin atınla değiştirir/, null],
+    ['knight for knight, 17.Qb4', null, /değiştirir|değişilmiş/],
+    ['first choice in a lost ending, 61…Kg6', null, /Mat ağına|olursun|kaybedersin/],
+    ['a threat behind the pawn, 8.Nh3', /\[\[Nxe5\]\] mat tehdit eder/, /e5'teki piyonunu/],
+    ['one long exchange, 10…Nc5', /bir fil ve bir at karşılığında vezirini ve bir piyonunu kaybedersin/, /en iyi cevabı/],
+    ['a big fall and a small pawn, 22…f6', null, /b5'teki piyonunu/],
+    ['a bishop left standing, 31…exd5', /d3'teki filini almalıydın/, null],
+    ['the guard leaves and a check comes, 26.Bb4', /f4'ü koruyordu; oynayınca koruma kalktı/, null],
+    ['queens come off with check, 3…Qe7', null, /şah çeker, ardından/],
+    ['check, not a nail, 13.a3', /a3'teki piyonunu bedavaya alır/, /bağlı olduğu için/],
+    ['after the check a trade, 34.Rf3', null, /Nxe3\]\] mat tehdit/],
   ])('%s: says what is true and not what is not', async (name, says, never) => {
     const t = text((await coachOn(name)).coach);
     if (says) expect(t).toMatch(says);
     if (never) expect(t).not.toMatch(never);
   });
+});
+
+it('does not blame a move the engine would have played too', async () => {
+  const { scene, ply } = await coachOn('first choice in a lost ending, 61…Kg6');
+  expect(scene.review.plies[ply]!.cls).toBe('best');
+});
+
+it('praises no only move that turns out worse than the runner-up', async () => {
+  const { scene, ply } = await coachOn('the queen goes where Morphy wants her, 17.Qa6');
+  expect(scene.review.plies[ply]!.cls).toBe('best');
+});
+it('blames it all the same when it walks from a playable game into a short mate', async () => {
+  // Réti against Tartakower: the engine takes on e4 as well and does not see 9.Qd8+.
+  const { scene, ply, coach } = await coachOn('a blind first choice, 8…Nxe4');
+  expect(scene.review.plies[ply]!.cls).toBe('blunder');
+  expect(coach.body[0]!.text).toBe('[[Qd8+]] ile üç hamlede mat olursun.');
 });
 
 describe('texts are true', () => {

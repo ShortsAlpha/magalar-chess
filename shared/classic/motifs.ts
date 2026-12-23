@@ -258,7 +258,7 @@ type Found = Omit<Tactic, 'net' | 'first' | 'plies' | 'given'>;
 export function whyLoose(pos: Pos, m: Move): { why: Why; guard?: Man } {
   const after = pos.play(m);
   if (!after.takers(m.to).length) {
-    const nailed = after.attackers(m.to, after.turn).find((s) => after.pinnedBy(s) !== null);
+    const nailed = after.attackers(m.to, after.turn).find((s) => { const by = after.pinnedBy(s); return by !== null && by !== m.to; });
     return nailed === undefined ? { why: 'free' } : { why: 'pinnedGuard', guard: man(after, nailed) };
   }
   return { why: VALUE[m.piece.t] < VALUE[m.captured!.t] ? 'cheaper' : 'outnumbered' };

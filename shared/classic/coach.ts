@@ -1,6 +1,6 @@
 import { chanceFor, clamp, cpFor, mateFor } from './maths';
 import { causeOf, forkBy, loose, matePattern, netOf, offer, outcome, tacticIn, targets, type Man, type Net, type Tactic } from './motifs';
-import { afterCheck, letCatch, nearlyQueen, outrun, plainFact, reasonFor, rimKnight, strayed, wentHome } from './reasons';
+import { afterCheck, letCatch, nearlyQueen, outrun, plainFact, type Reason, reasonFor, rimKnight, strayed, wentHome } from './reasons';
 import { between, fileOf, other, type Piece, type Played, Pos, rankOf, slides, sq, uciOf, VALUE, walk } from './pos';
 import { chanceAt, colorOf, replay } from './review';
 import * as tr from './tr';
@@ -170,6 +170,18 @@ class Lesson {
     const was = cp(this.bestLine), is = cp(this.replyLine);
     return { was, is, drop: was - is };
   }
+  /** A reason beside a fall that is much bigger than what it explains sounds like the whole story and is not. */
+  private explains(pawns: number): boolean {
+    const { was, is, drop } = this.fall();
+    // In a decided position the scale is compressed.
+    return Math.max(Math.abs(was), Math.abs(is)) >= 700 || drop <= 120 + 210 * pawns;
+  }
+  /** The capture itself begins the harm: it comes with check, or the played move is what allowed it. */
+  private telling(t: Tactic): boolean {
+    if (t.kind !== 'take' || t.key > 0) return false;
+    const why = causeOf(this.step, t.prey.s)?.kind;
+    return this.reply[0]!.after.checked() || why === 'leftGuard' || why === 'openedLine';
+  }
   private get bestLine() { return this.scene.review.lines[this.ply]?.[0]; }
   /** Text for a move of the opponent, text for the reader's own move. */
   private y(theirs: string, yours: string): string { return this.you ? yours : theirs; }
@@ -248,7 +260,9 @@ class Lesson {
   private balance(): Net | null {
     const line = [this.step, ...this.reply];
     const still = line.flatMap((x, i) => (i > 0 && !x.move.captured && !line[i + 1]?.move.captured && !x.after.checked() ? [i + 1] : []));
-    const soon = still.filter((n) => n <= 5).at(-1);
+    // One long exchange on a single square counts as one event.
+    const swap = this.reply.findIndex((x) => x.move.to !== this.reply[0]!.move.to || !x.move.captured);
+    const soon = still.filter((n) => n <= 5).at(-1) ?? (swap >= 3 ? still.find((n) => n === swap + 2) : undefined);
     if (!soon) return null;
     const net = netOf(line.slice(0, soon), this.side);
     const later = still.filter((n) => n > soon).map((n) => netOf(line.slice(0, n), this.side));
@@ -350,7 +364,7 @@ class Lesson {
     if (caught && p.before > 75) return { head: 'Geç kalan piyon', motif: 'missedWin', body: [this.say(`${v.at(this.before, caught, 'dat')} ${y('şahın', 'rakibin şahı')} yetişemezdi; şimdi yetişiyor.`)] };
 
     // What the answer wins is true, but not enough to explain so big a fall: told without a price.
-    const part = this.blow && !anyway && this.fall().drop >= 55 * this.blow.net.taken ? this.struck(this.blow) : null;
+    const part = this.blow && !anyway && this.fall().drop >= 55 * this.blow.net.taken && (this.explains(this.blow.first) || this.telling(this.blow)) ? this.struck(this.blow) : null;
     const king = this.king();
     if (king) { head = king.head; motif = 'king'; body.push(king.say); }
     if (r) {
@@ -358,7 +372,8 @@ class Lesson {
       const chased = r.move.captured ? undefined : targets(r.after, r.move.to).find((m) => m.piece.t === 'q');
       const aim = r.move.captured ? undefined : chased ?? targets(r.after, r.move.to).find((m) => m.piece.t !== 'p' && m.piece.t !== 'k');
       const then = reply[2];
-      const reason = reasonFor(v, reply, 'will', this.step);
+      const fits = (x: Reason | null) => (x && (x.worth === undefined || this.explains(x.worth)) ? x : null);
+      const reason = fits(reasonFor(v, reply, 'will', this.step));
       if (part) body.push(...part.body);
       else if (!king && r.after.checked() && reply[1]?.move.piece.t === 'k' && !castles(reply[1]) && mayCastle(r.after, side)) {
         head = y('Rakibin şahı ortada kalıyor', 'Şahın ortada kalıyor'); motif = 'king';
@@ -367,7 +382,7 @@ class Lesson {
         head ||= reason.head ?? '';
         if (reason.motif && motif === 'position') motif = reason.motif;
         body.push(reason.say);
-      } else if (r.after.checked()) { const more = afterCheck(v, reply, this.step); if (more) body.push(more); } else if (aim && !r.after.exchange(r.move.to)) {
+      } else if (r.after.checked()) { const more = fits(afterCheck(v, reply, this.step)); if (more) body.push(more.say); } else if (aim && !r.after.exchange(r.move.to)) {
         if (chased) head ||= y('Rakibin veziri hedefte', 'Vezirin hedefte');
         body.push(this.say(`${sanOf(r)} ${v.at(r.after, aim, 'dat')} saldırır${develops(r) ? ' ve aynı anda yeni bir taşı oyuna sokar' : ''}.`));
       }
@@ -387,11 +402,11 @@ class Lesson {
         body.push(this.say(`Kenardaki at az kare görür: ${tr.from(sq(this.step.move.to))} yalnız ${tr.count(n)} kareye bakar, ortadaki bir at sekiz kareye.`));
       }
       if (!body.length && strayed(this.step, this.best[0])) body.push(this.say(`Piyon finalinde şah ortada güçlüdür; ${sanOf(this.step)} ${y('rakibin şahını', 'şahını')} ortadan uzaklaştırdı.`));
-      const plain = body.length ? null : plainFact(v, reply, this.step);
+      const plain = body.length ? null : fits(plainFact(v, reply, this.step));
       if (plain) { if (plain.motif && motif === 'position') motif = plain.motif; body.push(plain.say); }
       const near = body.length ? null : nearlyQueen(this.after, foe);
       if (near) { motif = 'promotion'; body.push(this.say(`${v.at(this.after, near.pawn, 'gen')} vezir çıkmasına ${tr.count(near.left)} adım kaldı ve önü boş.`)); }
-      if (!body.length && r.after.checked()) body.push(this.say(`${sanOf(r)} şah çeker${then ? `, ardından ${sanOf(then)} gelir` : ''}.`));
+      if (!body.length && r.after.checked() && !(reply[1]?.move.captured && reply[1].move.to === r.move.to)) body.push(this.say(`${sanOf(r)} şah çeker${then ? `, ardından ${sanOf(then)} gelir` : ''}.`));
       if (!body.length) body.push(this.say(`${y('Senin en iyi cevabın', 'Rakibin en iyi cevabı')} ${sanOf(r)}.`));
     }
     const s0 = standing(p.before), s1 = standing(p.after), me = this.you ? 1 : 0;
@@ -457,7 +472,7 @@ class Lesson {
       if (caught && !back && caught.s === this.reply[t.falls]!.move.from) return pack(`${m} saldıran ${tr.piece(caught.piece.t, 'acc')} ortadan kaldırıyordu.`);
       if (!caught && !before.checked() && !b.after.checked() && before.pass().exchange(prey.s) > 0 && !b.after.exchange(prey.s) && b.after.attacks(to).includes(prey.s) && holds(best, prey.s, prey.piece)) return pack(`${m} ${v.at(before, prey, 'acc')} koruyordu.`);
     }
-    if (caught && !back && before.gain(b.move) > 0) return pack(`${m} ile ${v.at(before, caught, 'acc')} ${y('almalıydı', 'almalıydın')}.`);
+    if (caught && (!back || VALUE[caught.piece.t] > VALUE[back]) && before.gain(b.move) > 0) return pack(`${m} ile ${v.at(before, caught, 'acc')} ${y('almalıydı', 'almalıydın')}.`);
     const stands = !caught && holds(best, to, b.after.board[to]!, 2) && !b.after.exchange(to);
     const reason = reasonFor(v, best, 'would', prev);
     if (reason) return pack(reason.say.text, reason.say);
