@@ -14,6 +14,7 @@ import { Duel, Sure, useMoves, type Player } from './Duel';
 import { AboutButton } from '../review/About';
 import { Frame } from './Frame';
 import { paths } from './paths';
+import { useRemarks } from './remarks';
 import { Fortune, howItEnded, ResultSlip } from './Result';
 
 export function BotScreen() {
@@ -31,6 +32,7 @@ function Playing({ m }: { m: BotMatch }) {
   const turn = turnOfMatch(m), time = TIMES[m.time];
   void tick.value;
   useEffect(() => { watchClocks(); });
+  useRemarks(m);
   const started = m.moves.length >= 2;
   const names = useMemo(() => { const mine = me.value?.name ?? 'Sen'; return m.side === 'w' ? { w: mine, b: bot.name } : { w: bot.name, b: mine }; }, [m.side, bot, me.value]);
   const player = (c: Color): Player => ({

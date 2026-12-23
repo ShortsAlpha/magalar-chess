@@ -32,6 +32,10 @@
 /* One face, or both where I did not play myself. */
 .k-yuzler { display: flex; }
 .k-yuzler .portre + .portre { margin-left: -9px; }
+.k-mudavim .tas { position: relative; }
+.k-yendin { position: absolute; z-index: 1; top: 6px; right: 6px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: #fffaf0; background: #2f7d3b; box-shadow: 0 0 0 1.5px #fffaf0, 0 2px 4px rgb(0 0 0 / 0.4); }
+.k-yendin .ikon { width: 14px; height: 14px; }
+.k-siradaki-rakip { position: absolute; z-index: 1; top: -7px; left: 50%; translate: -50% 0; padding: 1px 9px 2px; border-radius: 9px; font-size: 0.74rem; font-weight: 750; white-space: nowrap; color: #3a2406; background: linear-gradient(#ffe7ad, #cf9a3c); box-shadow: 0 1px 3px rgb(0 0 0 / 0.45); }
 .k-rakip-soz { min-height: 2.9em; max-width: 62ch; }
 .k-ayarlar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px 30px; }
 .k-renk-sec { align-items: center; min-height: 56px; }

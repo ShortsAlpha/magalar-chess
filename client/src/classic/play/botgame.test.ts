@@ -22,7 +22,7 @@ vi.mock('../engine', () => ({
   }) },
 }));
 vi.mock('../../audio', () => ({ sound: new Proxy({}, { get: () => () => undefined }), playBeat: () => undefined, quietly: () => undefined }));
-vi.mock('../../net/store', () => ({ say: () => undefined }));
+vi.mock('../../net/store', () => ({ say: () => undefined, me: { peek: () => ({ id: 'p1' }) } }));
 vi.mock('./archive', () => ({ archive: { add: () => new Promise(() => undefined) } }));
 const game = await import('./botgame');
 

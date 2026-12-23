@@ -1,16 +1,18 @@
 import { signal } from '@preact/signals';
 import { TIMES, type SaveRequest, type TimeId } from '@shared/classic/net';
+import { chanceFor } from '@shared/classic/maths';
 import { Pos } from '@shared/classic/pos';
 import { gameStatus, tryMove, writePgn, type PlayedMove } from '@shared/classic/rules';
-import { START_FEN, type BoardMove, type Color, type EndReason, type GameResult, type Uci } from '@shared/classic/types';
+import { START_FEN, type BoardMove, type Color, type EndReason, type EngineLine, type GameResult, type Uci } from '@shared/classic/types';
 import { Refused } from '../../net/api';
-import { say } from '../../net/store';
+import { me, say } from '../../net/store';
 import { Engine } from '../engine';
 import { archive } from './archive';
 import { botOf, type BotId } from './bots';
 import { decide, pause, work } from './brain';
 import * as ahead from '../review/ahead';
 import { drink } from './cups';
+import { won } from './ladder';
 import * as hear from '../sounds';
 
 /** A game against one of the regulars. It lives in this browser, survives a reload and goes to the archive when it ends. */
@@ -38,6 +40,13 @@ const old = read<BotMatch>(KEY);
 export const match = signal<BotMatch | null>(old?.v === 2 && botOf(old.bot) && old.time in TIMES ? old : null);
 /** thinking: the bot is at it. broken: the engine does not start here. */
 export const mind = signal<'idle' | 'thinking' | 'broken'>('idle');
+/**
+ * What the bot makes of my last move, known once it has replied: how much winning chance I gave away (less than nothing: I
+ * found more than it had expected), and whether its reply took the chance.
+ */
+export const opinion = signal<{ ply: number; lost: number; used: boolean } | null>(null);
+/** My winning chance as the bot saw it after its own last move. */
+let expected: { key: string; ply: number; mine: number } | null = null;
 export const saving = signal<'idle' | 'busy' | 'failed'>('idle');
 
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
@@ -100,6 +109,7 @@ function finish(m: BotMatch): void {
     return;
   }
   stopThinking();
+  if (me.peek() && m.result.result === (m.side === 'w' ? '1-0' : '0-1')) won(me.peek()!.id, m.bot);
   // The review begins behind the result slip.
   if (m.moves.length > 1) ahead.review(START_FEN, m.moves, { quiet: true });
   hear.over(m.result.result, m.side);
@@ -194,6 +204,10 @@ export function think(): void {
       if (stop.signal.aborted || match.value?.key !== m.key || match.value.moves.length !== m.moves.length || match.value.result) return;
       thinking = null;
       mind.value = 'idle';
+      const mine = (l: EngineLine | undefined) => (l ? chanceFor(l.score, m.side) : null);
+      const best = mine(lines[0]), real = mine(lines.find((l) => l.pv[0] === choice.move)), ply = m.moves.length - 1;
+      opinion.value = expected && expected.key === m.key && expected.ply === ply && best !== null ? { ply, lost: expected.mine - best, used: real !== null && real - best <= 5 } : null;
+      expected = real === null ? null : { key: m.key, ply: ply + 2, mine: real };
       advance(match.value, tryMove(fenOf(m), choice.move)!);
       // A sip now and then, after moving, like everybody else.
       if (Math.random() < 0.14) setTimeout(() => { if (present && match.value?.key === m.key) drink(other(m.side), false, bot.drink); }, 900);

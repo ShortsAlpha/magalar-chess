@@ -2,7 +2,8 @@ import { chance, mateFor } from '@shared/classic/maths';
 import { outcome } from '@shared/classic/motifs';
 import { fileOf, other, Pos, rankOf, uciOf, VALUE, walk, type Move } from '@shared/classic/pos';
 import type { Color, EngineLine, Uci } from '@shared/classic/types';
-import type { Bot, Sight } from './bots';
+import type { Bot, Manner, Sight } from './bots';
+import { liking, nap } from './character';
 
 /**
  * A human kind of weakness. The engine looks at every sensible move; then each consequence that needs looking ahead
@@ -22,7 +23,7 @@ const far = (plies: number) => Math.min(2, Math.max(0, Math.ceil(plies / 2) - 1)
 export interface Thought { uci: Uci; /** What the move is worth to this player's eyes. */ feel: number; real: number }
 
 /** Every line as this player sees it, best first. */
-export function look(pos: Pos, lines: readonly EngineLine[], sight: Sight, last: Uci | null, mine: Uci | null, random: () => number): Thought[] {
+export function look(pos: Pos, lines: readonly EngineLine[], sight: Sight, last: Uci | null, mine: Uci | null, random: () => number, manner?: Manner): Thought[] {
   const side = pos.turn;
   const bell = () => (random() + random() + random() - 1.5) * 1.15;
   const seen = lines.filter((l) => !/[rbn]$/.test(l.pv[0] ?? '') || lines.length < 3).map((l) => {
@@ -57,7 +58,7 @@ export function look(pos: Pos, lines: readonly EngineLine[], sight: Sight, last:
     }
     // In a won or lost game differences look smaller, to people and to the bots.
     const dull = 1 + Math.abs(real) / 400;
-    return { uci: uciOf(move), feel: feel + bell() * sight.blur * dull + habit(pos, move, last, mine) * sight.habit, real };
+    return { uci: uciOf(move), feel: feel + bell() * sight.blur * dull + habit(pos, move, last, mine) * sight.habit + liking(manner, pos, move), real };
   }).sort((a, b) => b.feel - a.feel);
 }
 
@@ -104,7 +105,14 @@ export function decide(bot: Bot, pos: Pos, lines: readonly EngineLine[], last: U
   // Close decisions and checks take longer than taking back.
   const effort = only ? 0.05 : takes ? 0.15 : Math.min(1, 0.35 + 0.65 * Math.exp(-Math.abs(best - second) / 8));
   if (!bot.sight || knowsEnding(bot, pos)) return { move: lines[0].pv[0], effort };
-  const thoughts = look(pos, lines, bot.sight, last, mine, random);
+  if (bot.manner === 'cat') {
+    // Now and then it dozes off on the board, and once in a while the paw lands exactly right.
+    const mood = random();
+    if (mood < 0.03) return { move: lines[0].pv[0], effort: 0.1 };
+    const dream = mood < 0.2 ? nap(pos, pos.moves(), random) : null;
+    if (dream) return { move: uciOf(dream), effort: 1 };
+  }
+  const thoughts = look(pos, lines, bot.sight, last, mine, random, bot.manner);
   return thoughts[0] ? { move: thoughts[0].uci, effort } : { move: lines[0].pv[0], effort };
 }
 

@@ -7,6 +7,7 @@ import { timeText } from '@shared/classic/tr';
 import type { Color } from '@shared/classic/types';
 import { go } from '../../net/route';
 import { callFriend, lobby, lobbyLink, me, say } from '../../net/store';
+import { Icon } from '../../ui/art';
 import { Button, cx, fit } from '../../ui/bits';
 import { Portrait } from '../../ui/Portrait';
 import { accusative } from '../../ui/ek';
@@ -16,6 +17,7 @@ import { createClassic } from './borrowed';
 import { begin, deliver, forget, match } from './botgame';
 import { botOf, BOTS, timeTile, type BotId } from './bots';
 import { Frame } from './Frame';
+import { beaten, lookUp, nextUp } from './ladder';
 import { paths } from './paths';
 import { whoPlayed } from './who';
 
@@ -109,6 +111,9 @@ function NewGame() {
   const time = bot ? botTime : friendTime;
   const online = lobbyLink.state.value === 'open';
 
+  const id = me.value?.id, done = beaten.value, next = nextUp(done);
+  useEffect(() => { if (id) lookUp(id).catch(() => undefined); }, [id]);
+
   const start = () => {
     if (bot) {
       const m = match.value;
@@ -146,13 +151,14 @@ function NewGame() {
       <ul class="k-mudavim">
         {BOTS.map((b) => (
           <li key={b.id}>
-            <button type="button" class={cx('tas', bot?.id === b.id && 'secili')} aria-pressed={bot?.id === b.id} aria-label={`${b.name}, ${b.sight ? `yaklaşık ${b.rating}` : 'tam güç'}`} title={b.text} onClick={() => choose({ rival: { kind: 'bot', id: b.id } })}>
+            <button type="button" class={cx('tas', bot?.id === b.id && 'secili')} aria-pressed={bot?.id === b.id} aria-label={`${b.name}, ${b.sight ? `yaklaşık ${b.rating}` : 'tam güç'}${done.has(b.id) ? ', yendin' : b.id === next ? ', sıradaki rakibin' : ''}`} title={b.text} onClick={() => choose({ rival: { kind: 'bot', id: b.id } })}>
               <Portrait cast={b.id} size={62} /><b>{castOf(b.id).short}</b><small>{b.sight ? `~${b.rating}` : 'tam güç'}</small>
+              {done.has(b.id) ? <span class="k-yendin" title="Yendin"><Icon name="tamam" /></span> : b.id === next && <span class="k-siradaki-rakip">Sıradaki</span>}
             </button>
           </li>
         ))}
       </ul>
-      <p class="k-rakip-soz">{bot ? <><b>{bot.name}.</b> {bot.text}</> : friend ? <><b>{friend.name}</b> {friend.online ? 'burada. Çağrın ekranına düşer.' : 'şu an sitede değil. Linki açınca doğrudan oyuna gelir.'}</> : 'Bir arkadaşını ya da kahvenin müdavimlerinden birini seç. Kimseyi seçmezsen oyunu kurar, linkini istediğine gönderirsin.'}</p>
+      <p class="k-rakip-soz">{bot ? <><b>{bot.name}.</b> {bot.text}{done.has(bot.id) ? ' Onu yendin.' : bot.id === next && done.size ? ' Sıradaki rakibin.' : ''}</> : friend ? <><b>{friend.name}</b> {friend.online ? 'burada. Çağrın ekranına düşer.' : 'şu an sitede değil. Linki açınca doğrudan oyuna gelir.'}</> : 'Bir arkadaşını ya da kahvenin müdavimlerinden birini seç. Kimseyi seçmezsen oyunu kurar, linkini istediğine gönderirsin.'}</p>
       <div class="k-ayarlar">
         <div class="ayar" role="group" aria-label="Süre">
           <span class="ayar-ad">{bot ? 'Süre' : 'Kişi başı süre'}</span>
