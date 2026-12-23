@@ -1,5 +1,6 @@
 import type { CastId, FaceId } from './cast';
 import type { ClassicClientMsg, ClassicServerMsg, ClassicSummary, ColorWish, TimeId } from './classic/net';
+import type { Bet, BetOffer, LastNight, NightView } from './night';
 import type { Bill, SeatExtras, SocialClientMsg, SocialServerMsg } from './social';
 
 export type Seat = number;                       // 0..5, also the colour index
@@ -190,6 +191,10 @@ export type ClientMsg =
   | { t: 'bot'; seat: number; on: boolean; cast?: CastId }                                   // host; without `cast` somebody who is not there yet; also changes a seated bot
   | { t: 'team'; seat: number; team: number }      // host
   | { t: 'config'; patch: Partial<Omit<RoomConfig, 'board'>> } | { t: 'start' } | { t: 'again' }             // host
+  | { t: 'night'; program: ModeId[] | null }             // host, while waiting. null: single games again, only before the first game
+  | { t: 'next' }                                        // host, after a game of a night that goes on: starts the next one
+  | { t: 'endNight' }                                    // host, after at least one game, not while one runs
+  | { t: 'bet'; on: Seat }                               // whoever has an offer, see RoomView.offers
   | { t: 'finish' }                                      // any seated human, once no human seat is alive (teams: on a living team)
   | { t: 'act'; id: number; action: Action }
   | { t: 'emote'; id: EmoteId }
@@ -215,12 +220,18 @@ export interface RoomView {
   seats: ({ seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean; drink: DrinkKind; cast?: CastId; face?: FaceId | null } & Partial<SeatExtras>)[];   // always all there
   bill?: Bill;                                         // always sent
   spectators: { playerId: string; name: string; face?: FaceId | null }[];
+  night: NightView | null;                             // section 14; null: single games
+  bets: Bet[];                                         // of the running or last game, in the order they were made
+  offers: BetOffer[];                                  // who may bet right now
 }
 /** What stands beside a player, only for show. All of them: DRINKS. */
 export type DrinkKind = 'cay' | 'kahve' | 'oralet' | 'kivi' | 'muz' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
 export type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
-export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
-export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }
+/** `teas`: owed; below zero the house owes them. `nights`: nights won. */
+export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number; nights: number }
+export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number;
+  night: { game: number; of: number; over: boolean } | null;   // the game being prepared or played, from 1; the last one played when over
+}
 
 /** `face`: the character this person has chosen, null without one; left out only where nobody shows it (invites). */
 export interface PlayerRef { id: string; name: string; face?: FaceId | null }
@@ -233,7 +244,7 @@ export interface MeResponse { me: PlayerRef; invite: string }
 export interface ApiError { error: string }
 
 export type LobbyClientMsg =
-  | { t: 'create'; mode: ModeId }
+  | { t: 'create'; mode: ModeId; night?: true }          // night: `mode` is the first of a drawn program of three
   // answered with `createdClassic`; `friend`: only this player may take the other seat
   | { t: 'createClassic'; time: TimeId; color: ColorWish; friend?: string }
   // my character, null for none; one person at a time each. Everybody who shows me hears of it at once
@@ -247,7 +258,7 @@ export type LobbyServerMsg =
       rooms: RoomSummary[];
       /** Always sent. A game that waits for one certain friend is shown only to its host and that friend. */
       classic?: (ClassicSummary & ClassicReserved)[];
-      ledger: LedgerRow[]; coopBest: CoopBest | null;
+      ledger: LedgerRow[]; coopBest: CoopBest | null; lastNight: LastNight | null;
     }
   | { t: 'created'; code: string }
   | { t: 'createdClassic'; code: string }

@@ -9,6 +9,7 @@ import { answerOffer, askSimit, lively, offer, orderedText, simitOf } from '../s
 import { aim } from './aim';
 import { myDrink, pickDrink, sips, takeSip } from '../drinks';
 import { reading, stance, tileBlocked, turnTotal, using, useTile } from './control';
+import { BetMarks } from './BetSlip';
 import { Bubble } from './Bubble';
 import { Prisoners } from './Prisoners';
 
@@ -34,13 +35,14 @@ export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
         {simitOf(me.seat) !== null && <Simit left={simitOf(me.seat)!} of={SIMIT_BITES} />}
         <Bubble playerId={me.playerId} seat={me.seat} />
       </div>
-      {mode === 'istaka' ? <Hand v={v} me={me} /> : mode === 'esir' ? <><Prisoners v={v} me={me} /><Points me={me} /></> : (
+      {mode === 'istaka' ? <Hand v={v} me={me} /> : mode === 'esir' ? <><Prisoners v={v} me={me} /><Points v={v} me={me} /></> : (
         <>
-          {mode === 'gizli' ? <Points me={me} /> : <span class="tas isim-tasi benim-tasim" style={{ '--yazi': `var(--yazi-${me.seat})` }}>
+          {mode === 'gizli' ? <Points v={v} me={me} /> : <span class="tas isim-tasi benim-tasim" style={{ '--yazi': `var(--yazi-${me.seat})` }}>
             <SeatFace cast={undefined} player={me.playerId} name={me.name} seat={me.seat} size={34} />
             <Symbol seat={me.seat} />
             <span class={cx('isim', fit(me.name))} title={me.name}>{me.name}</span>
             {MODES[mode].tempo !== 'coop' && <span class="puan">{me.score} puan</span>}
+            <BetMarks v={v} seat={me.seat} />
           </span>}
           {mode === 'gizli' && me.alive && <Plans v={v} />}
           {mode === 'caydanlik' && (
@@ -71,8 +73,8 @@ export function Offer({ v }: { v: GameView }) {
 }
 
 /** Where the rack is needed for tiles, your seat shrinks to its symbol and score. */
-const Points = ({ me }: { me: SeatInfo }) => (
-  <span class="puan kisa" title={me.name}><Symbol seat={me.seat} /><span>{me.score} puan</span></span>
+const Points = ({ v, me }: { v: GameView; me: SeatInfo }) => (
+  <span class="puan kisa" title={me.name}><Symbol seat={me.seat} /><span>{me.score} puan</span><BetMarks v={v} seat={me.seat} /></span>
 );
 
 function Ready({ done, open }: { done: boolean; open: boolean }) {
@@ -124,7 +126,7 @@ function Hand({ v, me }: { v: GameView; me: SeatInfo }) {
           );
         })}
       </div>
-      <Points me={me} />
+      <Points v={v} me={me} />
       {open && (
         <div key={open.uid} class="kagit guc-fisi" role="group" aria-label={TILES[open.tile].name}>
           <h2>{TILES[open.tile].name}</h2>

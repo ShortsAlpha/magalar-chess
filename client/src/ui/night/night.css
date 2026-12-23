@@ -1,0 +1,298 @@
+/* Kahvehane gecesi and the tea bets: a page of the notebook, numbered tiles, a slip of paper. */
+
+/* ---- the table of the night ---- */
+.gece-defteri { --sut: 24px; --kare: 36px; width: 100%; max-width: 560px; padding: 7px 8px 10px; border-radius: 6px 6px 10px 10px; color: #25304f; background: linear-gradient(90deg, rgb(0 0 0 / 0.25), transparent 6%), repeating-linear-gradient(45deg, #6d1a17 0 2px, #7a211c 2px 4px); box-shadow: inset 0 1px 0 rgb(255 170 150 / 0.35), 0 14px 30px rgb(0 0 0 / 0.5); text-align: left; }
+.gece-yaprak {
+  position: relative; padding: 17px 8px 9px 25px; border-radius: 2px;
+  background:
+    linear-gradient(90deg, transparent 19px, #cf5b52 19px 20.5px, transparent 20.5px),
+    var(--lif), linear-gradient(#efe6cf, #faf4e4 26px, #f3ead3);
+  box-shadow: 0 2px 0 #e2d6b9, 0 4px 0 #f3ead3, 0 6px 0 #d8cbaa, 0 9px 10px rgb(0 0 0 / 0.35);
+}
+.gece-yaprak::before { content: ''; position: absolute; top: 7px; left: 14px; right: 14px; height: 3px; background: repeating-linear-gradient(90deg, #7a211c 0 15px, transparent 15px 26px); border-radius: 2px; opacity: 0.75; }
+.gece-yaprak h3 { margin: 0; font: 400 1.18rem/32px var(--tabela); color: #8f241b; }
+.gece-satir { display: grid; grid-template-columns: 1.4em minmax(0, 1fr) repeat(var(--el), var(--sut)) 2.1em; align-items: center; height: var(--kare); font-weight: 700; font-variant-numeric: tabular-nums; }
+.gece-bas { height: 42px; align-items: end; padding-bottom: 5px; }
+.gece-mod { position: relative; display: grid; justify-items: center; }
+.gece-mod .amblem { width: 23px; height: 23px; padding: 2px; border-radius: 4px; background: var(--fildisi); box-shadow: 0 1px 0 #96794a, 0 1px 3px rgb(60 40 10 / 0.4); }
+.gece-mod.gelecek .amblem { opacity: 0.42; box-shadow: none; }
+.gece-mod.siradaki-el .amblem { opacity: 1; box-shadow: 0 0 0 2px var(--pirinc); }
+.cift { font: 400 0.68rem/1 var(--tabela); font-style: normal; color: #fff6e8; background: #b3261c; border-radius: 3px; padding: 2px 3px 3px; rotate: -8deg; box-shadow: 0 1px 2px rgb(0 0 0 / 0.4); }
+.gece-mod .cift { position: absolute; top: -8px; right: -5px; }
+.gece-bas .gece-toplam { font: 700 0.76rem/1.2 var(--metin); opacity: 0.8; }
+/* Every row knows its place; when that changes it walks there. */
+.gece-govde { position: relative; height: calc(var(--kare) * var(--kisi)); background: repeating-linear-gradient(transparent 0 calc(var(--kare) - 1px), #a9bfd6 calc(var(--kare) - 1px) var(--kare)); }
+.gece-govde .gece-satir { position: absolute; left: 0; right: 0; top: 0; transform: translateY(calc(var(--i) * var(--kare))); transition: transform 0.75s cubic-bezier(0.35, 1.25, 0.5, 1); }
+.gece-sira { font: 400 0.98rem/1 var(--tabela); }
+.gece-basi { width: 100%; outline: none; }
+.gece-basi:focus { box-shadow: none; }
+.gece-kim { --boy: 24px; font-size: 0.93rem; display: flex; align-items: center; gap: 5px; min-width: 0; }
+.gece-kim small { flex: none; font-size: 0.7rem; font-weight: 800; animation: belir 0.4s 0.5s backwards; }
+/* On a phone it sits on the face, so that the name keeps its room. */
+@media (max-width: 699px) {
+  .gece-kim { position: relative; }
+  .gece-kim small { position: absolute; z-index: 1; left: 15px; bottom: -5px; padding: 0 3px 1px; border-radius: 5px; font-size: 0.62rem; line-height: 1.25; background: #fbf3df; box-shadow: 0 0 0 1px rgb(90 60 30 / 0.3); }
+}
+.yukseldi { color: #2a6d2c; }
+.dustu-sira { color: #a8321a; }
+.gece-puan { position: relative; text-align: center; color: #26407c; }
+.gece-puan.yeni { animation: gece-yaz 0.4s calc(var(--s) * 90ms) var(--tak) backwards; }
+@keyframes gece-yaz { from { transform: translateY(-12px) scale(1.9) rotate(-9deg); opacity: 0; } }
+/* Whoever won the game is ringed in red pencil. */
+.gece-puan.kazandi::after { content: ''; position: absolute; left: 50%; top: 50%; width: 24px; height: 20px; translate: -50% -50%; rotate: -11deg; border: 1.8px solid #c4362b; border-radius: 52% 46% 55% 44%; opacity: 0.85; }
+.gece-toplam { text-align: right; font: 400 1.12rem/1 var(--tabela); }
+.benim-satirim { background: linear-gradient(90deg, transparent, rgb(255 205 70 / 0.42) 6% 96%, transparent); }
+.birinci .gece-sira { color: #a86a08; }
+.birinci .gece-toplam { color: #8f241b; }
+/* The smallest phones: the name matters more than the face. */
+@media (max-width: 345px) {
+  .gece-defteri { --sut: 21px; }
+  .gece-satir .gece-kim .portre { display: none; }
+  .gece-puan.kazandi::after { width: 21px; }
+}
+@media (min-width: 700px) {
+  .gece-defteri { --sut: 42px; --kare: 40px; }
+  .gece-yaprak { padding: 19px 18px 14px 45px; background: linear-gradient(90deg, transparent 35px, #cf5b52 35px 36.5px, transparent 36.5px), var(--lif), linear-gradient(#efe6cf, #faf4e4 26px, #f3ead3); }
+  .gece-yaprak h3 { font-size: 1.35rem; line-height: 36px; }
+  .gece-mod .amblem { width: 31px; height: 31px; }
+  .gece-kim { --boy: 28px; gap: 8px; font-size: 1.05rem; }
+  .gece-puan { font-size: 1.06rem; }
+  .gece-puan.kazandi::after { width: 30px; height: 24px; }
+  .gece-toplam { font-size: 1.3rem; }
+}
+/* The page itself, without another sheet of paper under it. */
+.pusula:has(.gece-defteri) { width: min(600px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; background: none; box-shadow: none; color: var(--fildisi); }
+.pusula:has(.gece-defteri) .pusula-ic { padding: 6px 4px 14px; justify-items: center; }
+.gece-ilk { font-weight: 650; }
+
+/* ---- the sign in the game, inside the mode's own line ---- */
+.gece-isareti { min-height: 40px; margin: -2px 0; text-align: left; border-radius: 6px; }
+.gece-isareti > span { display: grid; line-height: 1.12; }
+.gece-isareti small { display: flex; align-items: center; font-size: 0.74rem; font-weight: 700; color: #ffd88b; white-space: nowrap; text-decoration: underline; text-decoration-color: rgb(255 216 139 / 0.5); text-underline-offset: 2px; }
+.gece-isareti small em { font-style: normal; }
+.gece-isareti .cift { margin-left: 5px; font-size: 0.6rem; }
+
+/* With many players on a very low screen the line would slip out below. */
+@media (orientation: landscape) and (max-height: 345px) { .oyun-ust:has(.gece-isareti) > .serit { order: -1; } }
+
+/* ---- waiting room: the switch, the program, the pool ---- */
+.gece-secimi { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
+.gece-secimi .secenek { min-height: 58px; padding: 7px 8px 10px; display: grid; grid-auto-flow: row; align-content: center; gap: 1px; }
+.gece-secimi b { font: 400 clamp(0.86rem, 3.9vw, 1.05rem)/1.15 var(--tabela); }
+.gece-secimi small { grid-area: auto; }
+.gece-secimi [aria-disabled='true'] { cursor: default; }
+.gece-program { display: grid; gap: 12px; }
+.gece-program-bas { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; }
+.gece-program-bas h2 { font-size: 1.2rem; }
+/* On a line of its own: nothing below moves when the time gets longer. */
+.gece-program-bas p { flex-basis: 100%; font-weight: 650; font-size: 0.93rem; }
+.gece-istakasi { --satir: 100px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: var(--satir); gap: 0 9px; padding: 0 10px; }
+.gece-istakasi li { display: grid; align-items: end; }
+.gece-istakasi .el-tasi { height: calc(var(--satir) - 22px); font-size: 0.76rem; padding: 8px 3px 11px; }
+.gece-istakasi .el-tasi:not(.secili) { filter: none; }
+.gece-istakasi .el-tasi .amblem { height: 36px; }
+.gece-istakasi .yuva { display: block; height: calc(var(--satir) - 36px); margin-bottom: 10px; }
+.el-no { position: absolute; z-index: 1; top: -7px; left: -5px; width: 23px; height: 23px; display: grid; place-items: center; border-radius: 50%; font: 400 0.8rem/1 var(--tabela); color: #3a2406; background: radial-gradient(circle at 36% 26%, #ffe7ad, #dfab4b 50%, #a87420); box-shadow: 0 1px 0 #5f3d0c, 0 2px 4px rgb(0 0 0 / 0.45); }
+.el-tasi .cift { position: absolute; z-index: 1; top: -5px; right: -3px; font-size: 0.8rem; }
+.gece-istakasi .oynandi { background: linear-gradient(172deg, #d8cfba, #c2b698); }
+.gece-istakasi .oynandi > :is(.amblem, .isim) { opacity: 0.5; }
+.el-galibi { position: absolute; right: -4px; bottom: 4px; display: flex; }
+.el-galibi .portre + .portre { margin-left: -9px; }
+.gece-istakasi .siradaki-el:not(.secili) { box-shadow: 0 0 0 2.5px var(--pirinc), 0 4px 0 2px #96794a, 0 8px 14px rgb(0 0 0 / 0.4); }
+.cevrildi { animation: gece-cevir 0.44s calc(120ms + var(--s) * 130ms) backwards; }
+@keyframes gece-cevir { from { transform: rotateY(180deg); } 50% { transform: translateY(-14px) rotateY(90deg); } }
+/* Face down first: the same back as on the names at the login. */
+.cevrildi::after { content: ''; position: absolute; z-index: 2; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; background: repeating-linear-gradient(45deg, #c9b382 0 2px, transparent 2px 8px), repeating-linear-gradient(-45deg, #c9b382 0 2px, transparent 2px 8px), linear-gradient(172deg, #efe3c8, #ddcca4); box-shadow: inset 0 0 0 5px #e6d8b5, inset 0 0 0 7px #b69c69; animation: gece-arka 0.44s calc(120ms + var(--s) * 130ms) backwards; }
+@keyframes gece-arka { 0%, 49% { opacity: 1; } 50%, to { opacity: 0; } }
+.gece-tumu, .gece-araclar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.gece-tumu .dugme, .gece-araclar .dugme { min-height: 44px; padding-block: 5px; font-size: 0.95rem; }
+/* Has nothing to do right now, but keeps its place. */
+.dugme[aria-disabled='true'] { cursor: default; color: #d8cbb2; background: linear-gradient(#5a4a3a, #4a3c2f); --alt: #2c231a; }
+.dugme.sade[aria-disabled='true'] { background: none; opacity: 0.6; text-decoration: none; }
+.dugme[aria-disabled='true']:is(:hover, :active) { filter: none; }
+.kac-el { display: flex; align-items: center; gap: 7px; font-weight: 700; margin-right: auto; }
+.kac-el .secenek { min-width: 42px; padding-inline: 0; justify-items: center; }
+.secilen-el { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gece-havuz { display: flex; flex-wrap: wrap; gap: 10px 8px; }
+.gece-havuz p { flex-basis: 100%; font-weight: 650; font-size: 0.93rem; }
+.havuz-tasi { --kalin: 3px; min-height: 44px; padding: 4px 11px 6px 6px; gap: 6px; font-weight: 750; font-size: 0.86rem; }
+.havuz-tasi .amblem { width: 27px; height: 27px; }
+.havuz-tasi small { font-size: 0.72rem; font-weight: 600; }
+/* Already up there. */
+.havuz-tasi.programda { --kalin: 2px; opacity: 0.45; }
+.havuz-tasi[aria-disabled='true'] { cursor: default; }
+.havuz-tasi[aria-disabled='true']:not(.programda) { --kalin: 2px; color: #4a3f32; background: #cdbf9f; }
+.havuz-tasi[aria-disabled='true']:not(.programda) .amblem { opacity: 0.5; }
+.gece-kurallar { display: grid; gap: 2px; padding-left: 14px; border-left: 3px solid var(--pirinc); font-weight: 600; font-size: 0.94rem; }
+.gece-program + .fis { margin-top: 16px; }
+.fis h2 small { font: 700 0.9rem/1 var(--metin); }
+.fis .son-el { margin-bottom: 8px; font-weight: 750; color: #a8321a; }
+/* Between two games the table comes before chairs and drinks; on a laptop it stands over the program. */
+.gece-arada { order: -1; display: grid; justify-items: center; align-content: start; gap: 16px; }
+@media (min-width: 1000px) {
+  .oda-izgara:has(.gece-arada) { grid-template-rows: auto 1fr; row-gap: 22px; }
+  .oda-izgara:has(.gece-arada) > .oda-masa { grid-area: 1 / 1 / 3 / 2; }
+  .gece-arada { grid-area: 1 / 2; order: 0; }
+  .oda-izgara:has(.gece-arada) > .oda-kurulum { grid-area: 2 / 2; }
+}
+@media (min-width: 620px) {
+  .gece-istakasi { --satir: 112px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .gece-istakasi .el-tasi .amblem { height: 42px; }
+}
+
+/* ---- lobby ---- */
+.gece-ac { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px 18px; padding: 13px 18px; border-radius: 9px; background: rgb(6 30 23 / 0.72); box-shadow: inset 0 0 0 1.5px rgb(217 164 65 / 0.55); }
+.lobi .gece-ac h2 { font-size: 1.18rem; }
+.gece-ac p { margin-top: 2px; font-size: 0.94rem; line-height: 1.35; }
+.gece-ac-taslar { display: flex; }
+.gece-ac-taslar .tas { width: 44px; height: 56px; padding: 6px 5px 9px; rotate: -5deg; }
+.gece-ac-taslar .tas + .tas { margin-left: -9px; rotate: 1deg; }
+.gece-ac-taslar .tas + .tas + .tas { rotate: 7deg; }
+.gece-ac-taslar .el-no { width: 18px; height: 18px; font-size: 0.66rem; }
+.tepsi .gece-kaci { display: block; font: 750 0.9rem/1.35 var(--metin); color: #ffd88b; }
+.alacakli { flex: 1; min-width: 0; font-weight: 700; font-size: 0.86rem; line-height: 1.15; color: #2a6d2c; }
+@media (max-width: 560px) { .gece-ac { grid-template-columns: auto minmax(0, 1fr); } .gece-ac .dugme { grid-column: 1 / -1; } }
+
+/* ---- result of a game in a night ---- */
+.gece-sonuc { display: grid; justify-items: center; gap: 16px; width: min(560px, 100%); }
+.gece-kursu { display: grid; justify-items: center; align-content: end; gap: 16px; width: 100%; }
+.geceli .basamaktakiler { --boy: 40px; }
+.geceli .b1 .basamaktakiler { --boy: 50px; }
+.geceli .basamak .isim-tasi { min-height: 0; padding: 6px 4px 7px; gap: 2px; font-size: 0.92rem; }
+.geceli .basamak .sembol { display: none; }
+.geceli .b1 .basamaktakiler:has(> :nth-child(2)), .geceli .basamaktakiler:has(> :nth-child(2)) { --boy: 30px; gap: 7px; }
+.geceli .basamaktakiler:has(> :nth-child(2)) .isim-tasi { gap: 8px; }
+.geceli .blok { height: 47px; padding-top: 7px; }
+.geceli .b2 .blok { height: 56px; }
+.geceli .b1 .blok { height: 66px; }
+.geceli .blok b { font-size: 1.25rem; line-height: 1; }
+.geceli .blok small { font-size: 0.76rem; }
+.geceli .blok .getirdi { font: 400 1.02rem/1.1 var(--tabela); color: #ffd88b; }
+.geceli .sonuc-ic { gap: 13px; }
+.geceli header p { margin-top: 4px; }
+.geceli h2 { font-size: clamp(1.7rem, 7vw, 2.8rem); }
+.sonuc:is(.geceli, .gece-sonu) .dugmeler { padding: 14px 0 calc(12px + env(safe-area-inset-bottom)); margin-bottom: calc(-12px - env(safe-area-inset-bottom)); background: linear-gradient(transparent, #04130e 14px); }
+@media (min-width: 1000px) {
+  .gece-sonuc { grid-template-columns: minmax(0, 400px) minmax(0, 580px); justify-content: center; align-items: center; gap: 22px 44px; width: min(1040px, 100%); }
+  .gece-sonuc > .gece-defteri { grid-area: 1 / 2 / 3 / 3; max-width: none; }
+  .geceli .basamaktakiler { --boy: 62px; }
+  .geceli .b1 .basamaktakiler { --boy: 78px; }
+  .geceli .b1 .basamaktakiler:has(> :nth-child(2)), .geceli .basamaktakiler:has(> :nth-child(2)) { --boy: 38px; }
+  .geceli .blok { height: 58px; }
+  .geceli .b2 .blok { height: 76px; }
+  .geceli .b1 .blok { height: 98px; }
+  .sonuc:is(.geceli, .gece-sonu) .dugmeler { position: static; background: none; }
+}
+/* A phone held sideways: beside each other as well, only smaller. */
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 780px) {
+  .geceli .sonuc-ic, .gece-sonu .sonuc-ic { justify-content: flex-start; }
+  .gece-sonuc { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); align-items: start; gap: 10px 20px; width: 100%; padding-right: 50px; }
+  .gece-sonuc > .gece-defteri { grid-area: 1 / 2 / 3 / 3; }
+  .gece-sonu-duzen { grid-template-columns: minmax(0, 230px) minmax(0, 1fr); align-items: start; gap: 12px 24px; padding-right: 50px; }
+  .gece-galip { --madalya: 108px; grid-row: 1 / 3; }
+  .gece-sonu h2 small { font-size: 1.5rem; }
+  .gece-galipler .isim-tasi { font-size: 1.15rem; }
+  .gece-defteri { --sut: 30px; --kare: 34px; }
+}
+/* The open chat keeps its place beside all of this. */
+@media (min-width: 1200px) and (min-height: 541px) {
+  .sohbetli .sonuc:is(.geceli, .gece-sonu) .sonuc-ic { max-width: none; margin: 0; padding-right: 306px; }
+  .sohbetli .gece-sonuc { grid-template-columns: minmax(0, 330px) minmax(0, 520px); gap: 22px 26px; }
+  .sohbetli .gece-sonu-duzen { grid-template-columns: minmax(0, 330px) minmax(0, 520px); gap: 24px 30px; }
+}
+
+/* ---- the end of the night ---- */
+.gece-sonu { color: var(--fildisi); }
+/* In the waiting room it lies over the page, but under the chat. */
+.oda > .gece-sonu { position: fixed; z-index: 5; background: radial-gradient(90vmax 70vmax at 50% 30%, #0f4a39, #07281f 60%, #04130e); }
+.gece-sonu .sonuc-ic { max-width: 1180px; margin: 0 auto; }
+.gece-sonu-duzen { display: grid; justify-items: center; gap: 17px; width: 100%; }
+.gece-galip { --madalya: 128px; display: grid; justify-items: center; gap: 10px; text-align: center; }
+.madalya .portre { --boy: var(--madalya); }
+.gece-galipler.kalabalik { --madalya: 92px; }
+.gece-galip header p { margin: 0; font-weight: 700; color: #ffd88b; }
+.gece-sonu h2 small { display: block; font: inherit; font-size: clamp(1.7rem, 7.5vw, 2.7rem); }
+.gece-galipler { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 22px; }
+.gece-galipler li { display: grid; justify-items: center; }
+/* The face as a brass medal, the name on the tile that hangs from it. */
+.madalya { position: relative; display: grid; place-items: center; padding: 11px; border-radius: 50%; background: conic-gradient(from 20deg, #ffe7ad, #b27c25 12%, #ffdf97 25%, #a87420 38%, #ffe7ad 50%, #b27c25 62%, #ffdf97 75%, #a87420 88%, #ffe7ad); box-shadow: inset 0 0 0 2px #7a5416, 0 6px 0 #5f3d0c, 0 14px 34px rgb(255 190 80 / 0.4); animation: madalya 0.7s 0.25s var(--tak) backwards; }
+.madalya .portre { box-shadow: 0 0 0 2.5px #5f3d0c; }
+@keyframes madalya { from { transform: translateY(-60px) scale(0.4) rotate(-40deg); opacity: 0; } }
+.gece-galipler .isim-tasi { margin-top: -15px; z-index: 1; font-size: 1.55rem; padding: 5px 20px 10px; max-width: min(300px, 80vw); animation: tak 0.4s 0.85s var(--tak) backwards; }
+.gece-galipler.kalabalik .isim-tasi { font-size: 1.15rem; max-width: 170px; }
+.gece-ozet { max-width: 34em; font-weight: 650; }
+.gece-hesap { width: 100%; max-width: 560px; padding: 13px 18px 16px; display: grid; gap: 8px; }
+.gece-hesap h3 { margin: 0; font: 400 1.15rem/1.2 var(--tabela); color: #8f241b; }
+.gece-hesap-satir { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.gece-hesap .odeyen { display: flex; }
+.gece-hesap .odeyen .portre + .portre { margin-left: -12px; }
+.gece-hesap .cay-tepsisi { min-width: 0; padding: 0 22px 8px; animation-delay: 1.3s; }
+.gece-hesap .cay-tepsisi .bardak { width: 30px; }
+.gece-hesap p { font-weight: 600; }
+@media (min-width: 1000px) {
+  .gece-sonu-duzen { grid-template: auto 1fr / minmax(0, 420px) minmax(0, 600px); justify-content: center; align-items: center; gap: 26px 56px; }
+  .gece-galip { --madalya: 210px; grid-row: 1 / 3; gap: 20px; }
+  .gece-galipler.kalabalik { --madalya: 130px; }
+  .gece-sonu .gece-defteri, .gece-hesap { max-width: none; }
+  .gece-hesap { align-self: start; }
+}
+
+/* ---- the bet slip ---- */
+.bahis-fisi { position: absolute; z-index: 6; left: 10px; right: 10px; bottom: 6px; max-width: 440px; margin: 0 auto; padding: 9px 13px 13px; display: grid; gap: 9px; pointer-events: auto; animation: birak 0.3s var(--tak); }
+.bahis-fisi header { display: flex; align-items: center; gap: 8px; }
+.bahis-fisi header .bardak { width: 22px; }
+.bahis-fisi h2 { flex: 1; min-width: 0; font-size: 1.02rem; color: #8f241b; }
+.bahis-sure { min-width: 2em; text-align: right; font: 400 1.25rem/1 var(--tabela); font-variant-numeric: tabular-nums; }
+.bahis-sure.az { color: #c4261a; }
+.oyun .bahis-kaldir { width: 36px; height: 36px; margin: -4px -7px -4px 0; display: grid; place-items: center; }
+.bahis-kaldir .ikon { width: 19px; height: 19px; }
+.bahis-taraflar { display: flex; justify-content: center; gap: 5px; }
+.bahis-taraf { flex: 1 1 0; min-width: 0; max-width: 112px; padding: 6px 2px 6px; display: grid; justify-items: center; align-content: start; gap: 3px; border-radius: 9px; color: var(--murekkep); }
+.bahis-taraf { font-size: 0.84rem; }
+.bahis-taraf .isim { max-width: 100%; }
+.bahis-yuzler { display: flex; margin-bottom: 3px; }
+.bahis-yuzler .portre + .portre { margin-left: -8px; }
+.bahis-taraf.secili { background: rgb(217 164 65 / 0.36); box-shadow: inset 0 0 0 2.5px var(--pirinc); }
+@media (hover: hover) { .bahis-taraf:hover:not(.secili) { background: rgb(120 80 40 / 0.14); } }
+.bahis-alt { display: grid; gap: 9px; }
+.bahis-alt p { font-weight: 650; font-size: 0.92rem; line-height: 1.3; text-align: center; }
+.bahis-alt .dugme { width: 100%; }
+.bahis-cikar { background: #7a4a12; font-variant-numeric: tabular-nums; }
+.bahis-cikar .bardak { width: 16px; }
+@media (max-height: 640px) {
+  .bahis-fisi { gap: 3px; bottom: 3px; padding: 5px 12px 8px; }
+  .bahis-yuzler { --boy: 34px; margin-bottom: 1px; }
+  .bahis-taraf { padding-block: 4px; }
+  .bahis-alt { gap: 5px; }
+  .bahis-alt .dugme { min-height: 40px; padding-block: 4px 5px; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .bahis-fisi { left: 4px; right: 62px; max-width: 560px; }
+  .bahis-alt { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .bahis-alt p { text-align: left; }
+  .bahis-alt .dugme { width: auto; }
+}
+/* Whoever has put a tea on this player looks out from the end of the name tile. */
+.bahisciler { position: relative; flex: none; margin-left: auto; display: inline-flex; align-items: center; }
+/* On a phone at the end of the name tile, on a laptop in the line below, where there is room. */
+.oyuncu > .oyuncu-alt { grid-area: 2 / 3; }
+.oyuncu > .bahisciler { --boy: 18px; grid-area: 1 / 1 / 2 / 4; z-index: 1; place-self: center end; margin-right: 6px; pointer-events: none; }
+.oyuncu:has(> .bahisciler) > .isim-tasi { padding-right: 32px; }
+.oyuncu:has(> .bahisciler > :nth-child(2)) > .isim-tasi { padding-right: 45px; }
+@media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .oyuncu > .bahisciler { grid-area: 2 / 3; place-self: center end; margin-right: 2px; }
+  .oyuncu:has(> .bahisciler) > .isim-tasi.isim-tasi { padding-right: 7px; }
+  .oyuncu > .bahisciler b { color: var(--fildisi); }
+  .sirasi > .bahisciler b { color: var(--murekkep); }
+}
+.bahisciler .portre { box-shadow: 0 0 0 1.5px var(--cerceve); }
+.bahisciler .portre + .portre { margin-left: -5px; }
+/* The side is out and the tea is gone: crossed out in red pencil. */
+.bahisciler.yandi::after { content: ''; position: absolute; left: -4px; right: -4px; top: 50%; height: 3px; margin-top: -1.5px; rotate: -20deg; border-radius: 2px; background: #e0263a; box-shadow: 0 0 0 1px #fff6e2; animation: belir 0.3s backwards; }
+.bahisciler.yandi .portre { filter: grayscale(1); }
+.bahisciler b { margin-left: 2px; font: 750 0.7rem/1 var(--metin); color: var(--murekkep); }
+.bahis-sonuc { width: min(420px, 100%); padding: 9px 15px 11px; text-align: left; }
+.bahis-sonuc h3 { margin: 0 0 3px; font: 400 1rem/1.3 var(--tabela); color: #8f241b; }
+.bahis-sonuc li { display: flex; align-items: center; gap: 9px; min-height: 34px; font-weight: 600; font-size: 0.93rem; line-height: 1.25; }
+.bahis-won span b { color: #2a6d2c; }
+.bahis-void { opacity: 0.7; }

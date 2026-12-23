@@ -549,3 +549,83 @@ They use the turn-mode numbers of sudden death. No seat has an advantage (500 ga
 **UI:** ten mode tiles in two rows of five. Zar: two brass-edged ivory dice with piece symbols on the felt, the playable pieces lift, the dice stay visible in the bar. Esir: the rack of the Istaka mode holds the prisoners in the captor's colour with a count; small racks beside the name tiles of the others. Barut: before a capture is confirmed, the cells of the blast are marked when the target is hovered or tapped the first time on touch, with the pieces that would go.
 
 **Bots** play each of them sensibly: use a double, place prisoners where they defend or threaten, and never blow up more of their own than of others without need.
+
+## 14. A night at the coffeehouse, and bets for those who are out
+
+Until now every game stands alone, and with six players the first one to be mated waits a long time. Both are answered with the notebook that is already there.
+
+### Kahvehane gecesi
+
+A night is a series of 2 to 6 games ("el") at one table, each in another mode, with one table of points and one bill at the end. It belongs to the room: same code, same people, same chat rules.
+
+- **Program:** the host picks the modes in order, or draws them ("Kura çek": all different, at least one of Şimşek, Taht and Gizli Hamle from three games on). Default three games. Çaydanlık has no winner among the players and is not offered; Meydan needs three seats, here too. The room says about how long the night will take, from measured medians per mode and seat count, rounded to 5 minutes.
+- **Points, in one sentence:** "Geride bıraktığın her kişi 1 puan, kazanana 1 puan daha." So four seats give 4, 2, 1, 0. The same sentence covers teams and shared places: only seats with a worse place count as left behind. **The last game of the program counts double**, so nobody is out of it early. That holds for the length the night was started with: if the host shortens the program after the first game, the new last game counts once, so that nobody can decide afterwards what counts double. If the program gets its old length back, or more, its last game is doubled again.
+- **Order of the table:** points, then games won, then the better place in the latest game both of them played; still equal means a shared place. (With people who missed games this last comparison can go in a circle; those in it share the place.)
+- **Bots play for the table too.** They keep their character and their row through the night. If one of them is first, it is first, and the best human is named beside it.
+- **People come and go.** Someone who misses a game gets nothing for it and keeps their row. Between two games the host can go back to the waiting room ("Masayı düzenle") to change seats, bots, teams, tempo, the modes still to come, or to make the next game the last one. Games already played cannot be changed.
+- **The bill:** during a night single games write games and wins into the notebook as always, but **no tea**. At the end the last human pays one tea for every game played. Only people who were in at least half of the games can be last; if they share the last place each of them pays; with fewer than two such people there is no bill. **Whoever is first overall never pays:** partners who win together would otherwise be the last people as well. "Geceyi bitir" (host, after a game, asks once more) ends the night with the table as it stands; nothing is doubled afterwards.
+- **In the notebook:** nights in which at least two people played: nights won, by humans who were first overall, on a third page; and one line about the last night: who won, who paid, how many teas.
+- **An empty table** with a night under way is kept for 2 hours instead of 10 minutes. A night that dies this way leaves no bill.
+
+**Flow.** Waiting room → game → result with the points of this game and the table of the night → "Sıradaki el: Zar" starts the next game at once, without the waiting room (if a chair is empty it leads to the waiting room and says why) → … → after the last game its result, then the end of the night: the winner, the whole table game by game, the bill. "Yeni gece" returns to the waiting room with the same program and an empty table.
+
+### Çayına bahis
+
+Whoever is out bets a tea on who wins.
+
+- **Who and when:** a seated human whose side is out, in a game with at least two humans and at least two sides still playing, once per game, within 60 s of going out (a paused game stops this clock). Not in Taht and Çaydanlık, where nobody goes out. In team games only when the whole team is out. A bot that took over the seat does not bet, and neither does somebody who gave up: a bet is a consolation, not a reason to resign. The dialog for giving up says so.
+- **Stake:** wrong costs 1 tea. Right takes off 1 tea with two or three sides left when the bet was made, 2 with four or more. The first draft paid one tea for every other side; betting on whoever had the most pieces then earned 0.38 teas per bet (515 bets, half of them right), and the notebook would have emptied itself. With the stakes as they are, the same bet brings +0.27 teas with two sides left, -0.12 with three, -0.01 with four and -0.28 with five (7017 bets in eight modes, 47 % right, +0.04 on average); in Şimşek, where the strongest side wins more often, +0.32. The number stands on the slip: "Tutarsa 2 çayın silinir, tutmazsa 1 çay yazılır."
+- A bet cannot be changed or taken back. Everybody sees it at once, and with the result; it leaves the view when the table goes back to the waiting room.
+- It is right if the chosen side is among the winners, and lost at the moment that side goes out. If somebody ends the game early with "Eli bitir", their own open bet is lost and the open bets of the others are void; what was lost before stays lost. The button says so while there are open bets.
+- Debt may go below zero: then the house owes a tea ("kahveden 2 çay alacaklı").
+- Bets are settled in the notebook with the game's report, once, in a night as well.
+
+### Contract
+
+`shared/night.ts` is pure and holds everything both sides need: limits, points, table, payers, drawing a program, minutes. The engine does not know about nights or bets; the room does.
+
+```ts
+/** A row of the table: a player id, or `bot-<castId>`. */
+export type NightWho = string;
+export interface NightGame { gameId: string; mode: ModeId; double: boolean; rows: { who: NightWho; place: number; points: number; won: boolean }[] }
+export interface NightView {
+  id: string;
+  program: ModeId[];              // 2 to 6, all different
+  games: NightGame[];             // finished; games.length is the index of the game being prepared or played
+  people: Record<NightWho, { name: string; playerId: string | null; cast?: CastId; face?: FaceId | null }>;
+  planned: number;                // length of the program when the first game started, 0 before; the last game is doubled if program.length >= planned
+  over: boolean;
+  bill: { who: NightWho[]; teas: number } | null;   // set when over
+}
+export function drawProgram(seatCount: number, count?: number, keep?: ModeId[], random?: () => number): ModeId[];   // keep: played or picked, stays in front
+export function programProblem(program: ModeId[], seatCount: number, played?: ModeId[]): string | null;           // why not, in Turkish; the server says the same
+export function nightModes(seatCount: number): ModeId[];                    // what can be on a program
+export function nightMinutes(modes: ModeId[], seatCount: number): number;   // to 5 minutes; for the rest of a night pass its rest
+export function countsDouble(night, game?: number): boolean;                // by index in the program; without one the next or running game
+export function bestPeople(night): NightWho[];                              // the best humans, also behind a bot
+export interface NightRow { who: NightWho; rank: number; points: number; wins: number; played: number }
+export function nightTable(night: Pick<NightView, 'games'>): NightRow[];
+
+export interface Bet { by: Seat; on: Seat; win: number; state: 'open' | 'won' | 'lost' | 'void' }
+/** Who may bet now: until when (server ms) and what a right bet takes off. */
+export interface BetOffer { seat: Seat; until: number; win: number }
+
+// RoomView gets
+night: NightView | null; bets: Bet[]; offers: BetOffer[];
+// ClientMsg gets
+| { t: 'night'; program: ModeId[] | null }   // host, waiting; null: single games again, only before the first game
+| { t: 'next' }                              // host, after a game of a night that goes on: start the next one
+| { t: 'endNight' }                          // host, after at least one game, not while one runs
+| { t: 'bet'; on: Seat }
+// LobbyClientMsg 'create' gets `night?: true` (the mode is then the first of a drawn program of three)
+// RoomSummary gets `night: { game: number; of: number; over: boolean } | null`; LedgerRow gets `nights: number`
+// the lobby message gets `lastNight: { at: number; winners: string[]; payers: string[]; teas: number; games: number } | null`
+```
+
+`again` in a night leads to the waiting room with the next mode of the program set; once the night is over it starts a new one with the same program, also from the waiting room, where a night can be ended too (`status: 'waiting'`, `night.over`). There `start` is refused; `night` with `null` or with a program goes on instead. The program must fit the number of seats, so fewer seats than a mode still to come needs are refused. Partners stay partners from game to game. `night.game` in the summary counts from 1 and stays on the finished game until the next one is prepared. While a night is on, a `mode` in a config patch is refused; the mode follows the program. The end of the night is reported to the lobby like a game: kept until confirmed, counted once.
+
+**Going back to the version before (`f8fbaf9`) is safe, and forward again.** `ledger` keeps its four columns; nights won have a table of their own (`nights`). A room keeps its unconfirmed results in `reports` and the first game among them also in `report`, where the old version looks for it; bets are a result of their own, so that the old version can count the game without swallowing them. While the old version runs:
+
+- Every game is a single game with its own tea, also at the table of a night. The night waits; games played meanwhile do not belong to it, and a game of the night that ends under the old version is played again afterwards.
+- Open bets wait. They are settled when the new version is back and the result is still on the table; if the table has gone on to another game they are gone, and if the game ended on points they are void, because the old version does not say whether somebody ended it.
+- An empty table closes after 10 minutes, with its night, its open bets and any result of bets or of a night the notebook had not confirmed yet. A second game that ends while the first is still unconfirmed overwrites it, as it always did in that version. For a debt already decided these are the only ways to get lost, and both take a lobby that does not answer.

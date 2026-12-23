@@ -179,6 +179,8 @@ const ICONS = {
   arti: 'M12 5v14M5 12h14',
   goz: 'M2.5 12c3-5 6-7 9.5-7s6.5 2 9.5 7c-3 5-6 7-9.5 7s-6.5-2-9.5-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
   geri: 'M10 6 4 12l6 6M4 12h16',
+  ileri: 'M14 6l6 6-6 6M20 12H4',
+  zar: 'M5 5h14v14H5ZM9 9v.3m6-.3v.3M12 12v.3M9 15v.3m6-.3v.3',
   ev: 'M3 9h18M6 9v10M18 9v10M9 13h6v6H9Z',
   liste: 'M9 6h11M9 12h11M9 18h11M4.5 6h.5m-.5 6h.5m-.5 6h.5',
   yaz: 'M4 5h16v11h-8l-4.5 4v-4H4ZM8 9h8M8 12.5h5',
@@ -286,8 +288,8 @@ export const FOR_ALL: { id: GestureId; text: string }[] = [{ id: 'tas', text: 'T
 
 // ---- tally marks: four strokes and a slash ----
 
-export function Tally({ count }: { count: number }) {
-  if (!count) return <span class="cetele-yok">temiz</span>;
+export function Tally({ count, none = 'temiz' }: { count: number; /** What stands there for zero. */ none?: string }) {
+  if (!count) return <span class="cetele-yok">{none}</span>;
   const shown = Math.min(count, 25);
   const groups = Array.from({ length: Math.ceil(shown / 5) }, (_, g) => Math.min(5, shown - g * 5));
   // A hand is not a ruler: each stroke leans and wavers a little, always the same way.

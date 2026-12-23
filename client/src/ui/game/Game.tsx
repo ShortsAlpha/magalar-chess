@@ -27,8 +27,11 @@ import { Castles } from './Castles';
 import { nextUp } from './moves';
 import { LastMoves, myMove, MyTurn, whenSettled } from './MyTurn';
 import { clearNews, news, remember, report } from './news';
+import { betGoes, endingText, myBetText, watchBets } from './bets';
+import { BetMarks, BetReminder, BetSlip } from './BetSlip';
 import { Bubble } from './Bubble';
 import { Offer, Rail } from './Rail';
+import { Twice } from '../night/Twice';
 import { Result } from './Result';
 import { Strip } from './Strip';
 import { Tray } from './Tray';
@@ -60,6 +63,7 @@ export function Game() {
   }, []);
 
   useEffect(serveTable, []);
+  useEffect(watchBets, []);
 
   // The HUD says how much room it takes; the scene fits the board into the rest.
   useLayoutEffect(() => {
@@ -103,6 +107,7 @@ export function Game() {
       settled = whenSettled(5000, () => {
         showResult.value = true;
         turnCups(v.seats.map((s) => s.seat).filter((s) => drinkOf(s) === 'kahve'));
+        // In a night nobody pays for a single game; the last one is the last one all the same.
         const lost = v.result!.coop ? !v.result!.coop.won : seat !== null && v.result!.tea.includes(seat);
         if (lost) sound.lose(); else sound.win();
       });
@@ -145,6 +150,7 @@ export function Game() {
         <MyTurn v={v} />
         <HeavyNote />
         {!turnNow && !over && <Offer v={v} />}
+        {!over && <BetSlip v={v} />}
         {threat > 0 && <span key={threat} class="sah-damga" aria-hidden="true">Şah!</span>}
         {check?.until != null && <Countdown until={check.until} />}
         {tableState.value === 'ready' && seat !== null && <Cursor v={v} />}
@@ -170,8 +176,8 @@ export function Game() {
         )}
         {me && online && !over && humansOut(v) && (
           <div class="kagit uzakta" role="status">
-            <span>Masada yalnız botlar kaldı.</span>
-            <Button onClick={() => tell({ t: 'finish' })}>Eli bitir</Button>
+            <span id="eli-bitir">Masada yalnız botlar kaldı.{endingText() && <> {endingText()}</>}</span>
+            <Twice kind="ikincil" again="Eminsen yine bas" aria-describedby="eli-bitir" onSure={() => tell({ t: 'finish' })}>Eli bitir</Twice>
           </div>
         )}
         <Prompt v={v} />
@@ -189,7 +195,7 @@ export function Game() {
 
       <Dialog open={leaving.value} onClose={() => { leaving.value = false; }} label="Masadan kalk">
         <h2>Masadan kalkıyor musun?</h2>
-        <p>{me?.alive && !over ? 'Yerine bot oynar. Masa açık kaldıkça geri dönebilirsin.' : 'Masa açık kaldıkça geri dönebilirsin.'}</p>
+        <p>{me?.alive && !over ? 'Yerine bot oynar. Masa açık kaldıkça geri dönebilirsin.' : 'Masa açık kaldıkça geri dönebilirsin.'}{me?.alive && !over && betGoes(v) && <><br />Pes eden bu elde bahis oynayamaz.</>}</p>
         <div class="dugmeler">
           <Button onClick={() => go('/arcade')}>Masalara dön</Button>
           {me?.alive && !over && v.config.mode !== 'caydanlik' && (
@@ -218,6 +224,7 @@ function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
         <Symbol seat={s.seat} />
         <span class={cx('isim', fit(s.name))} title={s.name}>{s.name}</span>
       </span>
+      <BetMarks v={v} seat={s.seat} />
       <span class="oyuncu-alt">
         {!s.alive ? <b>elendi</b> : (
           <>
@@ -275,13 +282,14 @@ function Orders({ v }: { v: GameView }) {
   const alarm = check && !using.value && !picked.value && !placing.value && `${attackers(v, check.by)} şahını tehdit ediyor. ${advice(v, check, canMove(stance.value))}`;
   const boom = blast.value;
   const warning = boom && (boom.alone.length ? `${aloneText(v, boom.alone, mySeat.value!)}${boom.armed ? ' Eminsen yine dokun.' : ''}` : `${blastText(v, boom, mySeat.value!)}${boom.armed ? ' Yine dokun, patlat.' : ''}`);
-  const text = hint?.text ?? (alarm || warning || (waiting && !selected.value && !placing.value ? waiting : line.text));
+  const text = hint?.text ?? (alarm || warning || (stance.value === 'out' && myBetText(v)) || (waiting && !selected.value && !placing.value ? waiting : line.text));
   return (
     <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : warning ? cx('patlar', !!boom?.alone.length && 'son-tas') : line.strong && 'guclu', next && 'siradaki')}>
       {check && <b role="alert">Şah!</b>}
       <DiceBar v={v} />
-      <p key={hint?.n ?? 0} class={cx(hint && 'silkin')} role="status" aria-live="polite">{text}</p>
+      <p key={hint?.n ?? 0} tabIndex={-1} class={cx(hint && 'silkin')} role="status" aria-live="polite">{text}</p>
       {(using.value || placing.value || selected.value !== null) && <button type="button" class="vazgec" onClick={cancel}><Icon name="kapat" />Vazgeç</button>}
+      <BetReminder />
     </div>
   );
 }

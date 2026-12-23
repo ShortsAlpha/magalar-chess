@@ -114,9 +114,10 @@ export function callFriend(playerId: string): void {
   setTimeout(() => { asked.value = asked.value.filter((id) => id !== playerId); }, 10_500);
 }
 
-export function createRoom(mode: ModeId, done: (code: string) => void): void {
+/** With `night` the mode is the first of a drawn program. */
+export function createRoom(mode: ModeId, done: (code: string) => void, night?: true): void {
   onCreated = done;
-  if (!lobbyLink.send({ t: 'create', mode })) say(NO_LINE);
+  if (!lobbyLink.send({ t: 'create', mode, ...(night ? { night } : {}) })) say(NO_LINE);
 }
 
 /** A game of Klasik; `done` gets its code. With `friend` the seat is kept for that player. */

@@ -12,16 +12,21 @@
  *   &yuzsuz (nobody has chosen a character, and I am asked)
  *   &eski (an older server without talk, gestures and orders)
  *   &sohbet (the others talk, throw a slipper, order an ayran, clink glasses)
+ *   &gece=zar,taht,esir (a night with this program; &gece alone: four games) &oynanan=2 (so many are behind us)
+ *       &planli=4 (so many there were at the first game; with fewer now none counts double)
+ *       &gecesonu (it is over; in the lobby a table where one is) &botbirinci (a regular is first) &esit (places are shared)
+ *   &bahis (I am out and may bet; with &bahisler the others have bet already; &bahsim=1 I have bet on seat 1 already, &yandi=1,2 these are out as well)  &eskigece (a server from before nights)
  *   &haber (a friend comes in, opens a table, calls me); #davet=ornek-davet opens the door, any other invite is too old
  *   &son=kazandim | borclu | ikili | takim | coop | coopkayip   (with mock=sonuc)
  */
 import {
   applyAction, attackersOf, boardFor, botAction, CAST_IDS, castOf, createGame, FACES, lineFor, lineKey, deflateView, finishNow, legalMoves, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
   type CastId, type ChatLine, type ClientMsg, type FaceId, type DrinkKind, type SeatExtras, type SocialClientMsg, type SocialServerMsg, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
-  type RoomView, type ServerMsg, type TeamMode,
+  type LedgerRow, type RoomView, type ServerMsg, type TeamMode,
 } from '@shared';
 import type { ClassicTable, GamePage, GameSummary } from '@shared/classic/net';
 import type { GamePlayer } from '@shared/classic/types';
+import { betWin, countsDouble, drawProgram, nightBill, nightRows, NIGHT, whoOf, type NightView } from '@shared/night';
 import { context, refreshChecks } from '@shared/rules';
 import { backend, type Wire } from '../../net/backend';
 
@@ -44,6 +49,28 @@ const cast = (q.get('kadro')?.split(',') ?? []).filter((x): x is CastId => CAST_
 /** `&eski`: a server from before talk, gestures and rounds of drinks. */
 const EXTRAS = (q.has('eski') ? {} : { offer: null, simit: null }) as SeatExtras;
 const clone = <T>(x: T): T => structuredClone(x);
+const nights = !q.has('eski') && !q.has('eskigece');
+
+/** `&gece`: the night so far. Its games end in an order that is always the same for the same address. */
+function nightOf(seats: RoomView['seats']): NightView | null {
+  if (!q.has('gece')) return null;
+  const program = (q.get('gece') || 'simsek,esir,meydan,zar').split(',') as ModeId[];
+  const played = q.has('gecesonu') ? program.length : Number(q.get('oynanan') ?? 0);
+  const n: NightView = { id: 'gece', program, games: [], people: {}, planned: Number(q.get('planli') ?? (played ? program.length : 0)), over: false, bill: null };
+  for (const s of seats) if (s.playerId || s.cast) n.people[whoOf(s)] = { name: s.name!, playerId: s.playerId, ...(s.cast ? { cast: s.cast } : {}), ...(s.face !== undefined ? { face: s.face } : {}) };
+  for (let g = 0; g < played; g++) endGame(n, seats, `el${g}`, g);
+  if (q.has('gecesonu')) { n.over = true; n.bill = nightBill(n); }
+  return n;
+}
+function endGame(n: NightView, seats: { seat: number; playerId: string | null; cast?: CastId }[], gameId: string, g: number): void {
+  seats = seats.filter((s) => s.playerId || s.cast).map((s, seat) => ({ ...s, seat }));
+  const count = seats.length;
+  const place = (seat: number) => (q.has('esit') ? 1 + ((seat + g) % 2) * Math.ceil(count / 2) : 1 + ((q.has('botbirinci') ? count - 1 - seat : seat * (g % 2 ? 2 : 1) + g) % count));
+  const used = new Set<number>();
+  const placements = seats.map(({ seat }) => { let p = place(seat); while (!q.has('esit') && used.has(p)) p = (p % count) + 1; used.add(p); return { seat, place: p, score: 0 }; });
+  const double = countsDouble(n, g);
+  n.games.push({ gameId, mode: n.program[g]!, double, rows: nightRows({ placements, winners: placements.filter((p) => p.place === 1).map((p) => p.seat) }, (seat) => whoOf(seats[seat]!), double) });
+}
 
 class MockWire implements Wire {
   onopen: Wire['onopen'] = null;
@@ -137,10 +164,12 @@ function lobbyState(): LobbyServerMsg {
     t: 'lobby', me: { id: mine, name: names[ids.indexOf(mine)]!, ...looks(mine) },
     players: names.map((name, i) => ({ id: ids[i]!, name, ...looks(ids[i]!), online: empty ? i === 0 : full || (i !== 3 && i !== 5), room: here.includes(ids[i]!) ? 'CAY7K' : empty || !i ? null : i < 3 ? 'KAHVE' : full || i === 4 ? 'SEKER' : null })),
     rooms: empty ? [] : [
-      { code: 'KAHVE', mode: 'istaka', status: 'waiting', hostName: names[1]!, seated: [names[1]!, names[2]!], seatCount: 4 },
-      { code: 'SEKER', mode: 'taht', status: 'playing', hostName: names[4]!, seated: [names[4]!, full ? names[3]! : 'Bot Cezve', full ? names[5]! : 'Bot Semaver'], seatCount: 3 },
+      { code: 'KAHVE', mode: 'istaka', status: 'waiting', hostName: names[1]!, seated: [names[1]!, names[2]!], seatCount: 4, night: nights ? { game: 2, of: 4, over: false } : null },
+      { code: 'SEKER', mode: 'taht', status: 'playing', hostName: names[4]!, seated: [names[4]!, full ? names[3]! : 'Bot Cezve', full ? names[5]! : 'Bot Semaver'], seatCount: 3, night: null },
+      ...(nights && q.has('gecesonu') ? [{ code: 'BITTI', mode: 'zar' as const, status: 'over' as const, hostName: names[2]!, seated: [names[2]!], seatCount: 4, night: { game: 2, of: 2, over: true } }] : []),
     ],
-    ledger: names.map((name, i) => ({ playerId: ids[i]!, name, games: empty ? 0 : 14 + i, wins: empty ? 0 : [4, 1, 6, 2, 0, 3][i]!, teas: teas[i]! })),
+    ledger: names.map((name, i) => ({ playerId: ids[i]!, name, games: empty ? 0 : 14 + i, wins: empty ? 0 : [4, 1, 6, 2, 0, 3][i]!, teas: teas[i]! - (q.has('alacakli') && i > 3 ? 9 : 0), ...(nights ? { nights: empty ? 0 : [2, 0, 1, 0, 3, 0][i]! } : {}) })) as LedgerRow[],
+    lastNight: empty || !nights ? null : { at: 0, winners: [names[4]!], payers: [names[1]!], teas: 4, games: 4 },
     coopBest: empty ? null : { wave: 6, won: false, names: names.slice(0, 3) },
   };
 }
@@ -148,7 +177,7 @@ function visitors(wire: MockWire): void {
   const now = lobbyState() as Extract<LobbyServerMsg, { t: 'lobby' }>;
   const host = now.players[3]!;
   setTimeout(() => { host.online = true; host.room = null; wire.tell(now); }, 1500);
-  setTimeout(() => { now.rooms.push({ code: 'DEMLK', mode: 'istaka', status: 'waiting', hostName: host.name, seated: [host.name], seatCount: 4 }); host.room = 'DEMLK'; wire.tell(now); }, 5000);
+  setTimeout(() => { now.rooms.push({ code: 'DEMLK', mode: 'istaka', status: 'waiting', hostName: host.name, seated: [host.name], seatCount: 4, night: null }); host.room = 'DEMLK'; wire.tell(now); }, 5000);
   setTimeout(() => wire.tell({ t: 'invite', from: { id: host.id, name: host.name }, path: '/masa/DEMLK', mode: 'istaka' }), 9000);
 }
 function lobbyHears(msg: LobbyClientMsg, wire: MockWire): void {
@@ -161,6 +190,7 @@ function lobbyHears(msg: LobbyClientMsg, wire: MockWire): void {
   }
   if (msg.t !== 'create') return;
   room = freshRoom(msg.mode, 4);
+  if (msg.night) room.night = { id: 'gece', program: drawProgram(4, NIGHT.start, [msg.mode]), games: [], people: {}, planned: 0, over: false, bill: null };
   wire.tell({ t: 'created', code: 'CAY7K' });
 }
 
@@ -180,9 +210,12 @@ function freshRoom(m: ModeId, n: number): RoomView {
     const spare = !!sits || (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
     return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : sits ? castOf(sits).short : bot || spare ? 'Bot Cezve' : names[seat]!, ...(sits ? { cast: sits } : {}), ...looks(!taken || bot || spare ? null : ids[seat]!), bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind, ...EXTRAS };
   });
+  const evening = nightOf(seats);
+  const next = evening && !evening.over && state !== 'sonuc' ? evening.program[evening.games.length]! : m;
   return {
+    ...((nights ? { night: evening, bets: [], offers: [] } : {}) as Pick<RoomView, 'night' | 'bets' | 'offers'>),
     code: 'CAY7K', gameId: q.get('fal') ?? 'ornek', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
-    config: { mode: m, board: boardFor(m, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n, botPace: 'sakin' },
+    config: { mode: next, board: boardFor(next, n).kind, teams: takim, turnMs: Number(q.get('sure') ?? 20_000), seatCount: n, botPace: 'sakin' },
     seats, bill: { drunk: [], orders: [] }, spectators: q.has('izle') ? [{ playerId: 'p6', name: names[5]! }] : [],
   };
 }
@@ -299,8 +332,36 @@ function roomHears(msg: ClientMsg | SocialClientMsg, wire: MockWire): void {
       }));
       return tellRoom();
     }
-    case 'start': room.status = 'playing'; tellRoom(); start(); return send([], true);
-    case 'again': room.status = 'waiting'; game = null; timers.forEach(clearTimeout); return tellRoom();
+    case 'start': case 'next':
+      if (msg.t === 'next') toNext();
+      room.status = 'playing';
+      if (room.night && !room.night.games.length) room.night.planned = room.night.program.length;
+      room.bets = [];
+      room.offers = [];
+      room.gameId = `oyun${++opened}`;
+      tellRoom();
+      start();
+      return send([], true);
+    case 'again':
+      room.status = 'waiting';
+      game = null;
+      timers.forEach(clearTimeout);
+      if (room.night?.over) Object.assign(room.night, { games: [], planned: 0, over: false, bill: null });
+      toNext();
+      return tellRoom();
+    case 'night':
+      room.night = msg.program && { ...(room.night ?? { id: 'gece', games: [], people: {}, planned: 0, over: false, bill: null }), program: msg.program };
+      toNext();
+      return tellRoom();
+    case 'endNight':
+      if (room.night) Object.assign(room.night, { over: true, bill: nightBill(room.night) });
+      return tellRoom();
+    case 'bet': {
+      const seat = room.seats.findIndex((s) => s.playerId === mine);
+      room.bets.push({ by: seat, on: msg.on, win: room.offers[0]?.win ?? 1, state: 'open' });
+      room.offers = [];
+      return tellRoom();
+    }
     case 'finish': {
       const ev = game ? finishNow(game, Date.now()) : [];
       if (!ev.length) { wire.tell({ t: 'error', error: 'El daha bitmedi.' }); return; }
@@ -324,6 +385,21 @@ function roomHears(msg: ClientMsg | SocialClientMsg, wire: MockWire): void {
 
 // ---- game: the real engine, bots in the other seats ----
 
+/** The mode of the next game follows the program. */
+function toNext(): void {
+  const n = room.night;
+  const m = n && !n.over ? n.program[n.games.length] : undefined;
+  if (m) room.config = { ...room.config, mode: m, board: boardFor(m, room.config.seatCount).kind };
+}
+/** `&bahis`: my king is down, and what the server then sends. */
+function betting(g: GameState): void {
+  applyAction(g, 0, { type: 'resign' }, Date.now());
+  room.offers = [{ seat: 0, until: Date.now() + Number(q.get('bahis') || 60) * 1000, win: betWin(g.seats) }];
+  for (const seat of q.get('yandi')?.split(',') ?? []) applyAction(g, Number(seat), { type: 'resign' }, Date.now());
+  if (q.has('bahsim')) { room.offers = []; room.bets = [{ by: 0, on: Number(q.get('bahsim')), win: 1, state: g.seats[Number(q.get('bahsim'))]?.alive ? 'open' : 'lost' }]; }
+  if (q.has('bahisler')) room.bets.push(...g.seats.filter((s) => s.seat && s.playerId).slice(0, 3).map((s, i) => ({ by: s.seat, on: g.seats.length - 1, win: 3 - i, state: 'open' as const })));
+}
+
 function start(): void {
   const { config, seats } = room;
   game = createGame({
@@ -332,6 +408,7 @@ function start(): void {
   }, Date.now());
   if (q.has('ileri')) forward(game, Number(q.get('ileri')));
   pose(game);
+  if (q.has('bahis')) { betting(game); seat0?.tell({ t: 'room', room: clone(room) }); }
   run();
 }
 
@@ -486,4 +563,12 @@ function finish(g: GameState): void {
   g.turn = null;
   g.result = result;
   room.status = 'over';
+  if (room.night && !room.night.over) {
+    const n = room.night;
+    const double = countsDouble(n);
+    n.games.push({ gameId: room.gameId, mode: g.config.mode, double, rows: nightRows(result, (seat) => whoOf(room.seats[seat]!), double) });
+    if (n.games.length === n.program.length) { n.over = true; n.bill = nightBill(n); }
+  }
+  if (q.has('bahisler')) room.bets = [{ by: 2, on: 0, win: 2, state: 'won' }, { by: 1, on: 3 % g.seats.length, win: 1, state: 'lost' }];
+  seat0?.tell({ t: 'room', room: clone(room) });
 }

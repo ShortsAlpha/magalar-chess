@@ -6,6 +6,9 @@
  *  - the round buttons lie neither on the bar nor on each other nor outside the window, and
  *  - "Masadan kalk" keeps its distance from what is tapped in a hurry.
  *
+ * A night (`--only=gece`): its program in the waiting room, the sign during a game, the bet slip, the result with the table and
+ * the end of the night. There as well no button is covered, and nothing sticks out of the page of the notebook.
+ *
  * In the waiting room, with 2 to 6 seats, long names, teams, empty chairs and bots: no button's centre is covered, and the
  * small X that removes a bot is free on its whole area.
  *
@@ -34,6 +37,25 @@ const SIZES = [...SCREENS, ...WIDTHS.flatMap((w) => HEIGHTS.filter((h) => h <= w
 /** The waiting room scrolls, so there the width decides. */
 const ROOM_SIZES = [...SCREENS, ...WIDTHS.map((w) => [w, w < 600 ? 780 : 720])];
 const ROOMS = [2, 3, 4, 5, 6].flatMap((n) => [`n=${n}&adlar`, `n=${n}&uzun`]).concat('n=4&uzun&takim=2v2', 'n=6&uzun&takim=2v2v2').filter((r) => r.includes(option('room') ?? ''));
+const PROGRAM = 'simsek,esir,meydan,zar,barut';
+/** What a night looks like, each with the smallest and the largest number of people. `press`: tapped before measuring. */
+const NIGHTS = [
+  { name: 'program', url: `mock=masa&n=6&uzun&kadro=ogretmen&gece=${PROGRAM}`, ready: '.gece-program' },
+  { name: 'program, a tile picked', url: `mock=masa&n=2&uzun&gece=simsek,esir,zar,barut,taht,istaka`, ready: '.gece-program', press: '.el-tasi[type=button]' },
+  { name: 'between two games', url: `mock=masa&n=6&uzun&kadro=ogretmen&oynanan=2&gece=${PROGRAM}`, ready: '.gece-arada .gece-defteri' },
+  { name: 'sign in the game', url: `mock=oyun&n=6&uzun&tek&durum=dolu&kadro=dayi&oynanan=1&gece=${PROGRAM}`, ready: '.gece-isareti', game: true },
+  { name: 'sign, planning in secret', url: `mock=oyun&n=2&uzun&tek&durum=dolu&kadro=dayi&oynanan=1&gece=zar,gizli`, ready: '.gece-isareti', game: true },
+  { name: 'table in the game', url: `mock=oyun&n=6&uzun&tek&kadro=dayi&oynanan=2&gece=${PROGRAM}`, ready: '.gece-isareti', press: '.gece-isareti', root: 'dialog[open]' },
+  { name: 'bet slip', url: `mock=oyun&mod=esir&n=6&uzun&tek&kadro=dayi&bahis=900&bahisler`, ready: '.bahis-fisi', root: '.bahis-fisi, .araclar' },
+  { name: 'bet slip, teams', url: `mock=oyun&mod=meydan&n=6&uzun&takim=2v2v2&tek&kadro=dayi&bahis=900`, ready: '.bahis-fisi', root: '.bahis-fisi, .araclar' },
+  { name: 'bet slip put away', url: `mock=oyun&mod=gizli&n=4&uzun&tek&kadro=dayi&bahis=900`, ready: '.bahis-fisi', press: '.bahis-kaldir', game: true },
+  { name: 'bet lost', url: `mock=oyun&mod=esir&n=6&uzun&tek&kadro=dayi&bahis=900&bahsim=3&yandi=3`, ready: '.bahisciler.yandi', game: true },
+  { name: 'only bots left, bets open', url: `mock=oyun&mod=esir&n=5&uzun&tek&kadro=dayi,tekir&bahis=900&bahsim=3&bahisler&yandi=1,2`, ready: '.uzakta', game: true },
+  { name: 'result', url: `mock=sonuc&mod=meydan&n=6&uzun&oynanan=2&bahisler&kadro=dayi&gece=${PROGRAM}`, ready: '.sonuc .gece-defteri', root: '.sonuc' },
+  { name: 'result, teams', url: 'mock=sonuc&mod=zar&n=6&uzun&takim=2v2v2&oynanan=1&kadro=dayi,kahveci&gece=esir,zar,barut', ready: '.sonuc .gece-defteri', root: '.sonuc' },
+  { name: 'end of the night', url: `mock=sonuc&mod=barut&n=6&uzun&oynanan=4&botbirinci&son=borclu&kadro=dayi&gece=${PROGRAM}`, ready: '.sonuc .gece-defteri', press: '.sonuc .dugme', root: '.gece-sonu' },
+  { name: 'end, shared places', url: `mock=masa&n=5&uzun&kadro=dayi&esit&gecesonu&gece=zar,taht`, ready: '.gece-sonu', root: '.gece-sonu' },
+];
 /** Between "Masadan kalk" and a tile, a plan, "Hazır" or "Vazgeç". */
 const APART = 24;
 
@@ -73,11 +95,23 @@ function measure(APART) {
   return { wrong, knobs: knobs.length, buttons: buttons.length, board: Math.round(document.querySelector('.oyun-alt').getBoundingClientRect().top) };
 }
 
-/** Runs in the page: every button, brought to the middle of the window first. */
-function measureRoom() {
+/** Runs in the page: every button in `root`, brought to the middle of the window first. */
+function measureRoom(root) {
   const called = (el) => (el?.getAttribute('aria-label') || el?.innerText?.trim().replace(/\s+/g, ' ') || el?.className?.baseVal || el?.className || el?.tagName || 'nothing').slice(0, 44);
   const wrong = [];
-  for (const el of document.querySelectorAll('.oda button')) {
+  const all = [...document.querySelectorAll(root)].flatMap((el) => [...el.querySelectorAll('button')]);
+  if (!all.length) wrong.push(`no button in ${root}`);
+  if (document.documentElement.scrollWidth > innerWidth) wrong.push('the page is wider than the window');
+  // The table of the night: every row inside its page, and room for every name.
+  const book = document.querySelector(root)?.querySelector('.gece-yaprak');
+  const paper = book?.getBoundingClientRect();
+  if (paper) for (const row of book.querySelectorAll('.gece-satir')) {
+    const last = row.lastElementChild.getBoundingClientRect();
+    if (last.right > paper.right || paper.right > innerWidth + 0.5) wrong.push('the table sticks out of its page');
+    const name = row.querySelector('.gece-kim .isim');
+    if (name && name.scrollWidth > name.clientWidth + 1 && name.clientWidth < 40) wrong.push(`only ${name.clientWidth} px for "${called(name)}"`);
+  }
+  for (const el of all) {
     if (!el.getBoundingClientRect().width) continue;
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const r = el.getBoundingClientRect();
@@ -176,7 +210,7 @@ try {
       if (full) { await run(`[...document.querySelectorAll('.oda-alt .metin-dugme')].at(-1)?.click()`); await pause(700); }
       for (const size of ROOM_SIZES) {
         await resize(size);
-        const got = await run(`(${measureRoom})()`);
+        const got = await run(`(${measureRoom})('.oda')`);
         most = Math.max(most, got.removable);
         if (!got.wrong.length) continue;
         bad++;
@@ -192,6 +226,40 @@ try {
     if (!most) { bad++; console.log('  no bot to remove'); }
     failed += bad;
     console.log(`${bad ? 'FAIL' : 'ok  '} waiting room ${room}: ${ROOM_SIZES.length * 2 - bad} of ${ROOM_SIZES.length * 2} sizes, up to ${most} bots`);
+  }
+
+  if (!only || only === 'gece') for (const state of NIGHTS.filter((s) => s.name.includes(option('state') ?? ''))) {
+    const folder = option('shots');
+    let bad = 0;
+    for (const chat of [true, false]) {
+      await resize([1280, 800]);
+      await page('Page.navigate', { url: `${base}?${state.url}&duz` });
+      for (let i = 0; !await run(`!!document.querySelector(${JSON.stringify(state.ready)})`).catch(() => false); i++) {
+        if (i > 600) throw new Error(`${state.name} did not open.`);
+        await pause(100);
+      }
+      await run(`document.head.insertAdjacentHTML('beforeend', '<style>*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }</style>')`);
+      await run(`if (${chat} !== !localStorage.getItem('sohbet-kapali')) document.querySelector('.sohbet-kapat')?.click()`);
+      await pause(300);
+      if (state.press) await run(`document.querySelector(${JSON.stringify(state.press)}).click()`);
+      await pause(state.game ? 1800 : 500);
+      for (const size of ROOM_SIZES) {
+        await resize(size);
+        const got = await run(state.game ? `(${measure})(${APART})` : `(${measureRoom})(${JSON.stringify(state.root ?? '.oda')})`);
+        if (!got.wrong.length) continue;
+        bad++;
+        if (bad <= 5) console.log(`  ${size.join('×')}${chat ? '' : ', chat folded'}: ${got.wrong.slice(0, 2).join('; ')}${got.wrong.length > 2 ? ` and ${got.wrong.length - 2} more` : ''}`);
+      }
+      if (folder && chat) for (const size of [[390, 844], [360, 640], [844, 390], [1024, 768], [1366, 768]]) {
+        await resize(size);
+        await pause(200);
+        const { data } = await page('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(folder, `gece-${state.name.replace(/\W+/g, '-')}-${size.join('x')}.png`), Buffer.from(data, 'base64'));
+      }
+      await run('localStorage.clear()');
+    }
+    failed += bad;
+    console.log(`${bad ? 'FAIL' : 'ok  '} night, ${state.name}: ${ROOM_SIZES.length * 2 - bad} of ${ROOM_SIZES.length * 2} sizes`);
   }
 
   for (const mode of MODES) for (const chat of [true, false]) {

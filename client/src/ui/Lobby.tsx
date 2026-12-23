@@ -1,5 +1,5 @@
 import { useSignal } from '@preact/signals';
-import { MODES, type ModeId, type RoomSummary } from '@shared';
+import { drawProgram, MODES, type LedgerRow, type ModeId, type RoomSummary } from '@shared';
 import { sound } from '../audio';
 import { KLASIK } from '../net/doors';
 import { go } from '../net/route';
@@ -12,6 +12,8 @@ import { InviteButton } from './Invite';
 import { Portrait } from './Portrait';
 import { ModeRack } from './ModeRack';
 import { modeName } from './modes';
+import { lastNightText } from './night/night';
+import './night/night.css';
 
 export function Lobby() {
   const data = lobby.value;
@@ -37,6 +39,8 @@ export function Lobby() {
           <Friends />
           <div class="lobi-sol">
             <Tables rooms={data.rooms} />
+            {/* Older servers know nothing of nights, and say so by leaving the field out. */}
+            {data.ledger.some((r) => r.nights !== undefined) && <NewNight />}
             <NewTable />
           </div>
           <Ledger />
@@ -84,7 +88,7 @@ function Tables({ rooms }: { rooms: RoomSummary[] }) {
                 <span class="tas amblem-tasi"><ModeArt mode={r.mode} /></span>
                 <span class="tepsi-yazi">
                   <b>{modeName(r.mode)}</b>
-                  <span>{genitive(r.hostName)} masası, {STATUS[r.status]}</span>
+                  <span>{r.night && <b class="gece-kaci">{r.night.over ? 'Gece bitti' : `Gece, ${r.night.game}/${r.night.of}. el`}</b>}{genitive(r.hostName)} masası{!r.night?.over && `, ${STATUS[r.status]}`}</span>
                   <span class="oturanlar">{r.seated.length ? andList(r.seated) : 'Henüz oturan yok'}</span>
                 </span>
                 <span class="tepsi-son">
@@ -96,6 +100,26 @@ function Tables({ rooms }: { rooms: RoomSummary[] }) {
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+function NewNight() {
+  const busy = useSignal(false);
+  const open = () => {
+    busy.value = true;
+    setTimeout(() => { busy.value = false; }, 4000);
+    // The server draws the rest of the program around this first game; the host changes it in the waiting room.
+    createRoom(drawProgram(4)[0]!, (code) => go(`/masa/${code}`), true);
+  };
+  return (
+    <section class="gece-ac" aria-labelledby="gece-ac">
+      <span class="gece-ac-taslar" aria-hidden="true">{([['simsek', 1], ['esir', 2], ['meydan', 3]] as const).map(([m, i]) => <span key={m} class="tas"><i class="el-no">{i}</i><ModeArt mode={m} /></span>)}</span>
+      <div>
+        <h2 id="gece-ac">Kahvehane gecesi</h2>
+        <p>Birkaç oyun, tek puan tablosu, gecenin sonunda tek hesap.</p>
+      </div>
+      <Button disabled={busy.value || lobbyLink.state.value !== 'open'} onClick={open}>Gece aç</Button>
     </section>
   );
 }
@@ -121,38 +145,54 @@ function NewTable() {
   );
 }
 
+type Page = 'cay' | 'galibiyet' | 'gece';
+const PAGES: Record<Page, { title: string; sub: string; unit: string; turn: string }> = {
+  cay: { title: 'Veresiye Defteri', sub: 'Kimin kaç çay borcu var', unit: 'çay', turn: 'Borçlara dön' },
+  galibiyet: { title: 'Galibiyetler', sub: 'Kim kaç el kazandı', unit: 'galibiyet', turn: 'Galibiyetlere bak' },
+  gece: { title: 'Geceler', sub: 'Kim kaç geceyi aldı', unit: 'gece', turn: 'Gecelere bak' },
+};
+
 function Ledger() {
-  const { ledger, coopBest } = lobby.value!;
-  const page = useSignal<'cay' | 'galibiyet'>('cay');
-  const teas = page.value === 'cay';
-  const rows = [...ledger].sort((a, b) => (teas ? b.teas - a.teas : b.wins - a.wins) || a.name.localeCompare(b.name, 'tr'));
+  const { ledger, coopBest, lastNight } = lobby.value!;
+  const page = useSignal<Page>('cay');
+  // An older server keeps no count of nights.
+  const pages: Page[] = ledger.some((r) => r.nights !== undefined) ? ['cay', 'galibiyet', 'gece'] : ['cay', 'galibiyet'];
+  const now = page.value;
+  const next = pages[(pages.indexOf(now) + 1) % pages.length]!;
+  const count = (r: LedgerRow) => (now === 'cay' ? r.teas : now === 'gece' ? r.nights ?? 0 : r.wins);
+  const rows = [...ledger].sort((a, b) => count(b) - count(a) || a.name.localeCompare(b.name, 'tr'));
+  const { title, sub, unit } = PAGES[now];
   return (
     <section class="defter" aria-labelledby="defter">
-      <div key={page.value} class="yaprak">
-        <h2 id="defter">{teas ? 'Veresiye Defteri' : 'Galibiyetler'}</h2>
-        <p class="defter-alt">{teas ? 'Kimin kaç çay borcu var' : 'Kim kaç el kazandı'}</p>
+      <div key={now} class="yaprak">
+        <h2 id="defter">{title}</h2>
+        <p class="defter-alt">{sub}</p>
         <ul>
           {rows.map((r) => {
-            const n = teas ? r.teas : r.wins;
+            const n = count(r);
             return (
               <li key={r.playerId}>
                 <Portrait player={r.playerId} name={r.name} size={30} />
                 <span class={cx('isim', fit(r.name))} title={r.name}>{r.name}</span>
-                <Tally count={n} />
-                <span class="adet">{n}<span class="gizli-yazi">{teas ? ' çay' : ' galibiyet'}, {r.games} el</span></span>
+                {/* Below zero it is the house that owes. */}
+                {n < 0 ? <span class="alacakli">kahveden {-n} çay alacaklı</span> : (
+                  <>
+                    <Tally count={n} none={now === 'cay' ? 'temiz' : 'henüz yok'} />
+                    <span class="adet">{n}<span class="gizli-yazi"> {unit}, {r.games} el</span></span>
+                  </>
+                )}
               </li>
             );
           })}
         </ul>
         <p class="defter-not">
-          {coopBest
-            ? `Çaydanlık rekoru: ${coopBest.won ? 'bütün dalgalar' : `${coopBest.wave}. dalga`}, ${andList(coopBest.names)}.`
-            : 'Çaydanlık rekoru henüz yazılmadı.'}
+          {now === 'gece' ? (lastNight ? lastNightText(lastNight) : 'Daha gece yapılmadı. İlkini sen aç.')
+            : coopBest
+              ? `Çaydanlık rekoru: ${coopBest.won ? 'bütün dalgalar' : `${coopBest.wave}. dalga`}, ${andList(coopBest.names)}.`
+              : 'Çaydanlık rekoru henüz yazılmadı.'}
         </p>
       </div>
-      <button type="button" class="sayfa-kosesi" onClick={() => { sound.page(); page.value = teas ? 'galibiyet' : 'cay'; }}>
-        {teas ? 'Galibiyetlere bak' : 'Borçlara dön'}
-      </button>
+      <button type="button" class="sayfa-kosesi" onClick={() => { sound.page(); page.value = next; }}>{PAGES[next].turn}</button>
     </section>
   );
 }

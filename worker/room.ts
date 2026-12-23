@@ -1,14 +1,14 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyAction, boardFor, CAST_IDS, castOf, createGame, deflateView, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, finishNow,
-  humansOut, MODES, nextWakeAt, Pacer, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  lineKey, type Action, type CastId, type ChatLine, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
+  applyAction, BET_MS, bestPeople, betWin, boardFor, CAST_IDS, castOf, countsDouble, createGame, deflateView, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, drawProgram, finishNow,
+  hasBets, humansOut, MODES, nextWakeAt, nightBill, nightRows, nightTable, programProblem, sidesLeft, whoOf, Pacer, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
+  lineKey, type Action, type Bet, type BetOffer, type CastId, type ChatLine, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type NightView, type RoomConfig, type RoomSummary,
   type RoomView, type Seat, type ServerMsg,
 } from '@shared';
 import { Chat, tidy } from './chat';
 import { Faces, type FaceList } from './faces';
 import { hangUp, isClosed, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
-import type { GameReport } from './lobby';
+import type { BetsReport, GameReport, NightReport } from './lobby';
 import { MAX_MESSAGE, parseMessage } from './messages';
 import { billOf, emptyTab, extrasOf, Rounds, type Outcome, type Tab } from './rounds';
 import { FORMER, reviveConfig, reviveGame, saveGame, type SavedGame } from './saved';
@@ -21,6 +21,8 @@ const OFFLINE_MS = 30 * SECOND;
 /** Before a game there is no hurry: people leave the page to send the link around. */
 const WAITING_GRACE_MS = 3 * 60 * SECOND;
 const EMPTY_ROOM_MS = 10 * 60 * SECOND;
+/** With a night under way: long enough for a meal. */
+const EMPTY_NIGHT_MS = 2 * 60 * 60 * SECOND;
 /** Clients ping every 10 s, but browsers slow a hidden tab down to once a minute. After this a socket is dead. */
 const SILENT_MS = 90 * SECOND;
 /** In a realtime game they ping every 5 s, and whoever goes quiet counts as away; the socket stays open. */
@@ -40,6 +42,9 @@ const EMOTE_GAP_MS = 500;
 const REMARK_MS = 1_600;
 const BOT_TAKES_MS = 2_500;
 
+type Report = GameReport | BetsReport | NightReport;
+const idOf = (x: Report): string => ('nightId' in x ? x.nightId : 'betsOf' in x ? `bets ${x.betsOf}` : x.gameId);
+
 /** `cast`: who the bot on this chair is. */
 interface SeatPlan { playerId: string | null; bot: boolean; team: number; cast?: CastId }
 /** Someone at the table, seated or watching. `offAt` is when their last connection went away. */
@@ -54,8 +59,23 @@ interface RoomState {
   seq: number;
   emptySince: number | null;
   gameId: string;
-  /** A result the lobby has not confirmed yet. */
-  report: GameReport | null;
+  /** Results the lobby has not confirmed yet: of games, their bets, and a night. */
+  reports: Report[];
+  /** The first game among them, where the version before the nights looks for it, should we have to go back to that. */
+  report?: GameReport | null;
+  /** Without the faces, which belong to the view. */
+  night?: NightView | null;
+  /** Of the running or last game. */
+  bets?: Bet[];
+  /** The game that `bets` and `outs` are about, and the last one started for the night: that version starts games without them. */
+  betsOn?: string;
+  /** Seats that have given up in that game: they do not bet. */
+  gaveUp?: Seat[];
+  /** The game whose bets have been decided and handed over. */
+  betsDone?: string;
+  nightGame?: string;
+  /** When each side went out, by team. Moves on with the game's clock after a pause. */
+  outs?: Record<number, number>;
   /** What people asked to drink, by player; tea for everyone else. */
   drinks?: Record<string, DrinkKind>;
   tab?: Tab;
@@ -74,9 +94,13 @@ export class Room extends DurableObject<Env> {
   private savedAt = 0;
   private alarmAt: number | null = null;
   private toldLobby = '';
+  /** When results were last sent to the lobby. */
+  private reportedAt = 0;
   /** Realtime: when each human last did something in the game. */
   private readonly actedAt = new Map<string, number>();
   private readonly rounds = new Rounds();
+  /** The offers everybody has been told about. */
+  private shownOffers = '[]';
   private readonly talkers = new Talkers();
   private readonly chat: Chat;
   private readonly faces: Faces;
@@ -90,6 +114,9 @@ export class Room extends DurableObject<Env> {
     this.room = ctx.storage.kv.get<RoomState>('room') ?? null;
     if (!this.room) return;
     this.room.config = reviveConfig(this.room.config);
+    const { report } = this.room;
+    this.room.reports ??= [];
+    if (report && !this.room.reports.some((x) => idOf(x) === report.gameId)) this.room.reports.push(report);
     this.room.seats.forEach((s, i) => { if (s.bot) s.cast ??= FORMER[i]!; });
     const saved = ctx.storage.kv.get<SavedGame>('game');
     this.game = reviveGame(saved);
@@ -99,6 +126,7 @@ export class Room extends DurableObject<Env> {
       this.room.status = 'waiting';
       this.setBoard();
     }
+    this.catchUp();
     const now = Date.now();
     const lost = this.room.people.filter((p) => p.offAt === null && !this.socketsOf(p.id).length);
     for (const p of lost) p.offAt = now;
@@ -106,6 +134,23 @@ export class Room extends DurableObject<Env> {
     else if (this.room.emptySince === null) this.room.emptySince = now;
     // Saved, because the object may be evicted and start over many times before the wait is up.
     if (lost.length) this.saveRoom();
+  }
+
+  /** Puts right what the version before the nights may have left: it plays on, but knows neither bets nor a program. */
+  private catchUp(): void {
+    const room = this.room!;
+    const result = this.game?.result;
+    if (!this.game || room.betsOn !== room.gameId) {
+      this.clearBets();
+      // Nobody noted how those went out who are out already.
+      if (this.playing && this.noteOut(0)) this.saveRoom();
+    } else if (room.status === 'over' && result && room.betsDone !== room.gameId) {
+      // On points means that somebody may have ended it.
+      if (result.reason === 'points') this.voidBets(null);
+      this.settleBets();
+      this.saveRoom();
+    }
+    if (room.status === 'waiting') this.followProgram();
   }
 
   private get playing(): boolean {
@@ -124,17 +169,25 @@ export class Room extends DurableObject<Env> {
     return (this.room!.status === 'waiting' ? WAITING_GRACE_MS : OFFLINE_MS) * this.scale;
   }
 
+  /** How long the table waits for somebody to come back. */
+  private get emptyFor(): number {
+    const { night, status } = this.room!;
+    const underWay = night && !night.over && (night.games.length > 0 || status === 'playing');
+    return (underWay ? EMPTY_NIGHT_MS : EMPTY_ROOM_MS) * this.scale;
+  }
+
   // ---- called by the lobby ----
 
-  open(code: string, hostId: string, mode: ModeId): void {
+  open(code: string, hostId: string, mode: ModeId, night = false): void {
     if (this.room) return;
     const now = Date.now();
     this.room = {
       code, hostId, status: 'waiting', seats: [], people: [{ id: hostId, since: now, offAt: now }], seq: 0, emptySince: now, gameId: '',
-      report: null,
+      reports: [],
       config: { mode, seatCount: 4, board: boardFor(mode, 4).kind, teams: 'ffa', turnMs: DEFAULT_TURN_MS, botPace: DEFAULT_BOT_PACE },
     };
     this.fitSeats();
+    if (night) this.room.night = this.newNight(drawProgram(4, undefined, [mode]));
     this.room.seats[0]!.playerId = hostId;
     this.changed();
     this.run();
@@ -302,7 +355,13 @@ export class Room extends DurableObject<Env> {
         this.advance(now);
         if (!this.playing) return;
         if (!humansOut(this.game!)) return this.refuse(ws, 'Oyunda hâlâ biri var, bitirmek için onu bekle.');
+        this.voidBets(id);
         return this.publish(finishNow(this.game!, now), now);
+      case 'bet': {
+        const error = this.bet(id, msg.on, now);
+        if (error) this.refuse(ws, error);
+        return;
+      }
       case 'sit': {
         const seat = room.seats[msg.seat];
         if (room.status !== 'waiting') return this.refuse(ws, 'Oyun sürerken yer değiştiremezsin.');
@@ -325,18 +384,42 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  private hostAction(msg: Extract<ClientMsg, { t: 'bot' | 'team' | 'config' | 'start' | 'again' }>, now: number): string | null {
+  private hostAction(msg: Extract<ClientMsg, { t: 'bot' | 'team' | 'config' | 'start' | 'again' | 'night' | 'next' | 'endNight' }>, now: number): string | null {
     const room = this.room!;
+    const { night } = room;
     if (msg.t === 'again') {
-      if (room.status !== 'over') return 'Bu el daha bitmedi.';
-      room.status = 'waiting';
-      this.game = null;
-      this.ctx.storage.kv.delete('game');
-      this.seatOffline(now);
+      // A night can also be ended in the waiting room; from there this is the way to the next one.
+      if (room.status !== 'over' && !(room.status === 'waiting' && night?.over)) return 'Bu el daha bitmedi.';
+      if (night?.over) room.night = this.newNight(night.program);
+      this.clearTable(now);
       this.changed();
       this.run();
       return null;
     }
+    if (msg.t === 'next') {
+      if (!night) return 'Gece yok, tek el oynuyorsunuz.';
+      if (night.over) return 'Gece bitti. Yeni gece başlat.';
+      if (room.status === 'playing') return 'Bu el daha bitmedi.';
+      if (room.status === 'waiting') return 'Sıradaki el hazır, başlat düğmesine bas.';
+      this.clearTable(now);
+      const error = this.start(now);
+      if (!error) return null;
+      this.changed();
+      this.run();
+      return error;
+    }
+    if (msg.t === 'endNight') {
+      if (!night) return 'Gece yok, tek el oynuyorsunuz.';
+      if (night.over) return 'Gece zaten bitti.';
+      if (room.status === 'playing') return 'Önce bu el bitsin, sonra geceyi bitir.';
+      if (!night.games.length) return 'Daha hiç el oynanmadı. Vazgeçtiysen tek ele dön.';
+      this.endNight();
+      this.changed();
+      this.deliverReports();
+      this.run();
+      return null;
+    }
+    if (msg.t === 'night' && room.status === 'over') return 'Önce masayı düzenlemeye geç.';
     if (room.status !== 'waiting') return 'Oyun başladı, ayarlar artık değişmez.';
     switch (msg.t) {
       case 'bot': {
@@ -358,7 +441,27 @@ export class Room extends DurableObject<Env> {
         seat.team = msg.team;
         break;
       }
+      case 'night': {
+        const played = night && !night.over ? night.games.map((g) => g.mode) : [];
+        if (msg.program === null) {
+          if (played.length) return 'Gece başladı. Tek ele dönmek için önce geceyi bitir.';
+          room.night = null;
+          break;
+        }
+        const error = programProblem(msg.program, room.config.seatCount, played);
+        if (error) return error;
+        if (night && !night.over) night.program = msg.program;
+        else room.night = this.newNight(msg.program);
+        this.followProgram();
+        break;
+      }
       case 'config': {
+        if (night) {
+          if (msg.patch.mode !== undefined) return night.over ? 'Gece bitti. Yeni gece başlat ya da tek ele dön.' : 'Gecede modu program belirler. Programı değiştir.';
+          const { seatCount } = msg.patch;
+          const error = seatCount === undefined || night.over ? null : programProblem(night.program, seatCount, night.games.map((g) => g.mode));
+          if (error) return error;
+        }
         const error = this.configure(msg.patch);
         if (error) return error;
         break;
@@ -368,6 +471,142 @@ export class Room extends DurableObject<Env> {
     }
     this.changed();
     return null;
+  }
+
+  // ---- a night: section 14 of the design ----
+
+  private newNight(program: ModeId[]): NightView {
+    return { id: crypto.randomUUID(), program: [...program], games: [], people: {}, planned: 0, over: false, bill: null };
+  }
+
+  /** Back to the waiting room, set for what comes next. */
+  private clearTable(now: number): void {
+    this.room!.status = 'waiting';
+    this.game = null;
+    this.ctx.storage.kv.delete('game');
+    this.clearBets();
+    this.followProgram();
+    this.seatOffline(now);
+  }
+
+  /** Sets the table for the next game of the program. A mode that needs more seats gets them. */
+  private followProgram(): void {
+    const { night, config } = this.room!;
+    if (!night || night.over) return;
+    const rest = night.program.slice(night.games.length);
+    const mode = rest[0];
+    if (!mode) return;
+    const seatCount = Math.max(config.seatCount, ...rest.map((x) => MODES[x].minSeats));
+    if (mode === config.mode && seatCount === config.seatCount) return;
+    const { seats } = this.room!;
+    const [teams, sides] = [config.teams, seats.map((s) => s.team)];
+    this.configure({ mode, seatCount });
+    // Partners stay partners through the night.
+    if (teams !== 'ffa' && config.teams === teams && seats.length === sides.length) seats.forEach((s, i) => { s.team = sides[i]!; });
+  }
+
+  /** Writes the game that has just ended into the table of the night. */
+  private countGame(night: NightView): void {
+    const { seats, result, config } = this.game!;
+    for (const { name, playerId, cast } of seats) {
+      night.people[whoOf({ playerId, cast })] = { name, playerId, ...(cast ? { cast } : {}) };
+    }
+    const double = countsDouble(night);
+    night.games.push({ gameId: this.room!.gameId, mode: config.mode, double, rows: nightRows(result!, (seat) => whoOf(seats[seat]!), double) });
+    if (night.games.length >= night.program.length) this.endNight();
+  }
+
+  private endNight(): void {
+    const room = this.room!;
+    const night = room.night!;
+    night.over = true;
+    night.bill = nightBill(night);
+    // As with single games, the notebook is for evenings among friends.
+    if (Object.values(night.people).filter((x) => x.playerId !== null).length < 2) return;
+    const first = nightTable(night).filter((r) => r.rank === 1).map((r) => r.who);
+    const best = bestPeople(night).filter((who) => first.includes(who));
+    room.reports.push({
+      nightId: night.id, best, winners: first.map((who) => night.people[who]!.name),
+      payers: night.bill?.who ?? [], teas: night.bill?.teas ?? 0, games: night.games.length,
+    });
+  }
+
+  // ---- tea bets ----
+
+  private clearBets(): void {
+    const room = this.room!;
+    room.bets = [];
+    room.outs = {};
+    room.gaveUp = [];
+    room.betsOn = room.gameId;
+  }
+
+  /** Remembers which sides have gone out, and that bets on them are lost; true when there is a new one. */
+  private noteOut(now: number): boolean {
+    const { seats, config } = this.game!;
+    if (!hasBets(config.mode)) return false;
+    const outs = (this.room!.outs ??= {});
+    const left = sidesLeft(seats);
+    const gone = [...new Set(seats.map((x) => x.team))].filter((team) => !left.includes(team) && outs[team] === undefined);
+    for (const team of gone) outs[team] = now;
+    for (const bet of this.room!.bets ?? []) if (bet.state === 'open' && gone.includes(seats[bet.on]!.team)) bet.state = 'lost';
+    return gone.length > 0;
+  }
+
+  private offers(at: number): BetOffer[] {
+    if (!this.playing) return [];
+    const { bets = [], outs = {}, gaveUp = [] } = this.room!;
+    const { seats, phase } = this.game!;
+    const now = this.pausedAt ?? at;
+    if (phase === 'over' || seats.filter((x) => x.playerId !== null).length < 2 || sidesLeft(seats).length < 2) return [];
+    return seats.flatMap(({ seat, playerId, team }) => {
+      const until = (outs[team] ?? -Infinity) + BET_MS * this.scale;
+      return playerId !== null && until > now && !gaveUp.includes(seat) && !bets.some((x) => x.by === seat) ? [{ seat, until, win: betWin(seats) }] : [];
+    });
+  }
+
+  private bet(id: string, on: Seat, now: number): string | null {
+    if (!this.playing) return 'Şu an oyun yok.';
+    // Catch up first: what is over by now cannot be bet on.
+    this.advance(now);
+    if (!this.playing) return 'Oyun bitti, bahis kapandı.';
+    const room = this.room!;
+    const { seats, config } = this.game!;
+    const me = seats.find((x) => x.playerId === id);
+    if (!me) return 'Bu elde izleyicisin, bahse yalnız oynayanlar girer.';
+    if (!hasBets(config.mode)) return 'Bu modda bahis yok.';
+    if (room.bets?.some((x) => x.by === me.seat)) return 'Bu elde bahsini yaptın, artık değişmez.';
+    if (room.gaveUp?.includes(me.seat)) return 'Pes ettin. Bahis yalnız elenenlere açık.';
+    const left = sidesLeft(seats);
+    if (left.includes(me.team)) return me.alive ? 'Daha oyundasın. Bahis elenince açılır.' : 'Takımın daha oyunda. Bahis o da elenince açılır.';
+    const offer = this.offers(now).find((x) => x.seat === me.seat);
+    if (!offer) return seats.filter((x) => x.playerId !== null).length < 2 ? 'Bahis için oyunda en az iki kişi olmalı.' : 'Bahis süresi doldu.';
+    const target = seats[on];
+    if (!target || !left.includes(target.team)) return 'O artık oyunda değil. Hâlâ oynayan birini seç.';
+    (room.bets ??= []).push({ by: me.seat, on, win: offer.win, state: 'open' });
+    this.save(now);
+    this.changed();
+    this.run();
+    return null;
+  }
+
+  /** The game is cut short: whoever does it can see who leads, so their own open bet is lost and those of the others are void. */
+  private voidBets(by: string | null): void {
+    for (const bet of this.room!.bets ?? []) {
+      if (bet.state === 'open') bet.state = by !== null && this.game!.seats[bet.by]!.playerId === by ? 'lost' : 'void';
+    }
+  }
+
+  /** Decides the bets of the finished game that are still open and notes what all of them change in the notebook. */
+  private settleBets(): void {
+    const { seats, result } = this.game!;
+    const teas: Record<string, number> = {};
+    for (const bet of this.room!.bets ?? []) {
+      if (bet.state === 'open') bet.state = result!.winners.some((x) => seats[x]!.team === seats[bet.on]!.team) ? 'won' : 'lost';
+      if (bet.state !== 'void') teas[seats[bet.by]!.playerId!] = bet.state === 'won' ? -bet.win : 1;
+    }
+    this.room!.betsDone = this.room!.gameId;
+    if (Object.keys(teas).length) this.room!.reports.push({ betsOf: this.room!.gameId, teas });
   }
 
   /** Takes a patch and brings every other setting in line with it. */
@@ -423,6 +662,7 @@ export class Room extends DurableObject<Env> {
   private start(now: number): string | null {
     const room = this.room!;
     const { config, seats } = room;
+    if (room.night?.over) return 'Gece bitti. Yeni gece başlat ya da tek ele dön.';
     const { name, minSeats } = MODES[config.mode];
     if (seats.length < minSeats) return `${name} en az ${minSeats} kişiyle oynanır.`;
     if (seats.some((s) => s.playerId === null && !s.bot)) return 'Boş koltuk var. Bot oturt ya da koltuk sayısını azalt.';
@@ -442,6 +682,11 @@ export class Room extends DurableObject<Env> {
     room.status = 'playing';
     room.gameId = crypto.randomUUID();
     room.tab = emptyTab();
+    if (room.night) {
+      room.nightGame = room.gameId;
+      if (!room.night.games.length) room.night.planned = room.night.program.length;
+    }
+    this.clearBets();
     this.chat.clear();
     this.sayAll({ t: 'chat', lines: [], fresh: false });
     this.remark(this.talkers.hello(this.game, now));
@@ -477,10 +722,13 @@ export class Room extends DurableObject<Env> {
       if (back.length) this.publish(back, now);
       return this.run();
     }
+    if (action.type === 'resign') (this.room!.gaveUp ??= []).push(seat);
     const events = [...back, ...done.events];
     // A secret plan is nobody else's business, not even that there is one.
     const quiet = events.length === 0 && game.phase === 'plan' && game.seats.map((s) => s.ready).join() === readyBefore;
     this.publish(events, now, false, quiet ? id : undefined);
+    // Together with the game, which realtime does not save at every step.
+    if (action.type === 'resign' && this.playing) this.save(now);
     this.run();
   }
 
@@ -571,6 +819,10 @@ export class Room extends DurableObject<Env> {
     if (!this.room) return;
     this.checkPeople(now);
     this.advance(now);
+    // While a game runs the alarm never comes, so this looks after what the lobby has missed.
+    if (this.room.reports.length && now - this.reportedAt >= HEARTBEAT_MS) this.deliverReports();
+    // An offer has run out, without anything having happened in the game.
+    if (JSON.stringify(this.offers(now)) !== this.shownOffers) this.sayAll({ t: 'room', room: this.view() });
     this.schedule(now);
   }
 
@@ -627,7 +879,11 @@ export class Room extends DurableObject<Env> {
     }
     if (events.length) this.remark(this.talkers.about(game, events, now));
     if (game.phase === 'over') this.finish(now);
-    else if (game.config.mode !== 'simsek' && game.config.mode !== 'taht') this.save(now);
+    else if (this.noteOut(now)) {
+      // Game and offers are always saved together, so that nobody has bet on a game they are still in.
+      this.save(now);
+      this.changed();
+    } else if (game.config.mode !== 'simsek' && game.config.mode !== 'taht') this.save(now);
     else if (now - this.savedAt >= REALTIME_SAVE_MS) this.save(now);
   }
 
@@ -639,29 +895,36 @@ export class Room extends DurableObject<Env> {
     this.bots.reset();
     const human = (seat: Seat) => (seats[seat]!.bot ? null : seats[seat]!.playerId);
     const ids = (list: Seat[]) => list.map(human).filter((x) => x !== null);
-    room.report = {
-      gameId: room.gameId, humans: ids(seats.map((s) => s.seat)), winners: ids(result.winners), tea: ids(result.tea),
-      coop: result.coop,
-    };
+    const night = room.night && !room.night.over && room.nightGame === room.gameId ? room.night : null;
+    room.reports.push({
+      gameId: room.gameId, humans: ids(seats.map((s) => s.seat)), winners: ids(result.winners),
+      // A night has one bill, at its end.
+      tea: night ? [] : ids(result.tea), coop: result.coop,
+    });
+    this.settleBets();
+    if (night) this.countGame(night);
     this.save(now);
     this.changed();
-    this.deliverReport();
+    this.deliverReports();
   }
 
-  /** The lobby ignores a game it already knows, so trying again is safe. */
-  private deliverReport(): void {
-    const report = this.room?.report;
-    if (!report) return;
-    this.ctx.waitUntil(
-      lobbyOf(this.env).report(report).then(
-        () => {
-          if (this.room?.report?.gameId !== report.gameId) return;
-          this.room.report = null;
-          this.saveRoom();
-        },
-        (e: unknown) => console.error('report failed, the next alarm tries again', e),
-      ),
-    );
+  /** The lobby ignores a game or a night it already knows, so trying again is safe. */
+  private deliverReports(): void {
+    this.reportedAt = Date.now();
+    const lobby = lobbyOf(this.env);
+    for (const report of this.room?.reports ?? []) {
+      this.ctx.waitUntil(
+        ('nightId' in report ? lobby.reportNight(report) : 'betsOf' in report ? lobby.reportBets(report) : lobby.report(report)).then(
+          () => {
+            const { room } = this;
+            if (!room?.reports.some((x) => idOf(x) === idOf(report))) return;
+            room.reports = room.reports.filter((x) => idOf(x) !== idOf(report));
+            this.saveRoom();
+          },
+          (e: unknown) => console.error('report failed, the next alarm tries again', e),
+        ),
+      );
+    }
   }
 
   // ---- people ----
@@ -730,7 +993,10 @@ export class Room extends DurableObject<Env> {
   /** Continues a paused game as if no time had passed. */
   private resume(now: number): void {
     if (this.pausedAt === null) return;
-    shiftClock(this.game!, Math.max(0, now - this.pausedAt));
+    const away = Math.max(0, now - this.pausedAt);
+    shiftClock(this.game!, away);
+    const { outs = {} } = this.room!;
+    for (const team of Object.keys(outs)) outs[Number(team)]! += away;
     this.pausedAt = null;
     this.bots.reset();
     // Everyone gets their full grace period from here.
@@ -756,8 +1022,8 @@ export class Room extends DurableObject<Env> {
       const online = this.sockets().map((ws) => this.connOf(ws, now).heard + REALTIME_SILENT_MS);
       due.push(...online.filter((at) => at > now));
     }
-    if (room.emptySince !== null) due.push(room.emptySince + EMPTY_ROOM_MS * this.scale);
-    if (room.report) due.push(now + HEARTBEAT_MS);
+    if (room.emptySince !== null) due.push(room.emptySince + this.emptyFor);
+    if (room.reports.length) due.push(now + HEARTBEAT_MS);
 
     if (running) {
       const wake = nextWakeAt(this.game!);
@@ -766,6 +1032,7 @@ export class Room extends DurableObject<Env> {
       if (botAt !== null) due.push(botAt);
       const waiting = this.talkers.waitingAt(this.game!);
       if (waiting !== null) due.push(waiting);
+      due.push(...this.offers(now).map((x) => x.until));
       this.timer = setTimeout(() => this.onTimer(), Math.max(0, Math.min(...due, now + HEARTBEAT_MS) - now));
       if (this.alarmAt === null || this.alarmAt < now + HEARTBEAT_MS / 2) this.setAlarm(now + HEARTBEAT_MS);
       return;
@@ -798,7 +1065,7 @@ export class Room extends DurableObject<Env> {
     const { room } = this;
     if (!room) return;
     const now = Date.now();
-    if (room.emptySince !== null && now - room.emptySince >= EMPTY_ROOM_MS * this.scale && !room.report) {
+    if (room.emptySince !== null && now - room.emptySince >= this.emptyFor && !room.reports.length) {
       await lobbyOf(this.env).updateRoom(room.code, null, []);
       clearTimeout(this.timer ?? null);
       this.room = null;
@@ -807,7 +1074,7 @@ export class Room extends DurableObject<Env> {
       await this.ctx.storage.deleteAll();
       return;
     }
-    this.deliverReport();
+    this.deliverReports();
     this.run();
   }
 
@@ -819,10 +1086,12 @@ export class Room extends DurableObject<Env> {
     this.saveRoom();
     this.sayAll({ t: 'room', room: this.view() });
     const present = room.people.filter((p) => p.offAt === null).map((p) => p.id);
+    const { night } = room;
     const summary: RoomSummary = {
       code: room.code, mode: room.config.mode, status: room.status, hostName: nameOf(this.env, room.hostId),
       seated: room.seats.map((s) => this.seatName(s)).filter((x) => x !== null),
       seatCount: room.config.seatCount,
+      night: night ? { game: night.games.length + (night.over || room.status === 'over' ? 0 : 1), of: night.program.length, over: night.over } : null,
     };
     const news = JSON.stringify([summary, present]);
     if (news === this.toldLobby) return;
@@ -836,7 +1105,9 @@ export class Room extends DurableObject<Env> {
   }
 
   private saveRoom(): void {
-    this.ctx.storage.kv.put('room', this.room);
+    const room = this.room!;
+    room.report = room.reports.find((x) => 'gameId' in x) ?? null;
+    this.ctx.storage.kv.put('room', room);
   }
 
   private save(now: number): void {
@@ -850,6 +1121,8 @@ export class Room extends DurableObject<Env> {
     const room = this.room!;
     const { persons } = this;
     const online = (id: string) => room.people.some((p) => p.id === id && p.offAt === null);
+    const offers = this.offers(Date.now());
+    this.shownOffers = JSON.stringify(offers);
     return {
       code: room.code, gameId: room.gameId, hostId: room.hostId, config: room.config, status: room.status,
       seats: room.seats.map((s, seat) => ({
@@ -861,7 +1134,13 @@ export class Room extends DurableObject<Env> {
       spectators: room.people
         .filter((p) => p.offAt === null && !room.seats.some((s) => s.playerId === p.id))
         .map((p) => ({ playerId: p.id, name: nameOf(this.env, p.id), face: this.faces.of(p.id) })),
+      night: room.night ? { ...room.night, people: this.nightPeople(room.night) } : null,
+      bets: room.bets ?? [], offers,
     };
+  }
+
+  private nightPeople({ people }: NightView): NightView['people'] {
+    return Object.fromEntries(Object.entries(people).map(([who, x]) => [who, { ...x, face: x.playerId === null ? null : this.faces.of(x.playerId) }]));
   }
 
   private seatName(s: SeatPlan): string | null {

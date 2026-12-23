@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  isFace, MODES, type CoopBest, type FaceId, type LedgerRow, type LobbyServerMsg, type ModeId, type RoomSummary, type ClassicReserved,
+  isFace, MODES, nightModes, type CoopBest, type FaceId, type LastNight, type LedgerRow, type LobbyServerMsg, type ModeId, type RoomSummary, type ClassicReserved,
 } from '@shared';
 import type { ClassicSummary, ColorWish, TimeId } from '@shared/classic/net';
 import { isTime, isWish } from './classic/messages';
@@ -28,6 +28,10 @@ export interface GameReport {
   tea: string[];
   coop: { won: boolean; wave: number } | null;
 }
+/** What the tea bets of a game change in the teas owed, by player; below zero for those who were right. */
+export interface BetsReport { betsOf: string; teas: Record<string, number> }
+/** The end of a night. `best`: the people who were first overall, `winners` their names and those of regulars beside them. */
+export interface NightReport { nightId: string; best: string[]; winners: string[]; payers: string[]; teas: number; games: number }
 
 /** One instance: who is online, open tables, the ledger, and the count of wrong codes. */
 export class Lobby extends DurableObject<Env> {
@@ -39,8 +43,10 @@ export class Lobby extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // The version before the nights must be able to go on with all of this: new things get tables of their own.
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS ledger (player TEXT PRIMARY KEY, games INTEGER, wins INTEGER, teas INTEGER);
+      CREATE TABLE IF NOT EXISTS nights (player TEXT PRIMARY KEY, won INTEGER);
       CREATE TABLE IF NOT EXISTS reported (game TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, summary TEXT, present TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS classic (code TEXT PRIMARY KEY, summary TEXT, at INTEGER);
@@ -115,17 +121,10 @@ export class Lobby extends DurableObject<Env> {
 
   /** Writes a finished game into the ledger. Safe to call again with the same game. */
   report(game: GameReport): void {
-    if (this.sql.exec('SELECT 1 FROM reported WHERE game = ?', game.gameId).toArray().length) return;
-    this.sql.exec('INSERT INTO reported VALUES (?, ?)', game.gameId, Date.now());
+    if (!this.isNew(game.gameId)) return;
     if (game.humans.length >= 2) {
       for (const id of game.humans) {
-        const win = game.winners.includes(id) ? 1 : 0;
-        const tea = game.tea.includes(id) ? 1 : 0;
-        this.sql.exec(
-          `INSERT INTO ledger VALUES (?1, 1, ?2, ?3)
-           ON CONFLICT (player) DO UPDATE SET games = games + 1, wins = wins + ?2, teas = teas + ?3`,
-          id, win, tea,
-        );
+        this.write(id, 1, game.winners.includes(id) ? 1 : 0, game.tea.includes(id) ? 1 : 0);
       }
     }
     if (game.coop) {
@@ -140,11 +139,43 @@ export class Lobby extends DurableObject<Env> {
     this.broadcast();
   }
 
+  reportBets({ betsOf, teas }: BetsReport): void {
+    if (!this.isNew(`bets ${betsOf}`)) return;
+    for (const [id, n] of Object.entries(teas)) this.write(id, 0, 0, n);
+    this.broadcast();
+  }
+
+  /** The same for the end of a night: who has won it, and the bill. */
+  reportNight(night: NightReport): void {
+    if (!this.isNew(night.nightId)) return;
+    for (const id of night.best) this.sql.exec('INSERT INTO nights VALUES (?, 1) ON CONFLICT (player) DO UPDATE SET won = won + 1', id);
+    for (const id of night.payers) this.write(id, 0, 0, night.teas);
+    this.ctx.storage.kv.put<LastNight>('lastNight', {
+      at: Date.now(), winners: night.winners, payers: night.payers.map((id) => nameOf(this.env, id)), teas: night.teas, games: night.games,
+    });
+    this.broadcast();
+  }
+
+  /** Whether this report has not been counted yet; from now on it has. Everything of one report is written at once or not at all. */
+  private isNew(id: string): boolean {
+    if (this.sql.exec('SELECT 1 FROM reported WHERE game = ?', id).toArray().length) return false;
+    this.sql.exec('INSERT INTO reported VALUES (?, ?)', id, Date.now());
+    return true;
+  }
+
+  private write(id: string, games: number, wins: number, teas: number): void {
+    this.sql.exec(
+      `INSERT INTO ledger (player, games, wins, teas) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (player) DO UPDATE SET games = games + ?2, wins = wins + ?3, teas = teas + ?4`,
+      id, games, wins, teas,
+    );
+  }
+
   // ---- sockets ----
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string' || message.length > 500) return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
-    let msg: Partial<Record<'t' | 'mode' | 'playerId' | 'path' | 'time' | 'color' | 'friend' | 'id', unknown>> | null;
+    let msg: Partial<Record<'t' | 'mode' | 'playerId' | 'path' | 'time' | 'color' | 'friend' | 'id' | 'night', unknown>> | null;
     try {
       msg = JSON.parse(message) as typeof msg;
     } catch {
@@ -157,13 +188,14 @@ export class Lobby extends DurableObject<Env> {
     if (msg?.t === 'createClassic' && isTime(msg.time) && isWish(msg.color) && (msg.friend === undefined || typeof msg.friend === 'string')) {
       return this.createClassic(ws, msg.time, msg.color, msg.friend ?? null);
     }
-    if (msg?.t !== 'create' || typeof msg.mode !== 'string' || !Object.hasOwn(MODES, msg.mode)) {
+    if (msg?.t !== 'create' || typeof msg.mode !== 'string' || !Object.hasOwn(MODES, msg.mode) || (msg.night !== undefined && msg.night !== true)) {
       return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
     }
     if (isClosed(this.env, msg.mode as ModeId)) return this.refuse(ws, 'Bu mod daha hazır değil.');
+    if (msg.night && !nightModes(4).includes(msg.mode as ModeId)) return this.refuse(ws, `${MODES[msg.mode as ModeId].name} gecede oynanmaz, kazananı yok. Başka bir mod seç.`);
     if (this.rooms().length >= MAX_ROOMS) return this.refuse(ws, 'Çok fazla açık masa var. Birine otur ya da biraz bekle.');
     const code = this.freeCode();
-    await roomOf(this.env, code).open(code, this.playerOf(ws), msg.mode as ModeId);
+    await roomOf(this.env, code).open(code, this.playerOf(ws), msg.mode as ModeId, msg.night === true);
     this.say(ws, { t: 'created', code });
   }
 
@@ -304,9 +336,10 @@ export class Lobby extends DurableObject<Env> {
       this.sql.exec<{ player: string; games: number; wins: number; teas: number }>('SELECT * FROM ledger').toArray()
         .map((r) => [r.player, r]),
     );
+    const nights = new Map(this.sql.exec<{ player: string; won: number }>('SELECT * FROM nights').toArray().map((r) => [r.player, r.won]));
     const ledger = players.map(({ id, name }): LedgerRow => {
       const r = rows.get(id);
-      return { playerId: id, name, games: r?.games ?? 0, wins: r?.wins ?? 0, teas: r?.teas ?? 0 };
+      return { playerId: id, name, games: r?.games ?? 0, wins: r?.wins ?? 0, teas: r?.teas ?? 0, nights: nights.get(id) ?? 0 };
     });
     const shared = {
       players: players.map((x) => {
@@ -314,9 +347,11 @@ export class Lobby extends DurableObject<Env> {
         const classic = classics.some((r) => r.present.includes(x.id));
         return { ...x, online: room !== null || classic || here.has(x.id), room };
       }),
-      rooms: rooms.map((r) => r.summary),
+      // A table from before the nights has not said anything about one.
+      rooms: rooms.map((r) => ({ ...r.summary, night: r.summary.night ?? null })),
       ledger: ledger.sort((a, b) => b.teas - a.teas || b.wins - a.wins || b.games - a.games),
       coopBest: this.coopBest(),
+      lastNight: this.ctx.storage.kv.get<LastNight>('lastNight') ?? null,
     };
     for (const ws of sockets) {
       const me = players.find((x) => x.id === this.playerOf(ws));

@@ -5,9 +5,9 @@ import { call, called, clearNews, compare, lookAgain, news } from './arrivals';
 type LobbyState = Extract<LobbyServerMsg, { t: 'lobby' }>;
 const NAMES = ['Ada', 'Deniz', 'Ege'];
 const lobby = (online: number[], rooms: Partial<RoomSummary>[] = []): LobbyState => ({
-  t: 'lobby', me: { id: 'p0', name: 'Ada' }, ledger: [], coopBest: null,
+  t: 'lobby', me: { id: 'p0', name: 'Ada' }, ledger: [], coopBest: null, lastNight: null,
   players: NAMES.map((name, i) => ({ id: `p${i}`, name, online: online.includes(i), room: null })),
-  rooms: rooms.map((r) => ({ code: 'KAHV', mode: 'istaka', status: 'waiting', hostName: 'Deniz', seated: [], seatCount: 4, ...r })),
+  rooms: rooms.map((r) => ({ code: 'KAHV', mode: 'istaka', status: 'waiting', hostName: 'Deniz', seated: [], seatCount: 4, night: null, ...r })),
 });
 
 let now = 0;

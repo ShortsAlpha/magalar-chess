@@ -18,6 +18,9 @@ import { BotChoice } from './Kadro';
 import { LookButton } from './Look';
 import { CallOver, InviteButton } from './Invite';
 import { ModeRack } from './ModeRack';
+import { NightEnd } from './night/End';
+import { gameNo, lastText, nightly } from './night/night';
+import { Between, NightSwitch, Program } from './night/Program';
 import { BoardPicture, ShapeMark, shapeOf } from './shape';
 
 const TEAM_NAMES: Record<TeamMode, string> = { ffa: 'Herkes tek', '2v2': '2’ye 2', '3v3': '3’e 3', '2v2v2': '2’li 3 takım' };
@@ -26,6 +29,7 @@ const TEAM_SEATS: Record<TeamMode, number> = { ffa: 0, '2v2': 4, '3v3': 6, '2v2v
 
 export function Room() {
   const r = room.value!;
+  const n = r.night ?? null;
   const host = amHost.value;
   const info = MODES[r.config.mode];
   const patch = (p: Partial<RoomConfig>) => tell({ t: 'config', patch: fitConfig({ ...r.config, ...p }, r.config) });
@@ -33,6 +37,17 @@ export function Room() {
   const empty = r.seats.filter((s) => !s.playerId && !s.bot).length;
   const hostName = r.seats.find((s) => s.playerId === r.hostId)?.name ?? r.spectators.find((s) => s.playerId === r.hostId)?.name ?? 'Masa sahibi';
   const online = roomLink.state.value === 'open';
+
+  // Ended in here: nothing can be started before the host has opened something new, so there is nothing else to show.
+  if (n?.over) {
+    return (
+      <main class={cx('oda', chatShown() && 'sohbetli')}>
+        <NightEnd n={n} />
+        <div class="oda-sohbet"><TableChat /></div>
+        <div class="sonuc-sohbet"><TableChatButton /></div>
+      </main>
+    );
+  }
 
   return (
     <main class={cx('oda', chatShown() && 'sohbetli')}>
@@ -64,10 +79,13 @@ export function Room() {
           <CallOver />
         </section>
 
+        {n?.games.length ? <Between n={n} host={host} /> : null}
         <section class="oda-kurulum" aria-label="Oyun ayarları">
-          <ModeRack value={r.config.mode} readOnly={!host} onPick={(mode) => patch({ mode })} />
+          {nightly.value && !n?.games.length && <NightSwitch n={n} host={host} seats={r.seats.length} mode={r.config.mode} />}
+          {n ? <Program n={n} host={host} seats={r.seats.length} /> : <ModeRack value={r.config.mode} readOnly={!host} onPick={(mode) => patch({ mode })} />}
           <div key={r.config.mode} class="kagit fis">
-            <h2>{info.name}</h2>
+            <h2>{n && <small>{gameNo(n)}. el: </small>}{info.name}</h2>
+            {n && lastText(n) && <p class="son-el">{lastText(n)}</p>}
             <ol>{info.how.map((line) => <li key={line}>{line}</li>)}</ol>
           </div>
           <Options config={r.config} host={host} onPatch={patch} />
@@ -79,7 +97,7 @@ export function Room() {
       <footer class="oda-alt">
         {host ? (
           <>
-            <Button class="basla" disabled={!online || empty > 0} aria-describedby="basla-neden" onClick={() => tell({ t: 'start' })}>Oyunu başlat</Button>
+            <Button class="basla" disabled={!online || empty > 0} aria-describedby="basla-neden" onClick={() => tell({ t: 'start' })}>{!n ? 'Oyunu başlat' : n.games.length ? `${gameNo(n)}. eli başlat` : 'Geceyi başlat'}</Button>
             <span id="basla-neden">{empty > 0 ? <>Boş koltuk kalmasın: <button type="button" class="metin-dugme" onClick={() => fillWithBots(r)}>boşlara bot oturt</button></> : `${r.seats.length} koltuk dolu.`}</span>
           </>
         ) : <p>Ayarları {hostName} yapıyor.</p>}

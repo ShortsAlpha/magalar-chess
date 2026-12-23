@@ -1,5 +1,5 @@
 import {
-  BOT_PACE, DRINKS, isCast, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type DrinkKind, type EmoteId, type PieceType, type RoomConfig,
+  BOT_PACE, DRINKS, isCast, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type DrinkKind, type EmoteId, type ModeId, type PieceType, type RoomConfig,
   type TableGesture, type ThrownGesture,
 } from '@shared';
 
@@ -27,10 +27,19 @@ export function parseMessage(text: string): ClientMsg | null {
     case 'start':
     case 'again':
     case 'finish':
+    case 'next':
+    case 'endNight':
     case 'sip':
       return { t: m.t };
     case 'sit':
       return isInt(m.seat) ? { t: 'sit', seat: m.seat } : null;
+    case 'bet':
+      return isInt(m.on) ? { t: 'bet', on: m.on } : null;
+    case 'night': {
+      if (m.program === null) return { t: 'night', program: null };
+      const known = Array.isArray(m.program) && m.program.length <= 20 && m.program.every((x) => typeof x === 'string' && Object.hasOwn(MODES, x));
+      return known ? { t: 'night', program: [...(m.program as ModeId[])] } : null;
+    }
     case 'bot':
       return isInt(m.seat) && typeof m.on === 'boolean' && (m.cast === undefined || isCast(m.cast))
         ? { t: 'bot', seat: m.seat, on: m.on, ...(m.cast ? { cast: m.cast } : {}) } : null;

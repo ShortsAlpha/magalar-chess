@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CAST } from '@shared';
-import { ablative, accusative, dative, genitive, locative, teaLine } from './ek';
+import { ablative, accusative, dative, each, genitive, locative, teaLine } from './ek';
 
 describe('ablative', () => {
   it.each([
@@ -55,4 +55,8 @@ it('the regulars', () => {
     "Turgut'tan", "Nazmi'den", "Selim'den", "Rasim'den", "Zeynel'den", "Melike'den", "Kadir'den",
   ]);
   expect(['Cemal', 'Hikmet', 'Turgut', 'Rıza'].map(accusative)).toEqual(["Cemal'i", "Hikmet'i", "Turgut'u", "Rıza'yı"]);
+});
+
+it('shares things out', () => {
+  expect([1, 2, 3, 4, 5, 6, 7, 10].map(each)).toEqual(["1'er", "2'şer", "3'er", "4'er", "5'er", "6'şar", "7'şer", "10'ar"]);
 });

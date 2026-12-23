@@ -44,6 +44,12 @@ Kings are never captured. You go out by mate, as in ordinary chess, and your arm
 
 The board takes its shape from the number of players: a square for two, a triangle for three, a cross for four, a pentagon for five and a hexagon for six. Every seat is the same as every other. Play alone against everyone or in teams, and fill empty seats with bots, who take their time and talk now and then.
 
+**A night at the coffeehouse** strings two to six games together, each in another mode, with one table of points: one for everyone you leave behind, one more for the winner, and the last game counts double. Whoever ends up at the bottom pays for the evening, one tea per game. And nobody sits idle after being mated: those who are out bet a tea on who wins, at odds that depend on how many are still playing.
+
+<p align="center">
+  <img src="docs/media/night.webp" width="100%" alt="The end of a night: the winner on a brass medal, the ruled table with the points of five games, and the bill with five glasses of tea for the last" />
+</p>
+
 There is chat at every table, and many ways to be a nuisance: order someone an ayran, clink glasses, throw a slipper. Coffee drinkers get their fortune read when the game is over.
 
 <p align="center">

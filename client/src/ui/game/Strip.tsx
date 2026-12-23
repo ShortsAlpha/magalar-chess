@@ -2,6 +2,8 @@ import { HILL, MODES, type GameView } from '@shared';
 import { ModeArt, Symbol } from '../art';
 import { serverNow } from '../../net/clock';
 import { clockText, secondsLeft } from '../bits';
+import { night } from '../night/night';
+import { NightSign } from '../night/Sign';
 
 /** The one thing this mode is about, always in the same place. */
 export function Strip({ v }: { v: GameView }) {
@@ -9,7 +11,7 @@ export function Strip({ v }: { v: GameView }) {
   const info = MODES[mode];
   return (
     <section class="serit" aria-label="Oyunun durumu">
-      <span class="serit-ad"><ModeArt mode={mode} /><b>{info.name}</b></span>
+      {night.value ? <NightSign n={night.value} name={info.name} mode={mode} /> : <span class="serit-ad"><ModeArt mode={mode} /><b>{info.name}</b></span>}
       {mode === 'taht' ? <Race v={v} /> : mode === 'caydanlik' ? <Pot v={v} /> : <Fall v={v} />}
     </section>
   );

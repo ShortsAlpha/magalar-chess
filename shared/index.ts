@@ -3,6 +3,7 @@ export type * from './social';
 export * from './tuning';
 export * from './cast';
 export * from './modes';
+export * from './night';
 export * from './board';
 export { legalMoves, castlings, castlingAt, dropCells, heldTypes, blastOf, whyNot, MOVE_PROBLEMS, attackersOf, pieceAt, sameSide } from './moves';
 export { boardFor, boardOf, BOARD_NAMES, ownHalf, seatSides } from './setup';

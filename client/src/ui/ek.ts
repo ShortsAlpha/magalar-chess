@@ -74,3 +74,9 @@ export function teaLine(names: string[]): string {
   if (!names.length) return 'Bu el çay yok.';
   return `Çaylar ${andList([...names.slice(0, -1), ablative(names.at(-1)!)])}!`;
 }
+
+/** -er, for what everybody gets: "3'er çay", "2'şer çay" */
+export function each(n: number): string {
+  const { vowel, last } = ending(String(n));
+  return `${n}'${VOWELS.includes(last) ? 'ş' : ''}${wide(vowel)}r`;
+}
