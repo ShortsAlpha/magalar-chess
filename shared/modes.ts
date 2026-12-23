@@ -4,7 +4,7 @@ import type { ModeId, ModeInfo, TeamMode, TileId, TileInfo } from './types';
 const TEAMS: TeamMode[] = ['ffa', '2v2', '3v3', '2v2v2'];
 
 /** Modes that are not released yet: the lobby hides them and the server refuses them. Take one off the list to release it. */
-export const UNFINISHED: readonly ModeId[] = ['zar', 'esir', 'barut'];
+export const UNFINISHED: readonly ModeId[] = [];
 
 export const MODES: Record<ModeId, ModeInfo> = {
   meydan: {
