@@ -1,13 +1,16 @@
 /**
- * Measures the game screen in a real browser: `npm run test:layout`.
+ * Measures the game screen and the waiting room in a real browser: `npm run test:layout`.
  *
  * In every mode that has something to tap in the bar, with a full rack, at some hundred window sizes from 320 to 1600 px:
  *  - no button's centre is covered by another element,
  *  - the round buttons lie neither on the bar nor on each other nor outside the window, and
  *  - "Masadan kalk" keeps its distance from what is tapped in a hurry.
  *
+ * In the waiting room, with 2 to 6 seats, long names, teams, empty chairs and bots: no button's centre is covered, and the
+ * small X that removes a bot is free on its whole area.
+ *
  * Needs an installed Chrome, Edge or Chromium (`BROWSER=/path/to/it` for another one) and nothing else: Node speaks to it
- * over its own WebSocket. `--only=esir` for one mode, `--shots=dir` keeps a picture of the usual sizes.
+ * over its own WebSocket. `--only=esir` for one mode, `--only=oda` for the waiting room (`--room=n=6` for some of them), `--shots=dir` keeps a picture of the usual sizes.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +31,9 @@ const SCREENS = [
 const WIDTHS = [...new Set([...Array.from({ length: 33 }, (_, i) => 320 + i * 40), 385, 386, 899, 1087, 1088, 1199, 1399, 1439])].sort((a, b) => a - b);
 const HEIGHTS = [320, 360, 430, 540, 541, 600, 650, 768, 900];
 const SIZES = [...SCREENS, ...WIDTHS.flatMap((w) => HEIGHTS.filter((h) => h <= w * 2.4 && w <= h * 2.6).map((h) => [w, h]))];
+/** The waiting room scrolls, so there the width decides. */
+const ROOM_SIZES = [...SCREENS, ...WIDTHS.map((w) => [w, w < 600 ? 780 : 720])];
+const ROOMS = [2, 3, 4, 5, 6].flatMap((n) => [`n=${n}&adlar`, `n=${n}&uzun`]).concat('n=4&uzun&takim=2v2', 'n=6&uzun&takim=2v2v2').filter((r) => r.includes(option('room') ?? ''));
 /** Between "Masadan kalk" and a tile, a plan, "Hazır" or "Vazgeç". */
 const APART = 24;
 
@@ -65,6 +71,25 @@ function measure(APART) {
     if (gap < APART) wrong.push(`"Masadan kalk" is ${Math.round(gap)} px from "${called(el)}"`);
   }
   return { wrong, knobs: knobs.length, buttons: buttons.length, board: Math.round(document.querySelector('.oyun-alt').getBoundingClientRect().top) };
+}
+
+/** Runs in the page: every button, brought to the middle of the window first. */
+function measureRoom() {
+  const called = (el) => (el?.getAttribute('aria-label') || el?.innerText?.trim().replace(/\s+/g, ' ') || el?.className?.baseVal || el?.className || el?.tagName || 'nothing').slice(0, 44);
+  const wrong = [];
+  for (const el of document.querySelectorAll('.oda button')) {
+    if (!el.getBoundingClientRect().width) continue;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    const parts = el.matches('.kaldir') ? [0.15, 0.5, 0.85] : [0.5];
+    for (const [px, py] of parts.flatMap((a) => parts.map((b) => [a, b]))) {
+      const top = document.elementFromPoint(r.left + r.width * px, r.top + r.height * py);
+      if (top?.closest('button') === el) continue;
+      wrong.push(`"${called(el)}" lies under "${called(top?.closest('button') ?? top)}" at ${px * 100} %, ${py * 100} %`);
+      break;
+    }
+  }
+  return { wrong, removable: document.querySelectorAll('.kaldir').length };
 }
 
 function browserPath() {
@@ -131,7 +156,43 @@ try {
     await run('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 15))))');
   };
   await page('Page.enable');
+  // Said once to everybody without a graphics card, and here nobody has one.
+  await page('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('hizlandirma-notu', '1')` });
   if (shots) mkdirSync(shots, { recursive: true });
+
+  if (!only || only === 'oda') for (const room of ROOMS) {
+    await resize([1280, 800]);
+    await page('Page.navigate', { url: `${base}?mock=masa&mod=barut&${room}&duz&kadro=ogretmen` });
+    for (let i = 0; !await run('!!document.querySelector(".yuvarlak-masa")').catch(() => false); i++) {
+      if (i > 600) throw new Error(`The room ${room} did not open.`);
+      await pause(100);
+    }
+    await run(`document.head.insertAdjacentHTML('beforeend', '<style>*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }</style>')`);
+    await pause(500);
+    let bad = 0;
+    let most = 0;
+    for (const full of [false, true]) {
+      // First with empty chairs, then with a bot on each.
+      if (full) { await run(`[...document.querySelectorAll('.oda-alt .metin-dugme')].at(-1)?.click()`); await pause(700); }
+      for (const size of ROOM_SIZES) {
+        await resize(size);
+        const got = await run(`(${measureRoom})()`);
+        most = Math.max(most, got.removable);
+        if (!got.wrong.length) continue;
+        bad++;
+        if (bad <= 4) console.log(`  ${size.join('×')}${full ? ', full' : ''}: ${got.wrong.slice(0, 2).join('; ')}${got.wrong.length > 2 ? ` and ${got.wrong.length - 2} more` : ''}`);
+      }
+      if (shots && full) for (const size of [[390, 844], [360, 640], [1024, 768]]) {
+        await resize(size);
+        await run('scrollTo(0, 0)');
+        const { data } = await page('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(shots, `oda-${room.replace(/\W+/g, '-')}-${size.join('x')}.png`), Buffer.from(data, 'base64'));
+      }
+    }
+    if (!most) { bad++; console.log('  no bot to remove'); }
+    failed += bad;
+    console.log(`${bad ? 'FAIL' : 'ok  '} waiting room ${room}: ${ROOM_SIZES.length * 2 - bad} of ${ROOM_SIZES.length * 2} sizes, up to ${most} bots`);
+  }
 
   for (const mode of MODES) for (const chat of [true, false]) {
     await resize([1280, 800]);

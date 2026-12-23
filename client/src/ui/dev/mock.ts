@@ -175,7 +175,7 @@ let timers: ReturnType<typeof setTimeout>[] = [];
 function freshRoom(m: ModeId, n: number): RoomView {
   const seats = Array.from({ length: n }, (_, seat) => {
     const taken = state !== 'masa' || seat < Math.min(3, n - 1);
-    const bot = state === 'masa' && seat === 2;
+    const bot = state === 'masa' && seat === 2 && taken;
     const sits = state === 'masa' ? (bot ? cast[0] : undefined) : cast[n - 1 - seat];
     const spare = !!sits || (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
     return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : sits ? castOf(sits).short : bot || spare ? 'Bot Cezve' : names[seat]!, ...(sits ? { cast: sits } : {}), ...looks(!taken || bot || spare ? null : ids[seat]!), bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind, ...EXTRAS };
