@@ -11,6 +11,7 @@ import { SlowNote } from './SlowNote';
 import { Visitors } from './Invite';
 import { FaceChoice } from './Kadro';
 import { Lobby } from './Lobby';
+import { knows, NEW_MODE } from './modes';
 import { Login } from './Login';
 import { Room } from './Room';
 import { openTable, showIdle, tableState } from './table';
@@ -109,6 +110,14 @@ function Screen() {
         <Button kind="ikincil" onClick={() => go('/arcade')}>Masalara dön</Button>
       </Stop>
     ) : <main class="durak"><p class="bekleme" role="status">Masaya geçiliyor…</p></main>;
+  }
+  if (!knows(room.value.config.mode)) {
+    return (
+      <Stop icon="ev" title="Bu masada yeni bir oyun var" text={`${NEW_MODE}. Masa seni bekler.`}>
+        <Button onClick={() => location.reload()}>Sayfayı yenile</Button>
+        <Button kind="ikincil" onClick={() => go('/arcade')}>Masalara dön</Button>
+      </Stop>
+    );
   }
   return view.value ? <Game /> : <Room />;
 }

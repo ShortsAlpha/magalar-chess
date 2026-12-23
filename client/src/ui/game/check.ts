@@ -1,6 +1,6 @@
 import { computed } from '@preact/signals';
 import {
-  attackersOf, dropCells, heldTypes, legalMoves, MODES, pieceAt, type CellId, type Check, type GameView, type Piece, type PieceType,
+  attackersOf, blastOf, dropCells, heldTypes, legalMoves, MODES, pieceAt, type CellId, type Check, type GameView, type Piece, type PieceType,
 } from '@shared';
 import { serverNow, tick } from '../../net/clock';
 import { mySeat, view } from '../../net/store';
@@ -60,7 +60,9 @@ export function advice(v: GameView, check: Check, myMove: boolean): string {
   const run = waysOut.value.some((w) => w.piece.type === 'K');
   const take = waysOut.value.some((w) => check.by.includes(pieceAt(v, w.to)?.id ?? -1));
   const block = waysOut.value.some((w) => w.piece.type !== 'K' && !pieceAt(v, w.to));
-  const all = [run && 'kaç', block && 'araya gir', rescuers.value.length > 0 && 'araya esir koy', take && 'saldıranı ye'].filter((x) => x !== false);
+  // Barut: the attacker goes with whatever is taken beside it.
+  const blow = waysOut.value.some((w) => pieceAt(v, w.to) && blastOf(v, w.piece.id, w.to)?.pieces.some((id) => check.by.includes(id) && id !== pieceAt(v, w.to)!.id));
+  const all = [run && 'kaç', block && 'araya gir', rescuers.value.length > 0 && 'araya esir koy', take && 'saldıranı ye', blow && 'yanındakini ye, patlama saldıranı götürsün'].filter((x) => x !== false);
   if (all.length > 1) {
     const text = `${all.slice(0, -1).join(', ')} ya da ${all.at(-1)}.`;
     return text[0]!.toLocaleUpperCase('tr') + text.slice(1);
@@ -69,5 +71,7 @@ export function advice(v: GameView, check: Check, myMove: boolean): string {
   if (block) return 'Araya bir taş koy.';
   if (rescuers.value.length) return 'Araya bir esir koy.';
   if (take) return 'Saldıranı ye.';
+  if (blow) return 'Yanındakini ye, patlama saldıranı götürsün.';
+  if (waysOut.value.length) return 'Parlayan taşlardan biri kurtarır.';
   return v.hand.length && !v.tileUsed ? 'Seni ancak bir güç taşı kurtarır.' : 'Şu an çıkış yok, taşların soğusun.';
 }

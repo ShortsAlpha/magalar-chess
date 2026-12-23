@@ -33,10 +33,13 @@ const upper = (s: string) => s[0]!.toLocaleUpperCase('tr') + s.slice(1);
 /** "At ya da kale", "Çift at, iki hamle" */
 export const diceText = ([a, b]: readonly [PieceType, PieceType]) => (a === b ? `Çift ${PIECE_NAMES[a]}, iki hamle` : `${upper(PIECE_NAMES[a])} ya da ${PIECE_NAMES[b]}`);
 
+/** How many dice of a double are used up. */
+export const usedDice = (v: GameView): number => (v.dice && v.dice[0] === v.dice[1] ? Math.max(0, 2 - v.movesLeft) : 0);
+
 /** What the dice let me do now. */
 export function dicePrompt(v: GameView): string | null {
   if (!v.dice) return null;
   const [a, b] = v.dice;
   if (a !== b) return `Zarda ${PIECE_NAMES[a]} ve ${PIECE_NAMES[b]} var, birini oyna`;
-  return v.movedThisTurn.length ? `Bir ${PIECE_NAMES[a]} hamlen daha var` : `Çift ${PIECE_NAMES[a]}! İki hamlen var`;
+  return usedDice(v) ? `Bir ${PIECE_NAMES[a]} hamlen daha var` : `Çift ${PIECE_NAMES[a]}! İki hamlen var`;
 }

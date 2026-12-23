@@ -26,15 +26,21 @@ export function moveText(v: GameView, m: RecentMove, me: Seat | null): string {
 const short = (v: GameView, from: CellId, to: CellId) => (rookLines(v.board, from).find((line) => line[1] === to)?.length ?? 3) <= 3;
 const upper = (s: string) => s[0]!.toLocaleUpperCase('tr') + s.slice(1);
 
-/** The last move of everyone else since my own last one; where all move at once, those of the last round. */
+/** What everyone else did last since my own last move: in turns their whole last turn, which can be two moves; where all move at once, the last round. */
 export function missed(v: GameView, me: Seat): RecentMove[] {
   const all = v.recent;
   const round = all.at(-1)?.round;
   const since = MODES[v.config.mode].tempo === 'secret' ? all.filter((m) => m.round === round)
     : all.slice(all.findLastIndex((m) => m.seat === me) + 1);
-  const last = new Map<Seat, RecentMove>();
-  for (const m of since) if (m.seat !== me) { last.delete(m.seat); last.set(m.seat, m); }
-  return [...last.values()];
+  const turns = MODES[v.config.mode].tempo === 'turn';
+  const last = new Map<Seat, RecentMove[]>();
+  for (const m of since) {
+    if (m.seat === me) continue;
+    const before = last.get(m.seat);
+    last.delete(m.seat);
+    last.set(m.seat, turns && before?.[0]!.round === m.round ? [...before, m] : [m]);
+  }
+  return [...last.values()].flat();
 }
 
 /** Whether my turn comes right after the one that is running. */

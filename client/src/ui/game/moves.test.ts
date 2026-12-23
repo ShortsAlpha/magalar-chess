@@ -50,11 +50,18 @@ describe('a move in words', () => {
 describe('what I missed', () => {
   const ns = (moves: RecentMove[]) => moves.map((m) => m.n);
   it('is the last move of every other player since my own', () => {
-    expect(ns(missed(view([move(1, 2), move(2, 0), move(3, 1), move(4, 2), move(5, 3), move(6, 3)]), 0))).toEqual([3, 4, 6]);
+    expect(ns(missed(view([move(1, 2), move(2, 0), move(3, 1), move(4, 2), move(5, 3), move(6, 3, { round: 2 })]), 0))).toEqual([3, 4, 6]);
   });
   it('is everything there is before my first move, and nothing right after my own', () => {
     expect(ns(missed(view([move(1, 1), move(2, 2)]), 0))).toEqual([1, 2]);
     expect(missed(view([move(1, 1), move(2, 0)]), 0)).toEqual([]);
+  });
+  it('is the whole last turn of a player with two moves, so that nothing taken goes missing', () => {
+    const mine = { type: 'R', owner: 0 } as const;
+    const zar = [move(1, 1, { round: 1 }), move(2, 0, { round: 2 }), move(3, 1, { round: 2, took: mine }), move(4, 1, { round: 2 }), move(5, 2, { round: 2 })];
+    expect(ns(missed(view(zar, {}, 'zar'), 0))).toEqual([3, 4, 5]);
+    // Two turns of the same player while I had to pass: only the later one.
+    expect(ns(missed(view([move(1, 0), move(2, 1, { round: 2 }), move(3, 2, { round: 2 }), move(4, 1, { round: 3 }), move(5, 1, { round: 3 })], {}, 'zar'), 0))).toEqual([3, 4, 5]);
   });
   it('is the whole last round where all move at once', () => {
     const round = [move(1, 1, { round: 1 }), move(2, 1, { round: 2 }), move(3, 0, { round: 2 }), move(4, 2, { round: 2 })];

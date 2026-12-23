@@ -15,7 +15,7 @@ import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, sho
 import { advice, attackers, myCheck } from './check';
 import { alarmAfter, QUIET } from './alarm';
 import { blast, cancel, canMove, picked, placing, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
-import { blastText } from './blast';
+import { aloneText, blastText } from './blast';
 import { DiceBar } from './DiceBar';
 import { SmallRack } from './Prisoners';
 import { HeavyNote } from '../SlowNote';
@@ -274,10 +274,10 @@ function Orders({ v }: { v: GameView }) {
   const check = myCheck.value;
   const alarm = check && !using.value && !picked.value && !placing.value && `${attackers(v, check.by)} şahını tehdit ediyor. ${advice(v, check, canMove(stance.value))}`;
   const boom = blast.value;
-  const warning = boom && (boom.last ? `Son taşın da gider, oyundan çıkarsın!${boom.armed ? ' Eminsen yine dokun.' : ''}` : `${blastText(v, boom, mySeat.value!)}${boom.armed ? ' Yine dokun, patlat.' : ''}`);
+  const warning = boom && (boom.alone.length ? `${aloneText(v, boom.alone, mySeat.value!)}${boom.armed ? ' Eminsen yine dokun.' : ''}` : `${blastText(v, boom, mySeat.value!)}${boom.armed ? ' Yine dokun, patlat.' : ''}`);
   const text = hint?.text ?? (alarm || warning || (waiting && !selected.value && !placing.value ? waiting : line.text));
   return (
-    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : warning ? cx('patlar', boom?.last && 'son-tas') : line.strong && 'guclu', next && 'siradaki')}>
+    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : warning ? cx('patlar', !!boom?.alone.length && 'son-tas') : line.strong && 'guclu', next && 'siradaki')}>
       {check && <b role="alert">Şah!</b>}
       <DiceBar v={v} />
       <p key={hint?.n ?? 0} class={cx(hint && 'silkin')} role="status" aria-live="polite">{text}</p>

@@ -8,6 +8,7 @@ import { asked, callFriend, inviteToken, lobby, lobbyLink, me, room, say } from 
 import { Icon } from './art';
 import { Button, cx, fit } from './bits';
 import { andList } from './ek';
+import { modeName } from './modes';
 import { Portrait } from './Portrait';
 
 /** Shares this page with the invite in it: whoever opens the link only picks their name. */
@@ -79,13 +80,13 @@ export function Visitors() {
     <div class="haberci" role="status" aria-live="polite">
       {c ? (
         <div key={`c${c.from.id}${c.path}`} class="kagit haberci-kagit">
-          <p><b>{c.from.name}</b> seni masaya çağırıyor: {c.mode ? MODES[c.mode].name : `Klasik, ${TIME_LABELS[c.time!]}`}</p>
+          <p><b>{c.from.name}</b> seni masaya çağırıyor: {c.mode ? modeName(c.mode) : `Klasik, ${TIME_LABELS[c.time!]}`}</p>
           <Button onClick={() => join(c.path)}>Katıl</Button>
           <Button kind="sade" onClick={() => { call.value = null; }}>Şimdi olmaz</Button>
         </div>
       ) : n?.kind === 'table' ? (
         <div key={n.code} class="kagit haberci-kagit">
-          <p><b>{n.host}</b> masa kurdu: {MODES[n.mode].name}</p>
+          <p><b>{n.host}</b> masa kurdu: {modeName(n.mode)}</p>
           <Button onClick={() => join(`/masa/${n.code}`)}>Katıl</Button>
         </div>
       ) : n?.kind === 'classic' ? (

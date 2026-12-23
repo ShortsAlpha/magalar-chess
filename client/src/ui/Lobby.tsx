@@ -11,6 +11,7 @@ import { canChoose, choosing } from './faces';
 import { InviteButton } from './Invite';
 import { Portrait } from './Portrait';
 import { ModeRack } from './ModeRack';
+import { modeName } from './modes';
 
 export function Lobby() {
   const data = lobby.value;
@@ -82,7 +83,7 @@ function Tables({ rooms }: { rooms: RoomSummary[] }) {
               <button type="button" class="tepsi" onClick={() => { sound.tile(); go(`/masa/${r.code}`); }}>
                 <span class="tas amblem-tasi"><ModeArt mode={r.mode} /></span>
                 <span class="tepsi-yazi">
-                  <b>{MODES[r.mode].name}</b>
+                  <b>{modeName(r.mode)}</b>
                   <span>{genitive(r.hostName)} masası, {STATUS[r.status]}</span>
                   <span class="oturanlar">{r.seated.length ? andList(r.seated) : 'Henüz oturan yok'}</span>
                 </span>

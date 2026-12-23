@@ -62,7 +62,8 @@ export function MyTurn({ v }: { v: GameView }) {
       const lately = missed(now, seat);
       end = callTurn({
         title: text, left, total: turnTotal(now),
-        body: lately.length ? moveText(now, lately.at(-1)!, seat) : 'Masada seni bekliyorlar.',
+        // What I lost says more than who moved last.
+        body: lately.length ? moveText(now, lately.findLast((m) => m.took?.owner === seat) ?? lately.at(-1)!, seat) : 'Masada seni bekliyorlar.',
         acted: () => (view.peek()?.plans.length ?? 0) > 0 || (view.peek()?.movesLeft ?? moves) < moves,
       });
       // Nobody looks at a hidden page or an empty table: the picture waits until the player is back and the pieces stand.

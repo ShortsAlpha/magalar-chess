@@ -9,7 +9,7 @@ import { Drink } from '../Drink';
 import { drinkOf } from '../drinks';
 import { andList, teaLine } from '../ek';
 import { Fortunes } from '../Fortunes';
-import { fateOf } from './fate';
+import { decidedBy, fateOf } from './fate';
 import { Hesap } from './Hesap';
 
 const STEPS = [2, 1, 3];
@@ -34,7 +34,7 @@ export function Result({ v, result }: { v: GameView; result: GameResult }) {
   const title = coop ? (coop.won ? 'Çaydanlık kurtuldu!' : 'Çaydanlık kırıldı!')
     : won ? (teams ? 'Takımın kazandı!' : 'Kazandın!') : teams ? `${(v.seats[result.winners[0] ?? 0]?.team ?? 0) + 1}. takım kazandı!` : result.winners.length > 1 ? `${andList(result.winners.map(name))} kazandı!` : `${name(result.winners[0] ?? 0)} kazandı!`;
   const sub = coop ? (coop.won ? 'Bütün dalgaları birlikte atlattınız.' : `${coop.wave}. dalgaya kadar dayandınız.`)
-    : result.reason === 'points' ? 'Oyun puanla bitti.' : teams ? 'Ayakta kalan son takım.' : 'Ayakta kalan son şah.';
+    : decidedBy(result, v.seats, teams);
   const line = coop ? (coop.won ? 'Bu el çaylar kahveden!' : 'Çaylar hepinizden!') : teaLine(tea.map(name));
   // A won coop round has nobody to pay: the house pours one for everyone.
   const glasses = coop ? v.seats.map((s) => s.seat) : tea;

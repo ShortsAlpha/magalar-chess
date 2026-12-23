@@ -11,7 +11,7 @@ import type { Selection } from '../../scene/types';
 import { PIECE_NAMES } from '../art';
 import { onTableHover, showSelection, tableState } from '../table';
 import { helpers, myCheck } from './check';
-import { lastOnes } from './blast';
+import { leftAlone } from './blast';
 import { dicePrompt, rolling } from './dice';
 
 /** What this player can do right now. */
@@ -88,8 +88,8 @@ export const blast = computed(() => {
   const cells = legal(v, piece);
   for (const cell of [under.value, aimed.value]) {
     const what = cell !== null && cells.includes(cell) ? blastOf(v, piece.id, cell) : null;
-    // `last`: it leaves my king alone, which puts me out. That is asked twice, with a mouse as well.
-    if (what) return { ...what, last: lastOnes(v, what, piece.owner), armed: cell === aimed.value };
+    // `alone`: whom of us it leaves with a bare king, which puts them out. That is asked twice, with a mouse as well.
+    if (what) return { ...what, alone: leftAlone(v, what, piece.owner), armed: cell === aimed.value };
   }
   return null;
 });
@@ -122,7 +122,8 @@ const selection = computed<Selection>(() => {
   if (MODES[v.config.mode].tempo === 'realtime') void tick.value;       // cooldowns end between two messages
   const cells = legal(v, piece);
   const captures = cells.filter((c) => pieceAt(v, c));
-  const castles = piece.type === 'K' ? castlings(v, piece.id, serverNow()).map((x) => ({ to: x.to, rook: x.rookFrom })) : [];
+  // The dice of Zar may leave the king at home.
+  const castles = piece.type === 'K' ? castlings(v, piece.id, serverNow()).filter((x) => cells.includes(x.to)).map((x) => ({ to: x.to, rook: x.rookFrom })) : [];
   return { piece: piece.cell, moves: cells.filter((c) => !captures.includes(c)), captures, picks: [], plans: arrows, castles, blast: blast.value };
 });
 const playable = (v: GameView) => v.pieces.filter((p) => p.owner === mySeat.value && p.cell !== null && legal(v, p).length).map((p) => p.cell!);
@@ -206,7 +207,7 @@ export function tap(cell: CellId | null): void {
   if (piece && legal(v, piece).includes(cell)) {
     // Nobody blows something up without having seen what goes with it.
     const what = blastOf(v, piece.id, cell);
-    const last = !!what && lastOnes(v, what, piece.owner);
+    const last = !!what && leftAlone(v, what, piece.owner).length > 0;
     if (last && aimed.value === cell && performance.now() - aimedAt < THINK_MS) return;
     if (what && aimed.value !== cell && (last || under.value !== cell)) {
       aimed.value = cell;
@@ -219,7 +220,7 @@ export function tap(cell: CellId | null): void {
   }
   // The king put on his own rook castles, too.
   const castling = piece?.type === 'K' ? castlingAt(v, piece.id, cell, serverNow()) : null;
-  if (piece && castling) return move(v, piece, castling.to, now);
+  if (piece && castling && legal(v, piece).includes(castling.to)) return move(v, piece, castling.to, now);
   if (there && there.owner === mySeat.value) {
     if (there.id === selected.value) { selected.value = null; return; }
     selected.value = there.id;

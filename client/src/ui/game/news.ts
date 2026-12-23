@@ -13,6 +13,8 @@ let count = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Who attacked which king last. A mate says why, and by then the check itself is gone from the view. */
 let threats = new Map<Seat, number[]>();
+/** Two moves were still open: whose, and the last move known then. */
+let owed: { seat: Seat; n: number } | null = null;
 
 function post(text: string, how: { loud?: boolean; mate?: boolean; why?: string } = {}): void {
   // My own mate stays until it can be read.
@@ -33,6 +35,7 @@ export function clearNews(): void {
 /** Call with every view, also those that come without events. */
 export function remember(v: GameView): void {
   threats = new Map(v.checks.map((c) => [c.seat, c.by]));
+  owed = MODES[v.config.mode].tempo === 'turn' && v.turn !== null && v.movesLeft === 2 ? { seat: v.turn, n: v.recent.at(-1)?.n ?? 0 } : null;
 }
 
 export function report(events: GameEvent[], v: GameView): void {
@@ -48,6 +51,9 @@ export function report(events: GameEvent[], v: GameView): void {
     && v.pieces.some((p) => p.id === piece && p.owner === me) && !askedFor(piece, to);
   const rescue = 'Süren bitti, şahını senin yerine kurtardık';
   let mine: { text: string; why: string } | null = null;
+  // The turn went on after one of two moves, and not because time ran out.
+  if (owed && events.some((e) => e.e === 'turn') && !events.some((e) => e.e === 'pass' && e.seat === owed!.seat)
+    && v.recent.filter((m) => m.n > owed!.n && m.seat === owed!.seat).length === 1) offer(owed.seat === me ? 5 : 3, 'İkinci hamle yoktu');
 
   for (const e of events) {
     switch (e.e) {

@@ -195,6 +195,8 @@ export const roomLink = new Link<ServerMsg | SocialServerMsg, ClientMsg | Social
         if (entering) { entering = false; for (const cb of arrivals) cb(); }
         break;
       case 'game': {
+        // A mode from after this page was opened: nothing here could show it, and the screen says so from the room (ui/App.tsx).
+        if (!Object.hasOwn(MODES, msg.view.config.mode)) { view.value = null; return; }
         if (!msg.full && msg.seq <= lastSeq) return;
         lastSeq = msg.seq;
         hint(msg.now);
