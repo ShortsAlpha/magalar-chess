@@ -92,8 +92,8 @@ export const MODES: Record<ModeId, ModeInfo> = {
     id: 'barut', name: 'Barut', tagline: 'Her yemede patlama olur, yanındakiler de gider.',
     how: [
       'Taş yiyen de yenen de patlar, çevresindeki taşları da götürür.',
-      'Yandaki piyonlara ve şahlara bir şey olmaz.',
-      'Şah yerse patlamaz. Patlama kendi şahını açıkta bırakamaz.',
+      'Yandaki piyonlara ve şahlara bir şey olmaz. Şah yerse patlamaz.',
+      'Şahın tek başına kalırsa oyundan çıkarsın.',
     ],
     tempo: 'turn', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },

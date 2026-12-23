@@ -264,6 +264,15 @@ export function mate(c: Ctx, seat: Seat): void {
 export function settle(c: Ctx): boolean {
   const { s, fallen } = c;
   if (isOver(s)) return true;
+  // Barut: armies grind each other down there, so a king that is left alone is out.
+  const alone = s.config.mode === 'barut'
+    ? s.seats.filter((x) => x.alive && !fallen.some((f) => f.seat === x.seat) && !s.pieces.some((p) => p.owner === x.seat && p.type !== 'K')).map((x) => x.seat)
+    : [];
+  if (alone.length) {
+    const last = c.ev.findLast((x) => x.e === 'capture' || x.e === 'collapse');
+    const by = last?.e === 'capture' ? last.seat : null;
+    fallen.push(...alone.map((seat) => ({ seat, by: by === seat ? null : by })));
+  }
   if (fallen.length) {
     const order = ++s.hidden.eliminations;
     const out = new Set<number>();
@@ -277,7 +286,7 @@ export function settle(c: Ctx): boolean {
       s.hidden.hands[seat] = [];
       if (s.racks?.[seat]) s.racks[seat] = [];
       s.hidden.planned[seat] = [];
-      c.ev.push({ e: 'eliminate', seat, by });
+      c.ev.push({ e: 'eliminate', seat, by, ...(alone.includes(seat) ? { why: 'alone' as const } : {}) });
     }
     fallen.length = 0;
     const stones = s.pieces.filter((p) => out.has(p.owner));

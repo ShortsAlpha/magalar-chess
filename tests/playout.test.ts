@@ -53,9 +53,11 @@ function check(s: GameState, events: GameEvent[], known: Set<number>, kings: Kin
   // A king goes by mate or with its cell, never by capture.
   const mated = new Set(events.flatMap((x) => (x.e === 'mate' ? [x.king] : [])));
   const fallen = new Set(events.flatMap((x) => (x.e === 'collapse' ? x.pieces : [])));
+  const alone = new Set(events.flatMap((x) => (x.e === 'eliminate' && x.why === 'alone' ? [x.seat] : [])));
+  if (s.config.mode === 'barut' && s.seats.some((x) => x.alive && !s.pieces.some((p) => p.owner === x.seat && p.type !== 'K'))) fail('a king alone plays on');
   const now = kingsOf(s);
   for (const [id, seat] of kings) {
-    if (!now.has(id) && !mated.has(id) && !fallen.has(id)) fail(`the king of seat ${seat} vanished`);
+    if (!now.has(id) && !mated.has(id) && !fallen.has(id) && !alone.has(seat)) fail(`the king of seat ${seat} vanished`);
     if (events.some((x) => (x.e === 'capture' && x.piece === id) || ((x.e === 'clash' || x.e === 'explode') && x.pieces.includes(id)))) fail('a king was taken');
   }
   for (const id of now.keys()) kings.set(id, now.get(id)!);

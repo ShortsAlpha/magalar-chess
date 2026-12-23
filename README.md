@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/hero.webp" width="100%" alt="A six-player hexagonal chess board on a green felt table; the outer ring cracks and falls into the dark" />
+  <img src="docs/media/hero.webp" width="100%" alt="Six players around a hexagonal chess board on green felt, each with a portrait and a drink; pieces are captured, somebody throws a slipper, then the outer ring cracks and falls into the dark" />
 </p>
 
 <h1 align="center">Magalar Chess</h1>
@@ -48,12 +48,16 @@ There is chat at every table, and many ways to be a nuisance: order someone an a
 </p>
 
 <p align="center">
+  <img src="docs/media/cast.webp" width="100%" alt="The seventeen regulars who play as bots, in three rows like a group photograph, among them a fisherman, a judge, a barber, a taxi driver, a waitress and a cat" />
+</p>
+
+<p align="center">
   <img src="docs/media/login.webp" width="49%" alt="Login screen: player names on okey tiles standing on a wooden rack" />
-  <img src="docs/media/lobby.webp" width="49%" alt="Lobby with open tables, seven mode tiles and the tea debt notebook" />
+  <img src="docs/media/lobby.webp" width="49%" alt="Lobby with the friends and their characters, open tables, the mode tiles and the tea debt notebook" />
 </p>
 <p align="center">
   <img src="docs/media/teapot.webp" width="49%" alt="Co-op mode: six armies around a brass teapot, enemies closing in from the rim" />
-  <img src="docs/media/result.webp" width="49%" alt="Result screen with a podium and a tray of tea for the loser" />
+  <img src="docs/media/result.webp" width="49%" alt="Result screen: a podium with portraits, the beaten regulars looking unhappy, and a tea for the loser" />
 </p>
 
 ## Klasik: ordinary chess

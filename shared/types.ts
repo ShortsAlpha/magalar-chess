@@ -156,7 +156,8 @@ export type GameEvent =
   | { e: 'check'; seat: Seat; by: number[]; until: number | null }        // a new attacker, or `until` has moved
   // the king topples in place; `eliminate` follows, in Taht `spawn` (the king is back home) instead
   | { e: 'mate'; seat: Seat; king: number; by: Seat | null }
-  | { e: 'eliminate'; seat: Seat; by: Seat | null }
+  // `why`: in Barut a king that is left alone is out; `by` took or blew up the last of its pieces
+  | { e: 'eliminate'; seat: Seat; by: Seat | null; why?: 'alone' }
   | { e: 'petrify'; pieces: number[] }
   // "Tahta çatlamaya başlıyor": once a game, a round (realtime: 15 s) before the first crack at `at`
   | { e: 'breaking'; at: number }

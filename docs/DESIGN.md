@@ -127,7 +127,7 @@ So every seat on a board is equivalent by rotation, and nobody sits next to an e
 | `taht` | Taht | realtime | full | 2-6 | Ortayı tut, puanı topla. Yenen taş geri gelir. |
 | `caydanlik` | Çaydanlık | coop | guard | 1-6 | Hep birlikte çaydanlığı dalgalara karşı koruyun. |
 
-The board follows from the number of players (section 3). Meydan needs at least 3.
+The board follows from the number of players (section 3). Meydan needs at least 3. Zar, Esir and Barut are in section 13.
 
 **Turn tempo.** Clockwise. `turnMs` 20 / 30 / 60 s, default 30. Timeout = pass, unless in check (see Check and mate). A seat with no legal move passes automatically. A round = every living seat had a turn.
 
@@ -170,7 +170,7 @@ export type Seat = number;                       // 0..5, also the colour index
 export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
 export type PieceType = 'K' | 'Q' | 'R' | 'B' | 'N' | 'P';
 export type BoardKind = 'square' | 'tri' | 'cross' | 'penta' | 'hex';
-export type ModeId = 'meydan' | 'simsek' | 'cokus' | 'istaka' | 'gizli' | 'taht' | 'caydanlik';
+export type ModeId = 'meydan' | 'simsek' | 'cokus' | 'istaka' | 'gizli' | 'taht' | 'caydanlik' | 'zar' | 'esir' | 'barut';
 export type Tempo = 'turn' | 'realtime' | 'secret' | 'coop';
 export type TeamMode = 'ffa' | '2v2' | '3v3' | '2v2v2';
 export type TileId = 'buz' | 'bomba' | 'isinlan' | 'kalkan' | 'cift' | 'takas' | 'ajan' | 'terfi' | 'cukur' | 'asir';
@@ -225,6 +225,8 @@ export interface GameView {
   movedThisTurn: number[];                             // Çift Hamle: may not move again
   hand: HandTile[];                                    // own tiles only
   plans: Plan[];                                       // own plans only
+  dice?: [PieceType, PieceType] | null;                // Zar: rolled by the seat to move; null in check and in the other modes
+  racks?: { type: PieceType; from: Seat }[][];         // Esir: the prisoners of every seat; [] in the other modes
   recent: RecentMove[];                                // the last 12 moves of the players: { n, seat, piece, type, from, to, took, round, castle? }
   rim: { state: 'late' | 'set' | 'breaking'; at: number | null } | null;  // when the board begins to break up; null in Taht and Çaydanlık
   wave: number; waves: number; potHp: number; potMaxHp: number;
@@ -242,6 +244,7 @@ export type Action =
   | { type: 'move'; piece: number; to: CellId }        // in secret tempo: adds or replaces a plan
   | { type: 'unplan'; piece: number }
   | { type: 'tile'; uid: number; picks: CellId[] }
+  | { type: 'drop'; piece: PieceType; to: CellId }     // Esir
   | { type: 'ready' }                                  // secret and coop
   | { type: 'resign' };
 
@@ -261,7 +264,10 @@ export type GameEvent =
   | { e: 'promote'; piece: number; to: PieceType }
   | { e: 'check'; seat: Seat; by: number[]; until: number | null }   // until: realtime only, server ms
   | { e: 'mate'; seat: Seat; king: number; by: Seat | null }        // the king topples in place; `eliminate` follows (Taht: `spawn` instead)
-  | { e: 'eliminate'; seat: Seat; by: Seat | null }
+  | { e: 'eliminate'; seat: Seat; by: Seat | null; why?: 'alone' }   // alone: Barut, only the king was left
+  | { e: 'dice'; seat: Seat; faces: [PieceType, PieceType] }        // Zar, right after `turn`
+  | { e: 'prisoner'; seat: Seat; type: PieceType; from: Seat }      // Esir, after `capture`: goes to the rack of `seat`
+  | { e: 'drop'; seat: Seat; piece: number; type: PieceType; cell: CellId }   // Esir
   | { e: 'petrify'; pieces: number[] }
   | { e: 'breaking'; at: number }                      // a round (15 s) before the first crack
   | { e: 'crack'; cells: CellId[] }
@@ -275,7 +281,7 @@ export type GameEvent =
   | { e: 'swap'; a: number; b: number }
   | { e: 'convert'; piece: number; to: Seat }
   | { e: 'bomb'; bomb: Bomb }
-  | { e: 'explode'; cell: CellId; cells: CellId[]; pieces: number[] }
+  | { e: 'explode'; cell: CellId; cells: CellId[]; pieces: number[] }   // a bomb, or in Barut a capture: the captured piece has its own `capture`
   | { e: 'spawn'; pieces: number[] }                   // horde, respawns, returned pieces
   | { e: 'wave'; n: number }
   | { e: 'pot'; hp: number; by: number }
@@ -309,7 +315,11 @@ boardOutline(board: Board): { x: number; z: number }[];                       //
 boardFor(mode: ModeId, seatCount: number): BoardShape;
 boardOf(shape: BoardShape): Board;
 seatSides(kind: BoardKind, seatCount: number): number[];                      // dirAngle(kind, side) is where a seat sits, also before the game
-whyNot(v, pieceId, to, now): 'pinned' | 'inCheck' | 'kingAttacked' | null;    // texts in MOVE_PROBLEMS
+whyNot(v, pieceId, to, now): 'pinned' | 'inCheck' | 'kingAttacked' | 'dice' | null;    // texts in MOVE_PROBLEMS
+dropCells(v, seat, type): CellId[];  heldTypes(v, seat): PieceType[];         // Esir: where a prisoner may go now; the types on a rack
+ownHalf(board, seatCount, seat): CellId[];                                    // Esir: the cells nearer to that side than to any other
+blastOf(v, pieceId, to): { cells: CellId[]; pieces: number[] } | null;        // Barut: what this capture would blow up
+UNFINISHED: ModeId[];                                                         // modes the lobby hides and the server refuses
 humansOut(v): boolean;                                                        // only bots are still in it, see 'finish'
 finishNow(s, now): GameEvent[];
 MODES: Record<ModeId, ModeInfo>;                                              // name, tagline, how-to lines, tempo, seats, teams
@@ -520,7 +530,21 @@ The owner asked for a few more. All three are turn modes with full armies, 2 to 
 
 **Esir.** A captured piece goes to the captor's rack and becomes theirs (a promoted queen comes back as a pawn, stone is not taken prisoner, at most eight on a rack). Instead of moving, a player may put one of them on an empty cell of their own half: the cells that are nearer to their own side than to any other side, ties excluded, marked when a rack piece is picked. A pawn not on the back row. A piece may be placed to block a check; it may not give check at the moment it lands. Racks are open to everybody. Who mates someone also gets that rack. **In teams the prisoner goes to the partner** clockwise next, so partners feed each other. View `racks`, action `drop { type, to }`, event `drop { seat, piece, cell }`.
 
-**Barut.** A capture blows up the captor, the captured piece and every piece on the neighbouring cells, everyone's, one's own as well, except pawns (unless captured or capturing) and kings. When a king captures, nothing explodes. A move is legal only if the own king is not in check after the smoke has cleared, and mate is judged with explosions in mind. Points for every enemy piece that goes. Uses the existing `explode` event.
+**Barut.** A capture blows up the captor, the captured piece and every piece on the neighbouring cells, everyone's, one's own as well, except pawns (unless captured or capturing) and kings. When a king captures, nothing explodes. A move is legal only if the own king is not in check after the smoke has cleared, and mate is judged with explosions in mind. Points for every enemy piece that goes. Uses the existing `explode` event, whose `pieces` are the captor and its neighbours; the captured piece has its own `capture`.
+
+**A king left alone is out** (`eliminate` with `why: 'alone'`), whoever took, blew up or dropped the last of its pieces; if several are left alone at once they go together and points decide between them. This was not in the first draft. Without it Barut trades one for one until only kings are left. Share of games with five seats decided on points, and of those that ended with nothing but kings, 120 bot games each: as drafted 51 % and 30 %; blast across edges only 52 / 23; rooks that stand it 43 / 15; pawns that capture without exploding 49 / 26; a captor that survives when it took something dearer 52 / 29, or always 48 / 28 (and duels of 7 minutes). Sparing one's own pieces changed nothing, and a longer end game only turned one kind of draw into the other. With the rule for lone kings it is 11 % and 0, the explosions stay as they were, and it is said in one line.
+
+**How they play** (bots, one or two seats at the pace of people; median minutes, in brackets the 90th percentile; 160 games each):
+
+| Seats | 2 | 3 | 4 | 5 | 6 | decided on points |
+|---|---|---|---|---|---|---|
+| Zar | 12 (17) | 16 (23) | 25 (30) | 24 (28) | 25 (31) | 11-25 % |
+| Esir | 13 (17) | 11 (15) | 15 (22) | 18 (21) | 20 (23) | 2-18 % |
+| Barut | 11 (13) | 15 (18) | 21 (24) | 22 (24) | 22 (27) | 1-11 % |
+
+They use the turn-mode numbers of sudden death. No seat has an advantage (500 games each, differences within chance). In Esir 20 to 27 prisoners come down per game, so the racks do not make games endless; no rule had to change there or in Zar, where a fifth of all rolls are doubles.
+
+**Release:** a mode on the list `UNFINISHED` (`shared/modes.ts`) is hidden in the lobby and refused by the server. Only the test server opens it, with `UNFINISHED_MODES='open'`.
 
 **UI:** ten mode tiles in two rows of five. Zar: two brass-edged ivory dice with piece symbols on the felt, the playable pieces lift, the dice stay visible in the bar. Esir: the rack of the Istaka mode holds the prisoners in the captor's colour with a count; small racks beside the name tiles of the others. Barut: before a capture is confirmed, the cells of the blast are marked when the target is hovered or tapped the first time on touch, with the pieces that would go.
 

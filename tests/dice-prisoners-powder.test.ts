@@ -135,15 +135,30 @@ describe('esir', () => {
 
 describe('barut', () => {
   it('takes the captor and everything around except pawns and kings, and pays for the enemies', () => {
-    const s = game('barut', 2, [[0, 'K', 0, 6], [0, 'R', 3, 0], [0, 'B', 2, -3], [1, 'K', 4, -4], [1, 'N', 3, -3], [1, 'Q', 3, -2 - 2], [1, 'P', 4, -3], [1, 'R', -5, 0]]);
+    const s = game('barut', 2, [[0, 'K', 0, 6], [0, 'R', 3, 0], [0, 'B', 2, -3], [1, 'K', 4, -4], [1, 'N', 3, -3], [1, 'Q', 3, -4], [1, 'P', 4, -3], [1, 'R', -5, 0], [0, 'P', -2, 5]]);
     const told = blastOf(s, 2, at(s, 3, -3))!;
     expect(told.pieces.sort()).toEqual([2, 3, 5, 6]);
     expect(told.cells).toHaveLength(7);
     const events = move(s, 0, 2, 3, -3);
     const blast = events.find((x) => x.e === 'explode')!;
     expect([...blast.pieces].sort()).toEqual([2, 3, 6]);
-    expect(s.pieces.map((p) => p.id)).toEqual([1, 4, 7, 8]);
+    expect(s.pieces.map((p) => p.id)).toEqual([1, 4, 7, 8, 9]);
     expect(s.seats[0]!.score).toBe(3 + 9);
+  });
+
+  it('puts a king that is left alone out, by whoever took its last piece', () => {
+    const s = game('barut', 3, [[0, 'K', 0, 6], [0, 'R', 3, 0], [0, 'P', -2, 5], [1, 'K', 0, -6], [1, 'N', 3, -3], [2, 'K', -6, 0], [2, 'R', -5, -1]]);
+    const events = move(s, 0, 2, 3, -3);
+    expect(events).toContainEqual({ e: 'eliminate', seat: 1, by: 0, why: 'alone' });
+    expect(s.seats.map((x) => x.alive)).toEqual([true, false, true]);
+    expect(s.phase).not.toBe('over');
+  });
+
+  it('ends on points when the last pieces go up together', () => {
+    const s = game('barut', 2, [[0, 'K', 0, 6], [0, 'R', 3, 0], [1, 'K', 0, -6], [1, 'N', 3, -3]]);
+    move(s, 0, 2, 3, -3);
+    expect(s.phase).toBe('over');
+    expect(s.result!.winners).toEqual([0]);
   });
 
   it('does not explode when a king captures', () => {

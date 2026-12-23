@@ -14,6 +14,7 @@ afterAll(() => server.dispose());
 
 async function table(mode: ModeId): Promise<[Player, Player]> {
   const l = lobby(cookies.p1!);
+  await l.until((m) => m.t === 'lobby');
   l.send({ t: 'create', mode });
   const { code } = await l.until((m): m is Extract<LobbyServerMsg, { t: 'created' }> => m.t === 'created');
   l.close();
@@ -48,7 +49,9 @@ it.each<[ModeId, GameEvent['e'][]]>([
   ['zar', ['dice']], ['esir', ['prisoner', 'drop']], ['barut', ['explode']],
 ])('plays %s to the end over the wire', async (mode, wanted) => {
   const [a, b] = await table(mode);
-  await Promise.all([play(a), play(b)]);
+  // As the site does: whoever is silent for a minute and a half is hung up on, also when only watching the rest.
+  const pings = setInterval(() => [a, b].forEach((p) => p.send({ t: 'ping', c: 1 })), 20_000);
+  await Promise.all([play(a), play(b)]).finally(() => clearInterval(pings));
   await b.when(() => b.room!.status === 'over');
   expect(a.view!.result).toEqual(b.view!.result);
   // Whatever the client held for legal, the server did too.

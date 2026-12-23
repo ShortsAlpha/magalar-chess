@@ -121,10 +121,14 @@ function prize(m: Mind, p: Piece): number {
 /** What we expect to lose by having `p` stand on `cell` until our next move. */
 function risk(m: Mind, p: Piece, cell: CellId, supporters: number): number {
   const threat = m.threat[cell]!;
-  const value = valueOf(m, p);
+  const barut = m.s.config.mode === 'barut';
+  // The last piece beside the king is worth the whole game there.
+  const value = barut && m.own.length === 2 && p.type !== 'K' ? 15 : valueOf(m, p);
+  // Whoever takes it goes up with it, guarded or not; only a king does not.
+  const paid = supporters > 0 || (barut && threat < VALUE.K);
   let loss = 0;
   // The rules keep the king out of danger, only the board can still fall away under it.
-  if (threat < Infinity && p.type !== 'K') loss = (supporters > 0 ? Math.max(0, value - threat * 0.8) * 0.7 : value * 0.8) * m.style.caution;
+  if (threat < Infinity && p.type !== 'K') loss = (paid ? Math.max(0, value - threat * 0.8) * 0.7 : value * 0.8) * m.style.caution;
   if (m.cracked.has(cell)) loss = Math.max(loss, value * m.urgency);
   return loss;
 }
@@ -191,8 +195,16 @@ function rankMoves(m: Mind): Scored[] {
       const smoke = target && p !== king && s.config.mode === 'barut' ? blownUp(t, to).filter((x) => x !== p) : null;
       const blast = smoke ? smoke.reduce((sum, x) => sum + (x.owner === -1 ? 0.1 : sameSide(s, x.owner, seat) ? -valueOf(m, x) : prize(m, x)), -valueOf(m, p)) : 0;
       const gain = target ? prize(m, target) * (tempo === 'secret' ? 0.7 : 1) + blast : 0;
+      let last = 0;
+      if (target && s.config.mode === 'barut') {
+        const gone = [target, ...(smoke ? [...smoke, p] : [])];
+        for (const o of new Set(gone.map((x) => x.owner))) {
+          if (o < 0 || s.pieces.some((x) => x.owner === o && x.type !== 'K' && !gone.includes(x))) continue;
+          last += sameSide(s, o, seat) ? -MATE : 12;
+        }
+      }
       const bounced = target !== undefined && (target.shield || target.hp > 1);
-      let score = bounced ? gain * 0.5 : gain;
+      let score = (bounced ? gain * 0.5 : gain) + last;
       if (smoke) score += risk(m, p, from, m.support[from]!) * 0.5;
       else {
         score += (risk(m, p, from, m.support[from]!) - risk(m, p, to, m.support[to]! - (reach.has(to) ? 1 : 0))) * 0.9;
