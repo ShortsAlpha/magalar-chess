@@ -470,6 +470,7 @@ export class Room extends DurableObject<Env> {
     // Any sign of life takes the seat back from the bot.
     const back = setAuto(game, seat, false);
     const readyBefore = game.seats.map((s) => s.ready).join();
+    this.stir();
     const done = applyAction(game, seat, action, now);
     if (!done.ok) {
       this.say(ws, { t: 'reject', id: msgId, error: done.error });
@@ -573,6 +574,11 @@ export class Room extends DurableObject<Env> {
     this.schedule(now);
   }
 
+  /** Fresh randomness for the engine's small generator, which could be worked out from a few open dice. */
+  private stir(): void {
+    this.game!.hidden.rng ^= crypto.getRandomValues(new Int32Array(1))[0]!;
+  }
+
   /** Runs the engine and the bots up to `now`, one published batch per step. */
   private advance(now: number): void {
     // Bounded, so that a clock that jumped cannot keep one call busy for long; the rest follows at once.
@@ -582,6 +588,7 @@ export class Room extends DurableObject<Env> {
       const { botPace } = this.room!.config;
       const botAt = this.bots.next(game, now, botPace);
       if (wake !== null && wake <= now && (botAt === null || wake <= botAt)) {
+        this.stir();
         const events = tick(game, now);
         // An empty hill is worth nothing, not even a message.
         if (events.length) this.publish(events, now);
@@ -589,6 +596,7 @@ export class Room extends DurableObject<Env> {
         const { seat, action } = this.bots.take(game, now, botPace)!;
         if (!action) continue;
         const readyBefore = game.seats.map((s) => s.ready).join();
+        this.stir();
         const done = applyAction(game, seat, action, now);
         if (!done.ok) continue;
         const quiet = !done.events.length && game.seats.map((s) => s.ready).join() === readyBefore;

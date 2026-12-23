@@ -243,6 +243,13 @@ export function dropsOn(t: Terrain, v: GameView, seat: Seat, type: PieceType): C
     if (t.shut[cell] || t.at[cell] || (answers && !answers.includes(cell))) return false;
     if (type === 'P' && onBackRow(t.board, count, seat, cell)) return false;
     man.cell = cell;
+    if (answers) {
+      // On the triangle a straight and a slanted line may join the same two cells: being on one of them is not enough.
+      t.at[cell] = man;
+      const safe = attackersOn(t, v, king.cell!, seat).length === 0;
+      t.at[cell] = undefined;
+      if (!safe) return false;
+    }
     const hits = strikes(t, man);
     return !kings.some((k) => hits.includes(k));
   });

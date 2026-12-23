@@ -1,7 +1,8 @@
 import { reviveGame, saveGame } from '../worker/saved';
+import { bishopLines, rookLines } from '../shared/board';
 import { describe, expect, it } from 'vitest';
 import {
-  applyAction, blastOf, botAction, boardOf, cellAt, createGame, dropCells, legalMoves, outerRing, ownHalf, teamOf, tick, whyNot,
+  applyAction, attackersOf, blastOf, botAction, boardOf, cellAt, createGame, dropCells, legalMoves, outerRing, ownHalf, teamOf, tick, whyNot,
   type Action, type GameEvent, type GameState, type ModeId, type Owner, type PieceType, type TeamMode,
 } from '@shared';
 
@@ -118,6 +119,35 @@ describe('esir', () => {
     expect(dropCells(s, 0, 'N').sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5].map((r) => at(s, 0, r)).sort((a, b) => a - b));
   });
 
+  it('blocks on the right line where a straight and a slanted one join the same cells, as on the triangle', () => {
+    const s = createGame({ mode: 'esir', teams: 'ffa', turnMs: 20_000, seed: 5, seats: [0, 1, 2].map((seat) => ({ seat, name: 'S', playerId: `p${seat}`, bot: false, team: seat })) }, T0);
+    expect(s.board.kind).toBe('tri');
+    const { forward } = s.pieces.find((p) => p.owner === 0)!;
+    const put = (id: number, type: PieceType, owner: number, cell: number) => ({
+      id, type, owner, cell, home: cell, moved: true, forward, hp: 1, shield: false, frozen: 0, readyAt: 0, flight: null, respawnAt: null,
+    });
+    s.racks![0] = [{ type: 'N', from: 1 }];
+    let doubled = 0;
+    let offers = 0;
+    for (const king of ownHalf(s.board, 3, 0)) {
+      const slanted = new Set(bishopLines(s.board, king).flat());
+      for (const from of new Set(rookLines(s.board, king).flat())) {
+        if (!slanted.has(from)) continue;
+        doubled++;
+        for (const type of ['R', 'B', 'Q'] as const) {
+          s.pieces = [put(1, 'K', 0, king), put(2, type, 1, from)];
+          for (const cell of dropCells(s, 0, 'N')) {
+            offers++;
+            const after = { ...s, pieces: [...s.pieces, put(3, 'N', 0, cell)] };
+            expect(attackersOf(after, king, 0)).toEqual([]);
+          }
+        }
+      }
+    }
+    expect(doubled).toBeGreaterThan(0);
+    expect(offers).toBeGreaterThan(0);
+  });
+
   it('gives the prisoner to the next partner, and a promoted queen comes as a pawn', () => {
     const s = game('esir', 4, [[0, 'K', 0, 6], [0, 'R', 3, 0], [1, 'K', -6, 0], [1, 'Q', 3, -3], [2, 'K', 0, -6], [3, 'K', 6, -6]], '2v2');
     s.hidden.promoted.push(4);
@@ -198,4 +228,52 @@ it('a game saved before these modes existed goes on', () => {
   const back = reviveGame({ ...saved, version: 6 })!;
   expect([back.dice, back.racks]).toEqual([null, []]);
   expect(applyAction(back, 0, botAction(back, 0, T0)!.action, T0).ok).toBe(true);
+});
+
+describe('somebody resigns on the turn of another seat', () => {
+  // The king of seat 2 stands between the rook of seat 1 and the king of seat 0, who is to move.
+  const open: Man[] = [[0, 'K', 0, 6], [0, 'N', 4, -1], [0, 'P', -4, 5], [1, 'K', 5, -6], [1, 'R', 0, -2], [2, 'K', 0, 2], [2, 'P', -5, 3], [3, 'K', -6, 1], [3, 'P', -6, 4]];
+  const closed: Man[] = [...open, [1, 'R', 1, -3], [1, 'R', -1, -3]];
+  const modes: ModeId[] = ['meydan', 'zar', 'barut'];
+  const start = (mode: ModeId, men: Man[]) => {
+    const s = game(mode, 4, men);
+    if (mode === 'zar') Object.assign(s, { dice: ['N', 'N'], movesLeft: 2 });
+    return s;
+  };
+
+  it.each(modes)('%s: the king it uncovers may be saved with any piece, also by the clock', (mode) => {
+    const s = start(mode, open);
+    expect(act(s, 2, { type: 'resign' })).toContainEqual({ e: 'check', seat: 0, by: [5], until: null });
+    expect([s.turn, s.movesLeft, s.dice]).toEqual([0, 1, null]);
+    expect(legalMoves(s, 1, T0).length).toBeGreaterThan(0);
+    tick(s, s.deadline!);
+    expect(s.turn).not.toBe(0);
+    expect(s.checks.some((x) => x.seat === 0)).toBe(false);
+    expect(s.seats[0]!.alive).toBe(true);
+  });
+
+  it.each(modes)('%s: without an escape it is mate, and the next one plays', (mode) => {
+    const s = start(mode, closed);
+    expect(act(s, 2, { type: 'resign' })).toContainEqual({ e: 'mate', seat: 0, king: 1, by: 1 });
+    expect(s.seats.map((x) => x.alive)).toEqual([false, true, false, true]);
+    expect([s.turn, s.phase]).toEqual([1, 'play']);
+  });
+
+  it.each(modes)('%s: a table that was left like this before goes on', (mode) => {
+    for (const men of [open, closed]) {
+      const s = start(mode, men.filter(([owner]) => owner !== 2));
+      s.seats[2]!.alive = false;
+      tick(s, s.deadline!);
+      expect(s.turn).not.toBe(0);
+      expect(s.seats[0]!.alive).toBe(men === open);
+    }
+  });
+
+  it('zar: rolls again when only a pinned type was on the dice', () => {
+    const s = game('zar', 4, [...open.filter(([, type]) => type !== 'N'), [0, 'N', 0, 4]]);
+    Object.assign(s, { dice: ['N', 'N'], movesLeft: 2 });
+    const events = act(s, 2, { type: 'resign' });
+    expect(events.some((x) => x.e === 'dice' && x.seat === 0)).toBe(true);
+    expect([s.turn, s.dice!.some((x) => x !== 'N')]).toEqual([0, true]);
+  });
 });

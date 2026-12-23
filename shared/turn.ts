@@ -117,6 +117,36 @@ export function nextTurn(c: Ctx): void {
   }
 }
 
+/**
+ * Somebody left on the turn of another seat. The king that went may have opened a line to the one of the seat to move,
+ * which then may answer with anything, whatever was rolled or moved before; without an answer it is mate.
+ */
+export function reconsider(c: Ctx): void {
+  const { s } = c;
+  const seat = s.turn!;
+  refreshChecks(c);
+  if (s.checks.some((x) => x.seat === seat)) {
+    if (s.dice) s.movesLeft = 1;
+    s.dice = null;
+    s.movedThisTurn = [];
+    if (canMove(s, seat, c.now) || tileRescue(s, seat)) return;
+    mate(c, seat);
+    if (!settle(c)) nextTurn(c);
+    return;
+  }
+  if (canMove(s, seat, c.now)) return;
+  if (!s.movedThisTurn.length) {
+    // What was rolled may be pinned now.
+    if (s.dice) {
+      s.movesLeft = 1;
+      rollDice(c, seat);
+      if (s.dice) return;
+    }
+    c.ev.push({ e: 'pass', seat, why: 'stuck' });
+  }
+  nextTurn(c);
+}
+
 export function turnTimeout(c: Ctx): void {
   const { s } = c;
   const seat = s.turn!;
@@ -125,7 +155,13 @@ export function turnTimeout(c: Ctx): void {
   if (s.movedThisTurn.length === 0 && !s.tileUsed) countMiss(c, seat);
   // Nobody is left standing in check: the engine plays the escape.
   const missed = s.hidden.missed[seat]!;
-  while (same() && !kingSafe(terrainOf(s), s, seat)) turnAction(c, seat, botAction(s, seat, c.now)!.action);
+  const inCheck = () => same() && !kingSafe(terrainOf(s), s, seat);
+  if (inCheck()) reconsider(c);
+  while (inCheck()) {
+    const idea = botAction(s, seat, c.now);
+    // Cannot be, but a table must never hang on it.
+    if (!idea || turnAction(c, seat, idea.action) !== null) break;
+  }
   s.hidden.missed[seat] = missed;
   if (!same()) return;
   c.ev.push({ e: 'pass', seat, why: 'timeout' });

@@ -8,7 +8,7 @@ import { context, finish, finishCoop, humansOut, isOver, refreshChecks, settle, 
 import { planTimeout, revealIfReady, secretAction } from './secret';
 import { armyPlacements, boardFor, boardOf, seatSides } from './setup';
 import { COLLAPSE, COOP, HAND, HILL, SECRET, TILE_IDS } from './tuning';
-import { nextTurn, rollDice, turnAction, turnTimeout } from './turn';
+import { nextTurn, reconsider, rollDice, turnAction, turnTimeout } from './turn';
 import type { Action, BoardKind, GameConfig, GameEvent, GameState, GameView, Seat, SeatInfo } from './types';
 
 // Global in browsers, Node and Workers, but not part of the ES lib this folder compiles against.
@@ -114,6 +114,7 @@ function resign(c: Ctx, seat: Seat): null {
   c.fallen.push({ seat, by: null });
   if (settle(c)) return null;
   if (s.turn === seat) nextTurn(c);
+  else if (tempoOf(s) === 'turn') reconsider(c);
   if (s.phase === 'plan') revealIfReady(c);
   if (s.phase === 'players') hordeIfReady(c);
   return null;
