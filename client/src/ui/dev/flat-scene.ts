@@ -45,7 +45,7 @@ export function createScene(_options?: SceneOptions): TableScene {
     const rim = boardOutline(view.board).map(turned);
     const [xs, ys] = [rim.map((p) => p.x), rim.map((p) => p.y)];
     const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    scale = Math.min(area.w / (right - left + 0.6), area.h / (bottom - top + 0.6));
+    scale = Math.max(1, Math.min(area.w / (right - left + 0.6), area.h / (bottom - top + 0.6)));
     cx = insets.left + area.w / 2 - ((left + right) / 2) * scale;
     cy = insets.top + area.h / 2 - ((top + bottom) / 2) * scale;
     const tone = ['#efe2c6', '#7c4a2c', '#be8850'];

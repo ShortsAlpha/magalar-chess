@@ -6,6 +6,7 @@
  *   &misafir (not the host)  &izle (spectator)  &tek (nobody moves but me; with &saat the clock still runs)  &sure=5000 (turn length)
  *   &ileri=5 (bots play up to that round, or wave in Çaydanlık, before you see anything)
  *   &durum=bekle | sah | mat (I am mated after 5 s) | rakip-sah | elendi | botlar (only bots left) | uzakta | dalga | taht | catlak | hazir | tepki
+ *       | dolu (my rack is full: four power tiles, every kind of prisoner, two planned moves; scripts/layout.mjs measures with it)
  *   &kahve=0,2 (these seats drink coffee)  &fal=x (another game id, so other fortunes)
  *   &kadro=tekir,dayi (these bots sit at the table, from the last seat on; in the waiting room at the third)
  *   &yuzsuz (nobody has chosen a character, and I am asked)
@@ -410,6 +411,13 @@ function pose(g: GameState): void {
     }, 5000);
   }
   if (durum === 'taht') seats.forEach((s, i) => { s.score = [31, 12, 44, 27, 8, 19][i]!; });
+  if (durum === 'dolu') {
+    if (g.config.mode === 'istaka') g.hidden.hands[0] = (['cift', 'kalkan', 'isinlan', 'bomba'] as const).map((tile, i) => ({ uid: 900 + i, tile }));
+    if (g.racks?.length) g.racks = seats.map((s) => (['Q', 'R', 'B', 'N', 'P', 'P', 'P'] as const).map((type) => ({ type, from: (s.seat + 1) % seats.length })));
+    if (g.config.mode === 'gizli') {
+      for (const p of g.pieces.filter((x) => x.owner === 0 && x.type === 'P').slice(0, 2)) applyAction(g, 0, { type: 'move', piece: p.id, to: legalMoves(g, p.id, now)[0]! }, now);
+    }
+  }
   if (durum === 'dalga') { g.wave = 4; g.potHp = 3; }
   if (durum === 'catlak') {
     const rim = Math.max(...g.board.cells.map((c) => c.ring));

@@ -14,6 +14,7 @@
     "test": "vitest run",
     "deploy": "npm run build && wrangler deploy",
     "predev": "node -e \"require('fs').mkdirSync('dist/client',{recursive:true})\"",
+    "test:layout": "node scripts/layout.mjs",
     "test:server": "vitest run --config vitest.server.config.ts",
     "pretest:server": "node -e \"require('fs').mkdirSync('dist/client',{recursive:true})\""
   },

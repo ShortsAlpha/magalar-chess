@@ -107,6 +107,7 @@
 @keyframes dus { from { transform: translateY(-16px) rotate(-2deg); opacity: 0; } }
 
 /* ---- bottom: knobs, prompt, my rack ---- */
+/* Up to seven knobs, and none may ever lie on the bar: `npm run test:layout` measures it. */
 .araclar { position: relative; z-index: 6; display: flex; align-items: end; gap: 9px; padding: 0 3px 11px; }
 .araclar > :nth-child(2) { margin-right: auto; }
 /* What I have just opened lies on top, also over the chat. */
@@ -226,6 +227,10 @@
   .sohbetli .haber-yeri { padding-right: 14px; }
   .sohbetli .cay-satiri { max-width: calc(100vw - 620px); }
 }
+/* Above two rows of knobs. */
+@media (min-width: 1200px) and (max-width: 1439px) and (min-height: 541px) {
+  .oyun-sohbet > .sohbet { bottom: 134px; height: max(250px, min(480px, 100% - 336px)); }
+}
 @media (max-width: 385px) {
   .araclar { gap: 4px; }
   .oyuncu { column-gap: 5px; }
@@ -233,6 +238,7 @@
   .oyuncu > .portre { --boy: 26px; }
   .oyuncu-alt { font-size: 0.7rem; }
 }
+@media (max-width: 350px) { .araclar .yuvarlak { width: calc((100vw - 46px) / 7); height: calc((100vw - 46px) / 7); } }
 .sonuc-sohbet { position: fixed; z-index: 13; right: 14px; top: calc(12px + env(safe-area-inset-top)); }
 .hesap { width: min(420px, 100%); padding: 8px 15px 9px; font-size: 0.9rem; }
 .hesap summary { min-height: 30px; display: flex; align-items: baseline; gap: 9px; cursor: pointer; font-family: var(--tabela); font-size: 1rem; color: #8f241b; list-style: none; }
@@ -332,7 +338,10 @@
   .son-hamleler ol, .son-hamleler.acik ol { position: static; display: grid; background: rgb(6 30 23 / 0.8); }
   .haber-yeri { top: 22px; padding-right: 238px; }
   .oyun-alt { grid-area: 2 / 1 / 3 / 3; justify-self: center; width: min(600px, 100%); position: relative; padding-bottom: 16px; }
-  .araclar { position: fixed; right: 20px; bottom: 20px; padding: 0; gap: 12px; }
+  /* Two rows of four in the corner; leaving the table is the outermost, far from anything one taps in a hurry. */
+  .araclar { position: fixed; right: 20px; bottom: 20px; width: 212px; flex-wrap: wrap; justify-content: flex-end; padding: 0; gap: 10px 12px; }
+  .araclar > :nth-child(2) { margin-right: 0; }
+  .araclar > :first-child { order: 1; }
   .yonerge.sahli { min-height: 64px; margin-top: -22px; padding-left: 16px; }
   .yonerge.sahli b { font-size: 1.9rem; }
   .yonerge.sahli p { font-size: 1.02rem; }
@@ -345,6 +354,8 @@
 @media (min-width: 900px) and (max-width: 1087px) and (min-height: 541px) {
   .oyun-alt { justify-self: end; margin-right: 244px; width: min(600px, 100% - 256px); }
 }
+/* Room for all of them beside the centred bar. */
+@media (min-width: 1440px) and (min-height: 541px) { .araclar { width: auto; flex-wrap: nowrap; } }
 @media (orientation: landscape) and (max-height: 540px) {
   .son-hamleler { display: none; }
   .oyun-ust { grid-row: 1 / 3; width: 176px; padding: 8px 0 0 max(8px, env(safe-area-inset-left)); gap: 7px; }
@@ -355,7 +366,10 @@
   .oyuncu { gap: 4px 7px; padding-bottom: 9px; }
   .serit { padding-block: 5px; row-gap: 2px; }
   .oyun-alt { width: min(400px, 60%); padding-bottom: 6px; }
-  .araclar { flex-direction: column; right: max(10px, env(safe-area-inset-right)); bottom: 10px; }
+  /* One column, as tight as the height asks for; leaving is at the top. */
+  .araclar { --dugme: min(44px, (100dvh - 44px) / 7); flex-flow: column nowrap; align-items: center; width: auto; right: max(10px, env(safe-area-inset-right)); bottom: 10px; gap: clamp(4px, (100dvh - 328px) / 6, 12px); }
+  .araclar .yuvarlak { width: var(--dugme); height: var(--dugme); }
+  .araclar > :first-child { order: 0; }
   .yonerge.sahli { min-height: 46px; margin-top: -10px; }
   .sah-sayac { width: 84px; right: 66px; top: 8px; }
   .sah-sayac b { font-size: 2.9rem; }
@@ -364,4 +378,13 @@
   .benim-istakam { min-height: 62px; padding-top: 4px; }
   .bardagim .bardak { width: 34px; }
   .bardagim .saniye { top: 14px; }
+}
+/* Nearly square and tiny: the rack gets whatever is left. */
+@media (orientation: landscape) and (max-height: 540px) and (max-width: 479px) {
+  .oyun-alt { width: calc(100% - 128px); }
+  .benim-istakam { gap: 6px; padding-inline: 6px; }
+  .benim-istakam > .puan { display: none; }
+  .elim, .planlar { gap: 3px; }
+  .plan, .planlar .yuva { width: 36px; }
+  .hazir-dugme { min-width: 0; padding-inline: 0.5em; font-size: 0.9rem; }
 }
