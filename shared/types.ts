@@ -1,3 +1,4 @@
+import type { CastId, FaceId } from './cast';
 import type { ClassicClientMsg, ClassicServerMsg, ClassicSummary, ColorWish, TimeId } from './classic/net';
 import type { Bill, SeatExtras, SocialClientMsg, SocialServerMsg } from './social';
 
@@ -5,7 +6,7 @@ export type Seat = number;                       // 0..5, also the colour index
 export type Owner = Seat | -1 | -2;              // -1 stone, -2 horde
 export type PieceType = 'K' | 'Q' | 'R' | 'B' | 'N' | 'P';
 export type BoardKind = 'square' | 'tri' | 'cross' | 'penta' | 'hex';
-export type ModeId = 'meydan' | 'simsek' | 'cokus' | 'istaka' | 'gizli' | 'taht' | 'caydanlik';
+export type ModeId = 'meydan' | 'simsek' | 'cokus' | 'istaka' | 'gizli' | 'taht' | 'caydanlik' | 'zar' | 'esir' | 'barut';
 export type Tempo = 'turn' | 'realtime' | 'secret' | 'coop';
 export type TeamMode = 'ffa' | '2v2' | '3v3' | '2v2v2';
 export type TileId = 'buz' | 'bomba' | 'isinlan' | 'kalkan' | 'cift' | 'takas' | 'ajan' | 'terfi' | 'cukur' | 'asir';
@@ -29,6 +30,7 @@ export interface SeatInfo {
   score: number; tileCount: number; ready: boolean;
   angle: number;                                       // radians; the seat sits at x = cos, z = sin (seat 0 at +z, then clockwise from above)
   deadline: number | null;                             // server ms; what the tea glass shows
+  cast?: CastId;                                       // who this bot is, see cast.ts; absent for people
 }
 export interface Piece {
   id: number; type: PieceType; owner: Owner;
@@ -43,7 +45,11 @@ export interface Piece {
 /** `by`: the attacking pieces; `until`: realtime only, server ms at which it becomes mate; it can move later. */
 export interface Check { seat: Seat; by: number[]; until: number | null }
 /** Why a move the piece could otherwise make is not legal. See `whyNot` and `MOVE_PROBLEMS`. */
-export type MoveProblem = 'pinned' | 'inCheck' | 'kingAttacked';
+export type MoveProblem = 'pinned' | 'inCheck' | 'kingAttacked' | 'dice';
+/** Esir: a prisoner. `from`: whose it was. */
+export interface Prisoner { type: PieceType; from: Seat }
+/** Barut: what a capture would blow up. `pieces`: ids, the captor and the captured piece among them. */
+export interface Blast { cells: CellId[]; pieces: number[] }
 export interface HandTile { uid: number; tile: TileId }
 export interface Bomb { id: number; cell: CellId; seat: Seat; turnsLeft: number }
 /** `rook`: this is a castling, `piece` is the king and the rook goes along. */
@@ -62,11 +68,12 @@ export interface RecentMove {
   took: { type: PieceType; owner: Owner } | null;
   round: number;
   castle?: true;                                       // `piece` is the king; its rook went along
+  drop?: true;                                         // Esir: put down from the rack; `from` is the same cell as `to`
 }
 
 export interface GameConfig {
   mode: ModeId; board: BoardKind; teams: TeamMode; turnMs: number; seed: number;
-  seats: { seat: Seat; name: string; playerId: string | null; bot: boolean; team: number }[];
+  seats: { seat: Seat; name: string; playerId: string | null; bot: boolean; team: number; cast?: CastId }[];
 }
 /** What a client gets: the state minus other people's secrets. */
 export interface GameView {
@@ -84,6 +91,10 @@ export interface GameView {
   tileUsed: boolean;                                   // Istaka: a tile was played this turn
   movedThisTurn: number[];                             // Çift Hamle: these may not move again
   hand: HandTile[];                                    // own tiles only
+  // Zar: what the seat to move has rolled; it moves a piece of one of these types, two alike give two moves (movesLeft).
+  // null in the other modes, and in check, when dice do not count. Always sent.
+  dice?: [PieceType, PieceType] | null;
+  racks?: Prisoner[][];                                // Esir: the prisoners of every seat, open to all; [] in the other modes. Always sent
   plans: Plan[];                                       // own plans only
   recent: RecentMove[];                                // the last 12 moves of the players, oldest first; without the horde
   wave: number; waves: number; potHp: number; potMaxHp: number;
@@ -104,6 +115,7 @@ export type Action =
   | { type: 'move'; piece: number; to: CellId }        // in secret tempo: adds or replaces a plan
   | { type: 'unplan'; piece: number }
   | { type: 'tile'; uid: number; picks: CellId[] }
+  | { type: 'drop'; piece: PieceType; to: CellId }     // Esir: put a prisoner of this type on the board, see dropCells()
   | { type: 'ready' }                                  // secret and coop
   | { type: 'resign' };
 
@@ -134,6 +146,12 @@ export type GameEvent =
   // a castling is two entries, king and rook, marked `castle`
   | { e: 'reveal'; plans: { seat: Seat; piece: number; from: CellId; to: CellId; castle?: 'king' | 'rook' }[] }
   | { e: 'promote'; piece: number; to: PieceType }
+  // Zar, right after `turn`; not when that seat is in check
+  | { e: 'dice'; seat: Seat; faces: [PieceType, PieceType] }
+  // Esir, after `capture`: the piece goes to the rack of `seat`, in teams the partner of the captor
+  | { e: 'prisoner'; seat: Seat; type: PieceType; from: Seat }
+  // Esir: a new piece `piece` stands on `cell`. After a mate the rack of the loser goes to the winner without events
+  | { e: 'drop'; seat: Seat; piece: number; type: PieceType; cell: CellId }
   // when a king comes under attack, or under attack by one more piece
   | { e: 'check'; seat: Seat; by: number[]; until: number | null }        // a new attacker, or `until` has moved
   // the king topples in place; `eliminate` follows, in Taht `spawn` (the king is back home) instead
@@ -153,6 +171,7 @@ export type GameEvent =
   | { e: 'swap'; a: number; b: number }
   | { e: 'convert'; piece: number; to: Seat }
   | { e: 'bomb'; bomb: Bomb }
+  // a bomb, or in Barut a capture: then `pieces` are the captor and what stood around, the captured one has its own `capture`
   | { e: 'explode'; cell: CellId; cells: CellId[]; pieces: number[] }
   | { e: 'spawn'; pieces: number[] }                   // horde, respawns, returned pieces
   | { e: 'wave'; n: number }
@@ -167,7 +186,8 @@ export type GameEvent =
 
 export type ClientMsg =
   | { t: 'sit'; seat: number } | { t: 'stand' }
-  | { t: 'bot'; seat: number; on: boolean } | { t: 'team'; seat: number; team: number }      // host
+  | { t: 'bot'; seat: number; on: boolean; cast?: CastId }                                   // host; without `cast` somebody who is not there yet; also changes a seated bot
+  | { t: 'team'; seat: number; team: number }      // host
   | { t: 'config'; patch: Partial<Omit<RoomConfig, 'board'>> } | { t: 'start' } | { t: 'again' }             // host
   | { t: 'finish' }                                      // any seated human, once no human seat is alive (teams: on a living team)
   | { t: 'act'; id: number; action: Action }
@@ -191,9 +211,9 @@ export type BotPace = 'sakin' | 'normal' | 'hizli';
 export interface RoomView {
   code: string; hostId: string; config: RoomConfig; status: 'waiting' | 'playing' | 'over';
   gameId: string;                                      // of the running or last game; the fortunes follow from it
-  seats: ({ seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean; drink: DrinkKind } & Partial<SeatExtras>)[];   // always all there
+  seats: ({ seat: number; playerId: string | null; name: string | null; bot: boolean; team: number; online: boolean; drink: DrinkKind; cast?: CastId; face?: FaceId | null } & Partial<SeatExtras>)[];   // always all there
   bill?: Bill;                                         // always sent
-  spectators: { playerId: string; name: string }[];
+  spectators: { playerId: string; name: string; face?: FaceId | null }[];
 }
 /** What stands beside a player, only for show. All of them: DRINKS. */
 export type DrinkKind = 'cay' | 'kahve' | 'oralet' | 'kivi' | 'muz' | 'ayran' | 'gazoz' | 'salep' | 'limonata' | 'su';
@@ -201,7 +221,8 @@ export type EmoteId = 'cay' | 'eyvah' | 'helal' | 'hadi' | 'kahkaha' | 'nazar';
 export interface LedgerRow { playerId: string; name: string; games: number; wins: number; teas: number }
 export interface RoomSummary { code: string; mode: ModeId; status: RoomView['status']; hostName: string; seated: string[]; seatCount: number }
 
-export interface PlayerRef { id: string; name: string }
+/** `face`: the character this person has chosen, null without one; left out only where nobody shows it (invites). */
+export interface PlayerRef { id: string; name: string; face?: FaceId | null }
 /** An invite does wherever the group code does. */
 export type LoginRequest = ({ code: string } | { invite: string }) & { playerId?: string };
 /** Without `playerId` the server answers with the names; with it, with `MeResponse` and a cookie. */
@@ -214,6 +235,8 @@ export type LobbyClientMsg =
   | { t: 'create'; mode: ModeId }
   // answered with `createdClassic`; `friend`: only this player may take the other seat
   | { t: 'createClassic'; time: TimeId; color: ColorWish; friend?: string }
+  // my character, null for none; one person at a time each. Everybody who shows me hears of it at once
+  | { t: 'face'; id: FaceId | null }
   // calls a friend to the table the sender is at; path: `/masa/KODU` or `/klasik/oyun/KODU`. Refusals come back as `error`.
   | { t: 'invite'; playerId: string; path: string };
 export type LobbyServerMsg =

@@ -31,6 +31,8 @@ export const engineState = signal<EngineState>({ phase: 'idle' });
 
 const cores = () => navigator.hardwareConcurrency || 2;
 const small = () => matchMedia('(pointer: coarse)').matches || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) < 4;
+/** Room for one more engine beside a running bot game without anybody noticing. */
+export const worksQuietly = () => canRun() && !small() && cores() >= 4;
 /** Threads need SharedArrayBuffer, which browsers give only to pages with COOP and COEP headers. */
 export const canThread = () => typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true;
 export const canRun = () => typeof WebAssembly === 'object' && typeof Worker === 'function';
@@ -55,6 +57,8 @@ function workerPort(js: string, wasm: string, onLoad?: (part: number) => void): 
 interface Task {
   job: Search; signal: AbortSignal | undefined; onInfo: ((lines: EngineLine[], depth: number) => void) | undefined;
   done: (f: Found) => void; fail: (e: unknown) => void; tries: number;
+  /** Rather the engine that worked on this lane before: it remembers the neighbouring position. */
+  lane: number | undefined;
 }
 
 /** A queue in front of one or more engines. Aborted tasks leave the queue or stop their search. */
@@ -62,6 +66,7 @@ export class Engine {
   private queue: Task[] = [];
   private free: UciEngine[] = [];
   private all = new Set<UciEngine>();
+  private lanes = new WeakMap<UciEngine, number>();
   private closed = false;
   name = STOCKFISH.name;
 
@@ -71,12 +76,13 @@ export class Engine {
    * `many`: many short searches (a game review). One single-threaded engine per core beats one engine with many threads there,
    * and it works without any special headers. `one`: a single position at a time (free board, bot), with threads where allowed.
    */
-  static async start(use: 'many' | 'one', force?: { workers?: number; threads?: number }): Promise<Engine> {
+  static async start(use: 'many' | 'one', force?: { workers?: number; threads?: number; /** Work nobody has asked for yet: says nothing about itself. */ quiet?: boolean }): Promise<Engine> {
+    const tell = (s: EngineState) => { if (!force?.quiet) engineState.value = s; };
     if (!canRun()) { engineState.value = { phase: 'failed', why: 'wasm' }; throw new Error('no WebAssembly'); }
     const workers = force?.workers ?? (use === 'many' ? Math.min(Math.max(1, cores() - 1), small() ? 2 : 4) : 1);
     const threads = canThread() ? force?.threads ?? (use === 'one' ? Math.min(Math.max(1, cores() - 1), small() ? 2 : 4) : 1) : 1;
-    engineState.value = { phase: 'loading', part: 0 };
-    const progress = (part: number) => { if (engineState.value.phase === 'loading') engineState.value = { phase: 'loading', part }; };
+    tell({ phase: 'loading', part: 0 });
+    const progress = (part: number) => { if (engineState.value.phase === 'loading') tell({ phase: 'loading', part }); };
     const make = (n: number, first: boolean) => UciEngine.open(
       n > 1 ? workerPort(teamJs, teamWasm, first ? progress : undefined) : workerPort(soloJs, soloWasm, first ? progress : undefined),
       n > 1 ? { Threads: n, Hash: 64 } : { Hash: 32 },
@@ -85,14 +91,14 @@ export class Engine {
     let head: UciEngine;
     try { head = await make(threads, true); } catch (e) {
       // Threads refused although the page looked ready for them: the plain build still works.
-      if (threads === 1) { engineState.value = { phase: 'failed', why: 'load' }; throw e; }
+      if (threads === 1) { tell({ phase: 'failed', why: 'load' }); throw e; }
       used = 1;
-      try { head = await make(1, true); } catch (again) { engineState.value = { phase: 'failed', why: 'load' }; throw again; }
+      try { head = await make(1, true); } catch (again) { tell({ phase: 'failed', why: 'load' }); throw again; }
     }
     const engine = new Engine(() => make(used, false), workers, used);
     engine.name = head.name;
     engine.add(head);
-    engineState.value = { phase: 'ready', workers, threads: used };
+    tell({ phase: 'ready', workers, threads: used });
     // The others join when they are ready; work begins with the first.
     for (let i = 1; i < workers; i++) void engine.open().then((e) => engine.add(e), () => undefined);
     return engine;
@@ -105,11 +111,11 @@ export class Engine {
     this.next();
   }
 
-  search(job: Search, signal?: AbortSignal, onInfo?: (lines: EngineLine[], depth: number) => void): Promise<Found> {
+  search(job: Search & { lane?: number }, signal?: AbortSignal, onInfo?: (lines: EngineLine[], depth: number) => void): Promise<Found> {
     return new Promise((done, fail) => {
       if (this.closed) return fail(new Error('engine closed'));
       if (signal?.aborted) return fail(signal.reason);
-      this.queue.push({ job, signal, onInfo, done, fail, tries: 0 });
+      this.queue.push({ job, signal, onInfo, done, fail, tries: 0, lane: job.lane });
       this.next();
     });
   }
@@ -120,7 +126,10 @@ export class Engine {
     while (this.free.length && this.queue.length) {
       const task = this.queue.shift()!;
       if (task.signal?.aborted) { task.fail(task.signal.reason); continue; }
-      void this.run(this.free.pop()!, task);
+      const own = task.lane === undefined ? -1 : this.free.findIndex((e) => this.lanes.get(e) === task.lane);
+      const e = this.free.splice(own < 0 ? this.free.length - 1 : own, 1)[0]!;
+      if (task.lane !== undefined) this.lanes.set(e, task.lane);
+      void this.run(e, task);
     }
   }
   private async run(e: UciEngine, task: Task): Promise<void> {

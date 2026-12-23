@@ -1,5 +1,6 @@
 import type { CellId, GameEvent, GameView, Owner, Piece, PieceType, Seat, TileId } from '@shared';
 import { tintOf } from '../colors';
+import { FIRST_CONTACT, ROLL_MS } from '../roll';
 import { routeOf, Walk } from '../route';
 import type { Pt } from '../shape';
 import type { Beat } from '../types';
@@ -12,9 +13,9 @@ const FIRE = '#FF7A2A';
 const ICE = '#CDEEFF';
 
 /** A piece on its way. `lift`: how high it hops, in cells. `blink`: it vanishes here and appears there. */
-export interface Leg { from: number; to: number; walk: Walk; lift: number; blink: boolean }
+export interface Leg { from: number; to: number; walk: Walk; lift: number; blink: boolean; /** Comes down from above. */ fall?: true }
 /** A piece that is no longer in the game, until it has left the picture as well. */
-export interface Ghost { piece: Piece; x: number; z: number; at: number; dur: number; how: 'pop' | 'fall' | 'topple' | 'fade' }
+export interface Ghost { piece: Piece; x: number; z: number; at: number; dur: number; how: 'pop' | 'fall' | 'topple' | 'fade' | 'fly'; /** Where a prisoner is taken. */ to?: Pt }
 /** What a piece looked like before something happened to it at `until`. */
 export interface Before { until: number; type?: PieceType; owner?: Owner; frozen?: number; shield?: boolean; hp?: number }
 export interface Effect {
@@ -48,14 +49,19 @@ export class Batch {
   readonly fallen: { seat: Seat; by: readonly number[]; cell: CellId; until: number }[] = [];
   readonly bombsUntil: { cell: CellId; until: number }[] = [];
   readonly bombsAt = new Map<number, number>();
+  /** Zar: the throw in this batch, and when the dice from before are taken away. */
+  dice: { seat: Seat; faces: readonly [PieceType, PieceType]; at: number; dur: number } | null = null;
+  diceUntil = Infinity;
+  readonly old: GameView;
   /** Since when the rim has been growling, -1 = it is not. */
   rumble = -1;
   potHit = -1;
   potBefore = -1;
   readonly cues: { at: number; run: () => void }[] = [];
 
-  constructor(view: GameView) {
+  constructor(view: GameView, old: GameView) {
     this.view = view;
+    this.old = old;
   }
 
   end(at: number): number {
@@ -80,12 +86,15 @@ export interface Scene {
   /** Where a piece is on the picture right now, in cells from the middle of the table. */
   placeOf(id: number): Pt | null;
   beat(b: Beat): void;
+  /** Where a seat's prisoners go, and where its dice lie. */
+  home?(seat: Seat): Pt | null;
+  diceAt?(seat: Seat): readonly [Pt, Pt] | null;
 }
 
 /** Turns events into animations. Pieces and cells that events do not mention simply follow the view. */
 export function plan(events: readonly GameEvent[], old: GameView, view: GameView, scene: Scene): Batch {
   const { ground, calm } = scene;
-  const b = new Batch(view);
+  const b = new Batch(view, old);
   const was = new Map(old.pieces.map((p) => [p.id, p]));
   const is = new Map(view.pieces.map((p) => [p.id, p]));
   const shown = (p: Piece | undefined) => p !== undefined && (p.cell !== null || p.flight !== null);
@@ -188,8 +197,16 @@ export function plan(events: readonly GameEvent[], old: GameView, view: GameView
       }
       case 'capture': {
         const when = e.by === null ? ready(e.piece) : impact.get(e.by) ?? c;
-        gone(e.piece, when, 'pop');
-        shards(when, at(e.cell), was.get(e.piece)?.owner ?? -1);
+        const next = events[index + 1];
+        const to = next?.e === 'prisoner' ? scene.home?.(next.seat) : null;
+        if (to) {
+          gone(e.piece, when, 'fly', 520);
+          const ghost = b.ghosts.at(-1);
+          if (ghost?.piece.id === e.piece) ghost.to = to;
+        } else {
+          gone(e.piece, when, 'pop');
+          shards(when, at(e.cell), was.get(e.piece)?.owner ?? -1);
+        }
         beat(when, 'capture', 0.6 + WEIGHT[typeOf(e.piece)] * 0.4, e.cell);
         c = Math.max(c, when);
         return;
@@ -344,19 +361,44 @@ export function plan(events: readonly GameEvent[], old: GameView, view: GameView
         b.end(c + 1);
         beat(c, 'bomb', 0.8, e.bomb.cell);
         return;
-      case 'explode':
+      case 'dice': {
+        const dur = calm ? 160 : ROLL_MS;
+        b.dice = { seat: e.seat, faces: e.faces, at: c, dur };
+        beat(c + (calm ? 0 : dur * FIRST_CONTACT), 'dice', 0.8);
+        const end = b.end(c + dur);
+        if (e.faces[0] === e.faces[1]) for (const p of scene.diceAt?.(e.seat) ?? []) effect({ kind: 'spray', at: end - 60, dur: 420, x: p[0], z: p[1], reach: 1.15, color: GOLD, seed: p[0] });
+        c = end - (calm ? 60 : 220);
+        return;
+      }
+      case 'prisoner':
+        beat(c, 'prisoner', 0.6);
+        return;
+      case 'drop': {
+        if (!is.has(e.piece)) return;
+        b.appear.set(e.piece, c);
+        const end = go(e.piece, [at(e.cell), at(e.cell)], c, 3.2, false, 340);
+        b.legs.get(e.piece)!.at(-1)!.fall = true;
+        ring(end, at(e.cell), 1.35, tintOf(e.seat).light, 380);
+        beat(end, 'drop', 0.9, e.cell);
+        c = end + (calm ? 20 : 60);
+        return;
+      }
+      case 'explode': {
+        // Powder is smaller and quicker than a bomb.
+        const powder = view.config.mode === 'barut';
         for (const x of old.bombs) if (x.cell === e.cell) b.bombsUntil.push({ cell: x.cell, until: c });
         for (const cell of new Set([e.cell, ...e.cells])) {
-          effect({ kind: 'burn', at: c, dur: calm ? 220 : 520, x: at(cell)[0], z: at(cell)[1], reach: 0.7, color: FIRE, cell });
+          effect({ kind: 'burn', at: c, dur: calm ? 220 : powder ? 320 : 520, x: at(cell)[0], z: at(cell)[1], reach: 0.7, color: FIRE, cell });
         }
-        ring(c, at(e.cell), 2.3, '#FFE2A0', 460);
+        ring(c, at(e.cell), powder ? 1.7 : 2.3, '#FFE2A0', powder ? 300 : 460);
         for (const id of e.pieces) {
-          shards(c, spot(id), was.get(id)?.owner ?? -1, 1.6);
+          shards(c, spot(id), was.get(id)?.owner ?? -1, powder ? 1.25 : 1.6);
           gone(id, c, 'pop');
         }
-        beat(c, 'explode', 1, e.cell);
-        c = b.end(c + (calm ? 60 : 280));
+        beat(c, 'explode', powder ? 0.75 : 1, e.cell);
+        c = b.end(c + (calm ? 60 : powder ? 190 : 280));
         return;
+      }
       case 'spawn':
         e.pieces.forEach((id, i) => {
           if (is.has(id)) b.appear.set(id, b.end(c + (calm ? 0 : Math.min(500, i * 45)) + 1) - 1);
@@ -386,6 +428,7 @@ export function plan(events: readonly GameEvent[], old: GameView, view: GameView
         beat(c, 'phase', 0.4);
         return;
       case 'turn': case 'round': case 'pass': case 'auto':
+        if (e.e === 'turn' && old.dice) c = b.diceUntil = b.end(c + (calm ? 1 : 150));
         beat(c, e.e, 0.4);
         return;
       case 'end':

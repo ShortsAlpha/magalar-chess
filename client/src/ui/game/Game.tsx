@@ -6,7 +6,7 @@ import { serverNow } from '../../net/clock';
 import { go } from '../../net/route';
 import { act, mySeat, notice, onGame, roomLink, room, takeBack, tell, view } from '../../net/store';
 import { GestureArt, Icon, PieceIcon, Symbol, PIECE_NAMES, SEAT_NAMES } from '../art';
-import { Button, cx, Dialog, fit, MuteButton, RoundButton, secondsLeft, Stop } from '../bits';
+import { Button, cx, Dialog, fit, MuteButton, RoundButton, SeatFace, secondsLeft, Stop, VoiceButton } from '../bits';
 import { Drink, Simit } from '../Drink';
 import { drinkOf, serveTable, sips } from '../drinks';
 import { LookButton } from '../Look';
@@ -14,7 +14,10 @@ import { locative } from '../ek';
 import { camera, cellOnScreen, onTableTap, playEvents, setCamera, setInsets, showGame, tableKind, tableState, turnCups } from '../table';
 import { advice, attackers, myCheck } from './check';
 import { alarmAfter, QUIET } from './alarm';
-import { cancel, canMove, picked, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
+import { blast, cancel, canMove, picked, placing, prompt, redraw, selected, stance, tap, turnTotal, using } from './control';
+import { blastText } from './blast';
+import { DiceBar } from './DiceBar';
+import { SmallRack } from './Prisoners';
 import { HeavyNote } from '../SlowNote';
 import { SIMIT_BITES } from '../../scene/types';
 import { gesture, order, orderedText, simitOf } from '../social';
@@ -153,6 +156,7 @@ export function Game() {
         <div class="araclar">
           <RoundButton icon="cik" label="Masadan kalk" onClick={() => { leaving.value = true; }} />
           <MuteButton />
+          {v.seats.some((s) => s.bot) && <VoiceButton />}
           <LookButton />
           {tableKind.value !== 'light' && <RoundButton icon={camera.value === 'top' ? 'egik' : 'ust'} label={camera.value === 'top' ? 'Koltuğundan bak' : 'Tepeden bak'} onClick={() => setCamera(camera.value === 'top' ? 'seat' : 'top')} />}
           <TableChatButton />
@@ -209,6 +213,7 @@ function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
   return (
     <li class={cx('oyuncu', active && 'sirasi', !s.alive && 'elendi')} aria-current={active ? 'true' : undefined}>
       <Drink kind={drinkOf(s.seat)} sips={sips.value[s.seat]} deadline={thinking ? s.deadline ?? (active ? v.deadline : null) : null} total={turnTotal(v)} out={!s.alive} idle={s.ready ? 'empty' : 'full'} />
+      <SeatFace cast={s.cast} player={s.playerId} name={s.name} seat={s.seat} size={46} />
       <span class="tas isim-tasi" style={{ '--yazi': `var(--yazi-${s.seat})` }}>
         <Symbol seat={s.seat} />
         <span class={cx('isim', fit(s.name))} title={s.name}>{s.name}</span>
@@ -222,11 +227,12 @@ function Player({ v, s, ally }: { v: GameView; s: SeatInfo; ally: boolean }) {
             {v.config.mode === 'istaka' && (
               <span class="gizli-taslar" role="img" aria-label={`${s.tileCount} güç taşı`}>{Array.from({ length: s.tileCount }, (_, i) => <i key={i} />)}</span>
             )}
-            {(s.bot || s.auto) && <span class="bot-isareti" title={s.auto ? 'Yerine bot oynuyor' : 'Bot'}><Icon name="bot" /><span class="gizli-yazi">bot</span></span>}
+            {(s.bot || s.auto) && <span class="bot-isareti" title={s.auto ? 'Yerine bot oynuyor' : 'Bot'}>{!s.cast && <Icon name="bot" />}<span class="gizli-yazi">bot</span></span>}
             {gone && <span class="kopuk-isareti" title="Bağlantısı yok"><Icon name="kopuk" /><span class="gizli-yazi">bağlantısı yok</span></span>}
           </>
         )}
       </span>
+      {v.config.mode === 'esir' && <SmallRack v={v} s={s} />}
       {checked && <span class="sahta" title="Şah altında"><PieceIcon type="K" /><span class="gizli-yazi">şah altında</span></span>}
       {simitOf(s.seat) !== null && <Simit left={simitOf(s.seat)!} of={SIMIT_BITES} />}
       <Bubble playerId={s.playerId} seat={s.seat} />
@@ -266,13 +272,16 @@ function Orders({ v }: { v: GameView }) {
   const next = mySeat.value !== null && nextUp(v, mySeat.value);
   const waiting = stance.value === 'wait' && v.turn !== null ? `Sıra ${locative(v.seats[v.turn]!.name)}${next ? '. Sıradaki sensin' : ''}` : null;
   const check = myCheck.value;
-  const alarm = check && !using.value && !picked.value && `${attackers(v, check.by)} şahını tehdit ediyor. ${advice(v, check, canMove(stance.value))}`;
-  const text = hint?.text ?? (alarm || (waiting && !selected.value ? waiting : line.text));
+  const alarm = check && !using.value && !picked.value && !placing.value && `${attackers(v, check.by)} şahını tehdit ediyor. ${advice(v, check, canMove(stance.value))}`;
+  const boom = blast.value;
+  const warning = boom && `${blastText(v, boom, mySeat.value!)}${boom.sure ? '' : ' Yine dokun, patlat.'}`;
+  const text = hint?.text ?? (alarm || warning || (waiting && !selected.value && !placing.value ? waiting : line.text));
   return (
-    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : line.strong && 'guclu', next && 'siradaki')}>
+    <div class={cx('yonerge', check ? 'sahli' : hint ? 'uyari' : warning ? 'patlar' : line.strong && 'guclu', next && 'siradaki')}>
       {check && <b role="alert">Şah!</b>}
+      <DiceBar v={v} />
       <p key={hint?.n ?? 0} class={cx(hint && 'silkin')} role="status" aria-live="polite">{text}</p>
-      {(using.value || selected.value !== null) && <button type="button" class="vazgec" onClick={cancel}><Icon name="kapat" />Vazgeç</button>}
+      {(using.value || placing.value || selected.value !== null) && <button type="button" class="vazgec" onClick={cancel}><Icon name="kapat" />Vazgeç</button>}
     </div>
   );
 }

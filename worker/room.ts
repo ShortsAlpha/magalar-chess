@@ -1,16 +1,17 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyAction, boardFor, createGame, deflateView, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, finishNow,
+  applyAction, boardFor, CAST_IDS, castOf, createGame, deflateView, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, finishNow,
   humansOut, MODES, nextWakeAt, Pacer, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  type Action, type ChatLine, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
+  lineKey, type Action, type CastId, type ChatLine, type ClientMsg, type DrinkKind, type GameEvent, type GameState, type ModeId, type RoomConfig, type RoomSummary,
   type RoomView, type Seat, type ServerMsg,
 } from '@shared';
 import { Chat, tidy } from './chat';
-import { hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
+import { Faces, type FaceList } from './faces';
+import { hangUp, isClosed, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from './env';
 import type { GameReport } from './lobby';
 import { MAX_MESSAGE, parseMessage } from './messages';
 import { billOf, emptyTab, extrasOf, Rounds, type Outcome, type Tab } from './rounds';
-import { reviveConfig, reviveGame, saveGame, type SavedGame } from './saved';
+import { FORMER, reviveConfig, reviveGame, saveGame, type SavedGame } from './saved';
 import { Talkers, type Remark } from './talkers';
 
 const SECOND = 1_000;
@@ -30,7 +31,6 @@ const REALTIME_IDLE_MS = 45 * SECOND;
 const HEARTBEAT_MS = 20 * SECOND;
 /** Realtime games change several times a second; losing a few seconds beats writing each change. */
 const REALTIME_SAVE_MS = 5 * SECOND;
-const BOT_NAMES = ['Çırak', 'Kalfa', 'Usta', 'Ocakçı', 'Garson', 'Dayı'];
 
 /** Messages a socket may send: a burst, then a steady rate. */
 const BURST = 40;
@@ -40,7 +40,8 @@ const EMOTE_GAP_MS = 500;
 const REMARK_MS = 1_600;
 const BOT_TAKES_MS = 2_500;
 
-interface SeatPlan { playerId: string | null; bot: boolean; team: number }
+/** `cast`: who the bot on this chair is. */
+interface SeatPlan { playerId: string | null; bot: boolean; team: number; cast?: CastId }
 /** Someone at the table, seated or watching. `offAt` is when their last connection went away. */
 interface Person { id: string; since: number; offAt: number | null }
 interface RoomState {
@@ -78,15 +79,18 @@ export class Room extends DurableObject<Env> {
   private readonly rounds = new Rounds();
   private readonly talkers = new Talkers();
   private readonly chat: Chat;
+  private readonly faces: Faces;
   private readonly scale: number;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.scale = Number(env.WAIT_SCALE ?? 1);
     this.chat = new Chat(ctx.storage.kv);
+    this.faces = new Faces(ctx.storage.kv);
     this.room = ctx.storage.kv.get<RoomState>('room') ?? null;
     if (!this.room) return;
     this.room.config = reviveConfig(this.room.config);
+    this.room.seats.forEach((s, i) => { if (s.bot) s.cast ??= FORMER[i]!; });
     const saved = ctx.storage.kv.get<SavedGame>('game');
     this.game = reviveGame(saved);
     if (this.game) {
@@ -136,6 +140,11 @@ export class Room extends DurableObject<Env> {
     this.run();
   }
 
+  /** The characters people have chosen, whenever one of them changes. */
+  setFaces(list: FaceList): void {
+    if (this.room && this.faces.take(list)) this.sayAll({ t: 'room', room: this.view() });
+  }
+
   // ---- sockets ----
 
   override async fetch(request: Request): Promise<Response> {
@@ -176,6 +185,7 @@ export class Room extends DurableObject<Env> {
     this.changed();
     if (events.length || paused) this.publish(events, now, paused);
     this.run();
+    this.ctx.waitUntil(lobbyOf(this.env).faces().then((list) => this.setFaces(list), () => undefined));
     return response;
   }
 
@@ -300,6 +310,7 @@ export class Room extends DurableObject<Env> {
         for (const s of room.seats) if (s.playerId === id) s.playerId = null;
         seat.playerId = id;
         seat.bot = false;
+        delete seat.cast;
         return this.changed();
       }
       case 'stand':
@@ -332,7 +343,12 @@ export class Room extends DurableObject<Env> {
         const seat = room.seats[msg.seat];
         if (!seat) return 'Böyle bir koltuk yok.';
         if (seat.playerId !== null) return 'Bu koltukta biri oturuyor.';
+        if (msg.cast && room.seats.some((s) => s !== seat && s.bot && s.cast === msg.cast)) return `${castOf(msg.cast).short} zaten masada.`;
+        if (msg.on && seat.bot && !msg.cast) break;
         seat.bot = msg.on;
+        if (msg.on) seat.cast = msg.cast ?? this.newcomer();
+        else delete seat.cast;
+        this.forget(`bot-${msg.seat}`);
         break;
       }
       case 'team': {
@@ -359,6 +375,7 @@ export class Room extends DurableObject<Env> {
     const { config } = this.room!;
     const before = { ...config };
     const { name, minSeats, maxSeats } = MODES[patch.mode ?? config.mode];
+    if (patch.mode && isClosed(this.env, patch.mode)) return 'Bu mod daha hazır değil.';
     if (patch.seatCount !== undefined && patch.seatCount < minSeats) return `${name} en az ${minSeats} kişiyle oynanır.`;
     Object.assign(config, patch);
     config.seatCount = Math.min(maxSeats, Math.max(minSeats, config.seatCount));
@@ -381,9 +398,26 @@ export class Room extends DurableObject<Env> {
     while (seats.length < seatCount) seats.push({ playerId: null, bot: false, team: teamOf(mode, teams, seats.length) });
     for (const { playerId } of homeless) {
       const free = seats.find((s) => s.playerId === null && !s.bot) ?? seats.find((s) => s.playerId === null);
-      if (free) Object.assign(free, { playerId, bot: false });
+      if (!free) continue;
+      Object.assign(free, { playerId, bot: false });
+      delete free.cast;
     }
     if (resetTeams || teams === 'ffa') seats.forEach((s, i) => { s.team = teamOf(mode, teams, i); });
+  }
+
+  /** Somebody who is not at the table yet. */
+  private newcomer(): CastId {
+    const free = CAST_IDS.filter((x) => !this.room!.seats.some((s) => s.bot && s.cast === x));
+    return free[Math.floor(Math.random() * free.length)]!;
+  }
+
+  /** Somebody else sits here now: glass, simit and bill of the one before go with them. */
+  private forget(who: string): void {
+    const { tab } = this;
+    const room = this.room!;
+    if (room.drinks) delete room.drinks[who];
+    for (const list of [tab.offers, tab.simit, tab.sips, tab.simits]) delete list[who];
+    tab.orders = tab.orders.filter((x) => x.to !== who);
   }
 
   private start(now: number): string | null {
@@ -402,15 +436,15 @@ export class Room extends DurableObject<Env> {
       mode: config.mode, teams: config.teams, turnMs: config.turnMs,
       seed: crypto.getRandomValues(new Int32Array(1))[0]!,
       seats: seats.map((s, seat) => ({
-        seat, name: this.seatName(s, seat)!, playerId: s.playerId, bot: s.bot, team: s.team,
+        seat, name: this.seatName(s)!, playerId: s.playerId, bot: s.bot, team: s.team, ...(s.bot && s.cast ? { cast: s.cast } : {}),
       })),
     }, now);
     room.status = 'playing';
     room.gameId = crypto.randomUUID();
     room.tab = emptyTab();
-    this.talkers.begin(now);
     this.chat.clear();
     this.sayAll({ t: 'chat', lines: [], fresh: false });
+    this.remark(this.talkers.hello(this.game, now));
     this.bots.reset();
     this.actedAt.clear();
     for (const p of room.people) this.actedAt.set(p.id, now);
@@ -461,7 +495,9 @@ export class Room extends DurableObject<Env> {
   }
 
   private drinkOf(who: string | null): DrinkKind {
-    return (who !== null && this.room!.drinks?.[who]) || 'cay';
+    if (who === null) return 'cay';
+    const cast = who.startsWith('bot-') ? this.room!.seats[Number(who.slice(4))]?.cast : undefined;
+    return this.room!.drinks?.[who] ?? (cast ? castOf(cast).drink : 'cay');
   }
 
   private mayHear(id: string, line: ChatLine): boolean {
@@ -488,12 +524,14 @@ export class Room extends DurableObject<Env> {
 
   private remark(remark: Remark | null): void {
     if (!remark) return;
-    const { seat, text } = remark;
+    const { seat, cast, line } = remark;
     const { gameId } = this.room!;
     setTimeout(() => {
       const plan = this.room?.seats[seat];
-      if (!plan?.bot || this.room!.gameId !== gameId) return;
-      this.tellChat(this.chat.add({ at: Date.now(), by: `bot-${seat}`, name: this.seatName(plan, seat)!, seat, bot: true, scope: 'all', text }));
+      if (!plan?.bot || plan.cast !== cast || this.room!.gameId !== gameId) return;
+      this.tellChat(this.chat.add({
+        at: Date.now(), by: `bot-${seat}`, name: castOf(cast).short, seat, bot: true, scope: 'all', text: line.text, cast, line: lineKey(cast, line),
+      }));
     }, REMARK_MS);
   }
 
@@ -511,7 +549,7 @@ export class Room extends DurableObject<Env> {
     for (const news of done.news ?? []) this.sayAll(news);
     if (msg.t !== 'order' || !this.room!.seats[msg.to]!.bot) return;
     const bot = persons[msg.to]!;
-    this.remark(this.talkers.thanks(game, msg.to, nameOf(this.env, id), now));
+    this.remark(this.talkers.thanks(game, msg.to, this.room!.seats[msg.to]!.cast!, now));
     if (msg.kind !== 'simit') setTimeout(() => { if (this.room) this.answer(bot, true); }, BOT_TAKES_MS);
   }
 
@@ -775,7 +813,7 @@ export class Room extends DurableObject<Env> {
     const present = room.people.filter((p) => p.offAt === null).map((p) => p.id);
     const summary: RoomSummary = {
       code: room.code, mode: room.config.mode, status: room.status, hostName: nameOf(this.env, room.hostId),
-      seated: room.seats.map((s, i) => this.seatName(s, i)).filter((x) => x !== null),
+      seated: room.seats.map((s) => this.seatName(s)).filter((x) => x !== null),
       seatCount: room.config.seatCount,
     };
     const news = JSON.stringify([summary, present]);
@@ -807,20 +845,20 @@ export class Room extends DurableObject<Env> {
     return {
       code: room.code, gameId: room.gameId, hostId: room.hostId, config: room.config, status: room.status,
       seats: room.seats.map((s, seat) => ({
-        seat, playerId: s.playerId, name: this.seatName(s, seat), bot: s.bot, team: s.team,
-        online: s.bot || (s.playerId !== null && online(s.playerId)),
-        drink: this.drinkOf(persons[seat]!), ...extrasOf(this.tab, persons, persons[seat]!),
+        seat, playerId: s.playerId, name: this.seatName(s), bot: s.bot, team: s.team,
+        online: s.bot || (s.playerId !== null && online(s.playerId)), ...(s.bot && s.cast ? { cast: s.cast } : {}),
+        face: s.playerId === null ? null : this.faces.of(s.playerId), drink: this.drinkOf(persons[seat]!), ...extrasOf(this.tab, persons, persons[seat]!),
       })),
       bill: billOf(this.tab, persons),
       spectators: room.people
         .filter((p) => p.offAt === null && !room.seats.some((s) => s.playerId === p.id))
-        .map((p) => ({ playerId: p.id, name: nameOf(this.env, p.id) })),
+        .map((p) => ({ playerId: p.id, name: nameOf(this.env, p.id), face: this.faces.of(p.id) })),
     };
   }
 
-  private seatName(s: SeatPlan, seat: number): string | null {
+  private seatName(s: SeatPlan): string | null {
     if (s.playerId !== null) return nameOf(this.env, s.playerId);
-    return s.bot ? BOT_NAMES[seat]! : null;
+    return s.bot && s.cast ? castOf(s.cast).short : null;
   }
 
   private seatOf(id: string): Seat | null {

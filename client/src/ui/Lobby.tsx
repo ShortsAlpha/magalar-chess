@@ -7,7 +7,9 @@ import { createRoom, leaveSession, lobby, lobbyLink, me } from '../net/store';
 import { ModeArt, Tally } from './art';
 import { andList, genitive } from './ek';
 import { Button, cx, fit, MuteButton, RoundButton } from './bits';
+import { canChoose, choosing } from './faces';
 import { InviteButton } from './Invite';
+import { Portrait } from './Portrait';
 import { ModeRack } from './ModeRack';
 
 export function Lobby() {
@@ -51,7 +53,8 @@ export function Friends() {
         {players.map((p, i) => (
           <li key={p.id} style={{ '--i': i }} class={cx('tas', 'isim-tasi', 'buyuk', !p.online && 'yatik', p.id === me.value?.id && 'ben')}>
             <span class={cx('isim', fit(p.name))} title={p.name}>{p.name}</span>
-            <i class="oyuk" />
+            <Portrait player={p.id} name={p.name} size={46} color="var(--yazi)" />
+            {p.id === me.value?.id && canChoose.value && <button type="button" class="karakterim" aria-label="Karakterini seç" title="Karakterini seç" onClick={() => { sound.tile(); choosing.value = true; }} />}
             <span class="gizli-yazi">{p.online ? (p.room ? 'masada' : 'burada') : 'yok'}</span>
             {p.online && p.room && (
               <button type="button" class="masada" onClick={() => go(`/masa/${p.room}`)}>masada</button>
@@ -132,6 +135,7 @@ function Ledger() {
             const n = teas ? r.teas : r.wins;
             return (
               <li key={r.playerId}>
+                <Portrait player={r.playerId} name={r.name} size={30} />
                 <span class={cx('isim', fit(r.name))} title={r.name}>{r.name}</span>
                 <Tally count={n} />
                 <span class="adet">{n}<span class="gizli-yazi">{teas ? ' çay' : ' galibiyet'}, {r.games} el</span></span>

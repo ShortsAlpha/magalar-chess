@@ -4,12 +4,16 @@ import { COOP } from '@shared';
 import type { Actor } from './actors';
 import type { BoardModel } from './board';
 import type { CameraRig } from './camera';
+import type { Dice } from './dice';
 import type { Drinks } from './drinks';
+import type { Faces } from './faces';
+import { blast, clearDice, dropPiece, rollDice, takePrisoner } from './feats';
 import { Mark, nearestCell, Sprite } from './fx';
 import type { Chips, Particles } from './fx';
 import { routeOf, Walk } from './route';
 import { paintOf } from './palette';
 import type { OkeyTile, Teapot } from './props';
+import { seedOf } from './roll';
 import { ease } from './timeline';
 import type { Track } from './timeline';
 import type { Beat } from './types';
@@ -30,6 +34,8 @@ export interface Stage {
   chips: Chips;
   particles: Particles;
   tea: Drinks;
+  faces: Faces;
+  dice: Dice;
   pot: Teapot;
   tile: OkeyTile;
   rig: CameraRig;
@@ -377,7 +383,9 @@ class Script {
       dx = (dx / l) * 2.2;
       dz = (dz / l) * 2.2;
     }
-    this.shatter(a, at, 1, dx, dz);
+    const next = track.events[track.events.indexOf(e) + 1];
+    if (next?.e === 'prisoner') takePrisoner(s, track, a, at, next.seat, () => this.drop(a));
+    else this.shatter(a, at, 1, dx, dz);
     return at + 40;
   }
 
@@ -473,7 +481,27 @@ class Script {
       case 'swap': return this.swap(e.a, e.b);
       case 'convert': return this.convert(e.piece, e.to);
       case 'bomb': return this.bomb(e.bomb.id, e.bomb.cell);
-      case 'explode': return this.explode(e.cell, e.pieces);
+      case 'explode': {
+        if (this.view.config.mode !== 'barut') return this.explode(e.cell, e.pieces);
+        const victims = e.pieces.flatMap((id) => this.actor(id) ?? []);
+        this.c = blast(s, track, this.c, e.cell, e.cells, victims, (a, at, power, dx, dz) => this.shatter(a, at, power, dx, dz));
+        return;
+      }
+      case 'dice':
+        this.c = rollDice(s, track, this.c, e, seedOf(this.view.round, e.seat));
+        return;
+      case 'prisoner':
+        track.cue(this.c, () => s.beat('prisoner', undefined, 0.6));
+        return;
+      case 'drop': {
+        const p = this.view.pieces.find((x) => x.id === e.piece);
+        if (!p) return;
+        const a = s.adopt(p, e.cell);
+        track.cue(this.c, () => { s.lastMove = { from: e.cell, to: e.cell, owner: e.seat }; });
+        this.c = dropPiece(s, track, a, e.cell, this.c);
+        this.impact.set(e.piece, this.c);
+        return;
+      }
       case 'spawn': return this.spawn(e.pieces, i);
       case 'wave':
         track.cue(this.c, () => s.beat('wave', undefined, 1));
@@ -500,6 +528,7 @@ class Script {
         track.cue(this.c, () => s.beat('phase', undefined, 0.4));
         return;
       case 'turn': case 'round': case 'pass': case 'auto':
+        if (e.e === 'turn') this.c = clearDice(s, track, this.c);
         track.cue(this.c, () => s.beat(e.e, undefined, 0.4));
         return;
       case 'end': return this.finale(e.result.winners);

@@ -117,55 +117,66 @@ describe('rounds', () => {
 });
 
 describe('the regulars', () => {
-  /** Two humans, then two bots. */
-  const game = () => newGame({ mode: 'meydan', n: 4, teams: 'ffa' }, 1, 2);
-  const talker = (s: GameState) => { const t = new Talkers(() => 0); t.begin(s.startedAt); return t; };
+  /** Two humans, then the barber and the waitress. */
+  const game = () => {
+    const s = newGame({ mode: 'meydan', n: 4, teams: 'ffa' }, 1, 2);
+    s.seats[2]!.cast = 'berber';
+    s.seats[3]!.cast = 'garson';
+    return s;
+  };
   const took = (s: GameState, by: number, from: number) => {
     const man = (seat: number, type: string) => s.pieces.find((p) => p.owner === seat && p.type === type)!;
     const [a, b] = [man(by, 'R'), man(from, 'Q')];
     s.recent = [{ n: 1, seat: by, piece: a.id, type: 'R', from: a.cell!, to: b.cell!, took: { type: 'Q', owner: from }, round: 1 }];
     return [{ e: 'capture', piece: b.id, by: a.id, seat: by, cell: b.cell!, points: 9 }] satisfies GameEvent[];
   };
+  const said = (s: GameState, events: GameEvent[], now = s.startedAt + 100_000) => {
+    const x = new Talkers(() => 0).about(s, events, now);
+    return x && [x.seat, x.cast, x.line.moment];
+  };
 
   it('speak about what they did to people and people to them, not among themselves', () => {
     const s = game();
-    const now = s.startedAt + 100_000;
     s.turn = 2;
-    expect(talker(s).about(s, took(s, 2, 0), now)).toMatchObject({ seat: 2, text: expect.any(String) });
-    s.recent[0]!.seat = 3;
-    expect(talker(s).about(s, took(s, 3, 0), now)).toMatchObject({ seat: 3, text: expect.stringMatching(/^Vezirini/) });
-    expect(talker(s).about(s, took(s, 1, 3), now)).toMatchObject({ seat: 3, text: expect.stringMatching(/vezirim/i) });
-    expect(talker(s).about(s, took(s, 2, 3), now)).toBeNull();
-    expect(talker(s).about(s, took(s, 0, 1), now)).toBeNull();
-    expect(talker(s).about(s, [{ e: 'castle', seat: 3, king: 1, from: 0, to: 1, rook: 2, rookFrom: 3, rookTo: 4, startAt: null, arriveAt: null }], now)).toMatchObject({ seat: 3 });
+    expect(said(s, took(s, 2, 0))).toEqual([2, 'berber', 'capture']);
+    expect(said(s, took(s, 1, 3))).toEqual([3, 'garson', 'captured']);
+    expect(said(s, took(s, 2, 3))).toBeNull();
+    expect(said(s, took(s, 0, 1))).toBeNull();
+    expect(said(s, [{ e: 'castle', seat: 3, king: 1, from: 0, to: 1, rook: 2, rookFrom: 3, rookTo: 4, startAt: null, arriveAt: null }])).toEqual([3, 'garson', 'castle']);
+    const mine = s.pieces.find((p) => p.owner === 0)!.id;
+    expect(said(s, [{ e: 'check', seat: 2, by: [mine], until: null }])).toEqual([2, 'berber', 'good']);
+    const end = (winners: number[]): GameEvent[] => [{ e: 'end', result: { placements: [], winners, tea: [], coop: null, reason: 'points' } }];
+    expect([end([2]), end([1, 3]), end([0])].map((x) => said(s, x)?.[2])).toEqual(['win', 'draw', 'loss']);
+    expect(said(newGame({ mode: 'meydan', n: 3, teams: 'ffa' }, 1, 3), end([0]))).toBeNull();
   });
 
-  it('say at most one thing a minute, and nothing at the very start', () => {
+  it('greet, then leave room between two lines, and do not repeat themselves', () => {
     const s = game();
+    const t = new Talkers(() => 0);
+    const now = s.startedAt;
+    expect(t.hello(s, now)).toMatchObject({ seat: 2, cast: 'berber', line: { id: 'hello-1' } });
     s.turn = 2;
-    const t = talker(s);
-    expect(t.about(s, took(s, 2, 0), s.startedAt + 20_000)).toBeNull();
-    const first = t.about(s, took(s, 2, 0), s.startedAt + 31_000)!;
-    expect(first).not.toBeNull();
-    expect(t.about(s, took(s, 2, 0), s.startedAt + 90_000)).toBeNull();
-    const second = t.about(s, took(s, 2, 0), s.startedAt + 91_000)!;
-    expect(second.text).not.toBe(first.text);
+    expect(t.about(s, took(s, 2, 0), now + 24_999)).toBeNull();
+    expect(t.about(s, took(s, 2, 0), now + 25_000)!.line.id).toBe('capture-1');
+    expect(t.about(s, took(s, 2, 0), now + 50_000)!.line.id).toBe('capture-2');
+    expect(t.about(s, took(s, 2, 0), now + 75_000)).toBeNull();
+    expect(t.thanks(null, 3, 'garson', now + 80_000)!.line.moment).toBe('treat');
   });
 
   it('keep quiet while a human runs out of time, and remark on long thinking once a turn', () => {
     const s = game();
-    const t = talker(s);
+    const t = new Talkers(() => 0);
     s.turn = 0;
     s.deadline = s.startedAt + 200_000;
     expect(t.about(s, took(s, 2, 0), s.deadline - 9_000)).toBeNull();
     const at = t.waitingAt(s)!;
     expect(at).toBe(s.deadline - 30_000 + 16_500);
-    expect(t.waiting(s, at)).toMatchObject({ seat: 2 });
+    expect(t.waiting(s, at)).toMatchObject({ seat: 2, line: { moment: 'waiting' } });
     expect(t.waitingAt(s)).toBeNull();
     s.turn = 2;
     expect(t.waitingAt(s)).toBeNull();
     s.turn = 0;
     s.checks = [{ seat: 0, by: [1], until: at + 5_000 }];
-    expect(talker(s).about(s, took(s, 2, 0), at)).toBeNull();
+    expect(said(s, took(s, 2, 0), at)).toBeNull();
   });
 });

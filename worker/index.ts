@@ -1,4 +1,4 @@
-import type { ApiError, LoginResponse, MeResponse } from '@shared';
+import type { ApiError, LoginResponse, MeResponse, PlayerRef } from '@shared';
 import { addressOf, closeSession, isInvite, makeInvite, openSession, sameOrigin, sameText, whoIs } from './auth';
 import { archiveOf, classicOf, lobbyOf, PLAYER_HEADER, roomOf, roster, type Env } from './env';
 import { ROOM_CODE } from './lobby';
@@ -46,7 +46,7 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
   }
   if (pathname === '/api/me') {
     const me = await whoIs(request, env);
-    return me ? json({ me, invite: await makeInvite(env) }) : fail(401, 'Önce giriş yap.');
+    return me ? json({ me: await withFace(env, me), invite: await makeInvite(env) }) : fail(401, 'Önce giriş yap.');
   }
   if (pathname.startsWith('/api/ws/')) return socket(request, env, pathname);
   if (pathname.startsWith('/api/klasik/')) return archive(request, env);
@@ -71,13 +71,15 @@ async function login(request: Request, env: Env): Promise<Response> {
   }
 
   if (playerId === undefined) {
-    const online = await lobbyOf(env).online();
-    return json({ players: roster(env).map((x) => ({ ...x, taken: online.includes(x.id) })) });
+    const [online, faces] = await Promise.all([lobbyOf(env).online(), lobbyOf(env).faces()]);
+    return json({ players: roster(env).map((x) => ({ ...x, face: faces[x.id] ?? null, taken: online.includes(x.id) })) });
   }
   const me = roster(env).find((x) => x.id === playerId);
   if (!me) return fail(400, 'Bu isim listede yok. Listeden bir isim seç.');
-  return json({ me, invite: await makeInvite(env) }, 200, await openSession(request, env, me.id));
+  return json({ me: await withFace(env, me), invite: await makeInvite(env) }, 200, await openSession(request, env, me.id));
 }
+
+const withFace = async (env: Env, me: PlayerRef): Promise<PlayerRef> => ({ ...me, face: (await lobbyOf(env).faces())[me.id] ?? null });
 
 async function readJson(request: Request, limit: number): Promise<Record<string, unknown> | null> {
   if (Number(request.headers.get('Content-Length') ?? 0) > limit) return null;

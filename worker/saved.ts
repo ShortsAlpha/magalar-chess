@@ -1,4 +1,4 @@
-import { boardOf, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, outerRing, TURN_MS_CHOICES, type GameState, type RoomConfig } from '@shared';
+import { boardOf, castOf, DEFAULT_BOT_PACE, DEFAULT_TURN_MS, outerRing, TURN_MS_CHOICES, type CastId, type GameState, type RoomConfig } from '@shared';
 
 /** A running game in storage. The cells follow from the shape of the board, so they are left out. */
 export interface SavedGame { version: number; at: number; state: GameState }
@@ -7,7 +7,10 @@ export interface SavedGame { version: number; at: number; state: GameState }
  * Raise it when the shape of GameState changes, and teach `reviveGame` the step from the version before if a
  * game that runs during the update should go on. A game it cannot read is given up on.
  */
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 7;
+
+/** Who the bots were while they still went by their chair. */
+export const FORMER: readonly CastId[] = ['cirak', 'kalfa', 'usta', 'ocakci', 'garson', 'dayi'];
 
 export const saveGame = (state: GameState, at: number): SavedGame =>
   ({ version: STATE_VERSION, at, state: { ...state, board: { ...state.board, cells: [] } } });
@@ -31,6 +34,10 @@ export function reviveGame(saved: SavedGame | undefined): GameState | null {
     // Nobody noted who had come back from being taken, so nobody castles in a running Taht.
     if (config.mode === 'taht') for (const p of state.pieces) if (p.type !== 'P') p.moved = true;
   }
+  if (saved.version < 6) {
+    state.seats = state.seats.map((x) => (x.bot ? { ...x, cast: FORMER[x.seat]!, name: castOf(FORMER[x.seat]!).short } : x));
+  }
+  if (saved.version < 7) Object.assign(state, { dice: null, racks: [] });
   return state;
 }
 

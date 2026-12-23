@@ -5,7 +5,7 @@ import type { Action, BotPace, GameEvent, GameState, Seat } from './types';
 
 /** Roughly how long a client needs to show an event, in ms. What is not listed happens alongside something else. */
 const SHOW: Partial<Record<GameEvent['e'], number>> = {
-  move: 650, castle: 900, breaking: 300, bounce: 500, promote: 500, mate: 1_700, petrify: 500, crack: 260, collapse: 1_100, tile: 1_000, freeze: 320, teleport: 700,
+  move: 650, castle: 900, dice: 900, drop: 500, prisoner: 250, breaking: 300, bounce: 500, promote: 500, mate: 1_700, petrify: 500, crack: 260, collapse: 1_100, tile: 1_000, freeze: 320, teleport: 700,
   swap: 700, convert: 400, bomb: 420, explode: 800, reveal: 1_300, clash: 320, spawn: 900, wave: 380, pot: 400, end: 600,
 };
 /** The horde comes as a swarm. */

@@ -3,10 +3,9 @@ import { MODES, type ModeId } from '@shared';
 import { sound } from '../audio';
 import { ModeArt } from './art';
 import { cx } from './bits';
+import { OPEN_MODES as IDS } from './modes';
 
-const IDS = Object.keys(MODES) as ModeId[];
-
-/** The seven modes as okey tiles. A radio group: arrows move, the chosen tile stands taller. */
+/** The modes as okey tiles. A radio group: arrows move, the chosen tile stands taller. */
 export function ModeRack({ value, onPick, readOnly }: { value: ModeId; onPick: (mode: ModeId) => void; readOnly?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const pick = (mode: ModeId) => {
@@ -23,7 +22,7 @@ export function ModeRack({ value, onPick, readOnly }: { value: ModeId; onPick: (
     box.current?.querySelectorAll('button')[next]?.focus();
   };
   return (
-    <div ref={box} class="istaka oyun-istakasi" role="radiogroup" aria-label="Oyun" aria-readonly={readOnly} onKeyDown={keys}>
+    <div ref={box} class={cx('istaka', 'oyun-istakasi', IDS.length > 8 && 'iki-sira')} role="radiogroup" aria-label="Oyun" aria-readonly={readOnly} onKeyDown={keys}>
       {IDS.map((id, i) => (
         <button
           key={id} type="button" role="radio" aria-checked={id === value} tabIndex={id === value ? 0 : -1} style={{ '--i': i }}

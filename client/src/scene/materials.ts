@@ -20,7 +20,7 @@ type Patch = {
 };
 
 /** Adds our instanced looks to a standard three.js material, so lights, shadows and reflections keep working. */
-function patch<T extends MeshStandardMaterial>(m: T, uniforms: Uniforms, key: string, p: Patch): T {
+export function patch<T extends MeshStandardMaterial>(m: T, uniforms: Uniforms, key: string, p: Patch): T {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader

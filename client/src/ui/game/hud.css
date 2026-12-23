@@ -9,9 +9,10 @@
 .oyuncular { --satir: 80px; --dudak: 7px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: var(--satir); gap: 0 6px; padding: 0 6px; }
 .oyuncular.n1 { grid-template-columns: minmax(0, 190px); justify-content: center; }
 .oyuncular.n2, .oyuncular.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.oyuncu { position: relative; display: grid; grid-template: auto auto / auto minmax(0, 1fr); align-content: center; gap: 3px 7px; padding: 3px 2px 8px; transition: transform 0.25s var(--tak); }
+.oyuncu { position: relative; display: grid; grid-template: auto auto / auto auto minmax(0, 1fr); align-content: center; gap: 3px 7px; padding: 3px 2px 8px; transition: transform 0.25s var(--tak); }
 .oyuncu .bardak { grid-area: 2 / 1; width: 25px; }
-.oyuncu .isim-tasi { --kalin: 3px; grid-area: 1 / 1 / 2 / 3; justify-content: flex-start; padding: 3px 6px 4px; gap: 5px; font-size: 0.9rem; min-height: 26px; }
+.oyuncu > .portre { grid-area: 2 / 2; --boy: 32px; align-self: center; }
+.oyuncu .isim-tasi { --kalin: 3px; grid-area: 1 / 1 / 2 / 4; justify-content: flex-start; padding: 3px 6px 4px; gap: 5px; font-size: 0.9rem; min-height: 26px; }
 .oyuncu .sembol { width: 13px; height: 13px; }
 .oyuncu .isim.uzun, .oyuncu .isim.cok-uzun { font-size: 0.65rem; }
 .oyuncu-alt { display: flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 650; line-height: 1; align-self: center; min-height: 14px; white-space: nowrap; overflow: hidden; color: #f3e3c4; }
@@ -223,8 +224,15 @@
   .oyun-sohbet > .sohbet { position: absolute; z-index: 13; right: 16px; bottom: 88px; width: 272px; height: min(480px, 100% - 290px); }
   .sohbetli .oyun-orta { margin-right: 280px; }
   .sohbetli .haber-yeri { padding-right: 14px; }
+  .sohbetli .cay-satiri { max-width: calc(100vw - 620px); }
 }
-@media (max-width: 385px) { .araclar { gap: 4px; } }
+@media (max-width: 385px) {
+  .araclar { gap: 4px; }
+  .oyuncu { column-gap: 5px; }
+  .oyuncu .bardak { width: 22px; }
+  .oyuncu > .portre { --boy: 26px; }
+  .oyuncu-alt { font-size: 0.7rem; }
+}
 .sonuc-sohbet { position: fixed; z-index: 13; right: 14px; top: calc(12px + env(safe-area-inset-top)); }
 .hesap { width: min(420px, 100%); padding: 8px 15px 9px; font-size: 0.9rem; }
 .hesap summary { min-height: 30px; display: flex; align-items: baseline; gap: 9px; cursor: pointer; font-family: var(--tabela); font-size: 1rem; color: #8f241b; list-style: none; }
@@ -249,14 +257,16 @@
 .b2 { --g: 0.22s; }
 .basamak .isim-tasi { font-size: 1rem; min-height: 58px; width: 100%; flex-direction: column; gap: 3px; padding: 7px 5px 9px; }
 .basamaktakiler:has(> :nth-child(2)) .isim-tasi { flex-direction: row; min-height: 40px; }
+.basamaktakiler:has(> :nth-child(2)) { --boy: 32px; }
 .basamak.b1 .isim-tasi { font-size: 1.1rem; }
+.sonuc-yuzler { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
 .basamak .ben::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2.5px var(--pirinc); }
 .blok { display: grid; align-content: start; justify-items: center; gap: 1px; padding-top: 9px; height: 68px; border-radius: 6px 6px 0 0; background: var(--damar), linear-gradient(#8a5434, #57311c); box-shadow: inset 0 6px 0 #b0774c, inset 0 7px 0 #3b2011, 0 14px 22px rgb(0 0 0 / 0.45); }
 .b1 .blok { height: 116px; }
 .b2 .blok { height: 90px; }
 .blok b { font-family: var(--tabela); font-weight: 400; font-size: 2rem; line-height: 1.15; }
 .blok small { font-size: 0.82rem; font-weight: 650; text-align: center; }
-.kalanlar { display: grid; gap: 6px; width: min(360px, 100%); }
+.kalanlar { display: grid; gap: 10px; width: min(360px, 100%); }
 .kalanlar li { display: flex; align-items: center; gap: 9px; font-weight: 600; }
 .kalanlar .isim { flex: 1; }
 .cay-satiri { display: grid; justify-items: center; gap: 12px; text-align: center; max-width: 100%; }
@@ -298,11 +308,13 @@
   .oyun { grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr); }
   .oyun-ust { grid-area: 1 / 1 / 2 / 2; width: 238px; align-content: start; padding: 20px 0 0 20px; gap: 14px; }
   .oyuncular, .oyuncular.n1, .oyuncular.n2, .oyuncular.n4 { --satir: 78px; --dudak: 9px; grid-template-columns: minmax(0, 1fr); padding: 0 11px; }
-  .oyuncu { gap: 8px 10px; padding: 0 0 7px; }
-  .oyuncu .bardak { grid-area: 1 / 1 / 3 / 2; width: 38px; align-self: center; }
-  .oyuncu .isim-tasi { grid-area: 1 / 2; font-size: 1.02rem; min-height: 31px; padding: 4px 9px 5px; }
-  .oyuncu .isim.uzun { font-size: 0.8rem; }
-  .oyuncu .isim.cok-uzun { font-size: 0.68rem; }
+  .oyuncu { gap: 8px 7px; padding: 0 0 7px; }
+  .oyuncu .bardak { grid-area: 1 / 1 / 3 / 2; width: 30px; align-self: center; }
+  .oyuncu > .portre { grid-area: 1 / 2 / 3 / 3; --boy: 46px; }
+  .oyuncu .isim-tasi { grid-area: 1 / 3; font-size: 0.85rem; min-height: 31px; padding: 4px 7px 5px; }
+  .oyuncu .isim.orta { font-size: 0.76rem; }
+  .oyuncu .isim.uzun { font-size: 0.66rem; }
+  .oyuncu .isim.cok-uzun { font-size: 0.58rem; }
   .oyuncu .sembol { width: 16px; height: 16px; }
   .oyuncu-alt { font-size: 0.86rem; align-self: start; }
   .sirasi { transform: translateX(14px) scale(1.04); }
@@ -337,7 +349,8 @@
   .son-hamleler { display: none; }
   .oyun-ust { grid-row: 1 / 3; width: 176px; padding: 8px 0 0 max(8px, env(safe-area-inset-left)); gap: 7px; }
   .oyuncular, .oyuncular.n1, .oyuncular.n2, .oyuncular.n4 { --satir: 53px; }
-  .oyuncu .bardak { width: 26px; }
+  .oyuncu .bardak { width: 22px; }
+  .oyuncu > .portre { --boy: 34px; }
   .oyuncu .isim-tasi { font-size: 0.86rem; min-height: 24px; }
   .oyuncu { gap: 4px 7px; padding-bottom: 9px; }
   .serit { padding-block: 5px; row-gap: 2px; }

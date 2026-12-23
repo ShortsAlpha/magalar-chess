@@ -2,12 +2,13 @@ import { useEffect, useMemo } from 'preact/hooks';
 import { TIMES, type ClassicRoomView } from '@shared/classic/net';
 import type { ClassicReserved } from '@shared';
 import { timeText } from '@shared/classic/tr';
-import type { Color } from '@shared/classic/types';
+import { START_FEN, type Color } from '@shared/classic/types';
 import { serverNow, tick } from '../../net/clock';
 import { go } from '../../net/route';
 import { me } from '../../net/store';
 import { accusative, andList, genitive } from '../../ui/ek';
 import { Button, Stop } from '../../ui/bits';
+import * as ahead from '../review/ahead';
 import { callTurn } from '../../ui/turn';
 import { myKind } from './cups';
 import { chat, chatShown, LiveChat, LiveChatButton, talking, tight } from './LiveChat';
@@ -26,6 +27,12 @@ export function LiveScreen({ code }: { code: string }) {
   const t = table.value, state = link.state.value;
   const busy = t?.status === 'playing' && mySide.value !== null;
   useEffect(() => { inGame.value = busy; return () => { inGame.value = false; }; }, [busy]);
+  // No engine while a game against a friend runs. When mine is over, its review begins behind the result slip.
+  useEffect(() => { if (t?.status === 'playing') ahead.halt(); }, [t?.status, t?.game]);
+  const over = !!t?.result && t.result.reason !== 'aborted' && mySide.value !== null, saved = t?.saved?.id;
+  useEffect(() => {
+    if (over && t!.moves.length > 1) ahead.review(START_FEN, t!.moves.map((m) => m.uci), { quiet: true, ...(saved ? { id: saved } : {}) });
+  }, [over, saved, t?.game]);
   const out = () => go(paths.lobby);
   if (state === 'missing') {
     return <Stop icon="ev" title="Böyle bir oyun yok" text={`${code} kodlu oyun kapanmış ya da kod yanlış. Biten oyunlar arşivde durur.`}><Button onClick={out}>Klasik’e dön</Button></Stop>;

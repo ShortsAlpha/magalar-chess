@@ -3,6 +3,9 @@ import type { ModeId, ModeInfo, TeamMode, TileId, TileInfo } from './types';
 
 const TEAMS: TeamMode[] = ['ffa', '2v2', '3v3', '2v2v2'];
 
+/** Modes that are not released yet: the lobby hides them and the server refuses them. Take one off the list to release it. */
+export const UNFINISHED: readonly ModeId[] = ['zar', 'esir', 'barut'];
+
 export const MODES: Record<ModeId, ModeInfo> = {
   meydan: {
     id: 'meydan', name: 'Meydan', tagline: 'Sırayla oyna, son kalan şah kazanır.',
@@ -66,6 +69,33 @@ export const MODES: Record<ModeId, ModeInfo> = {
       `${COOP.waves} dalgayı atlatın. Çaydanlık kırılırsa çaylar hepinizden.`,
     ],
     tempo: 'coop', army: 'guard', minSeats: 1, maxSeats: 6, teams: ['ffa'],
+  },
+  zar: {
+    id: 'zar', name: 'Zar', tagline: 'Zarda hangi taş gelirse onu oynarsın. Çift gelirse iki hamle.',
+    how: [
+      'Sıra sana gelince iki zar atılır, her yüzünde bir taş var. İkisinden birini oyna.',
+      'Çift gelirse o taşla iki hamle yaparsın.',
+      'Şahın tehdit altındaysa zar sayılmaz, istediğin taşla kurtar.',
+    ],
+    tempo: 'turn', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
+  },
+  esir: {
+    id: 'esir', name: 'Esir', tagline: 'Yediğin taş ıstakana gelir, sonra senin taşın olarak masaya iner.',
+    how: [
+      'Yediğin taş esir olur. Takım oyununda esir ortağına gider.',
+      'Hamle yapmak yerine bir esiri kendi yarındaki boş bir kareye koyabilirsin.',
+      'Konan taş araya girebilir ama iner inmez şah çekemez.',
+    ],
+    tempo: 'turn', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
+  },
+  barut: {
+    id: 'barut', name: 'Barut', tagline: 'Her yemede patlama olur, yanındakiler de gider.',
+    how: [
+      'Taş yiyen de yenen de patlar, çevresindeki taşları da götürür.',
+      'Yandaki piyonlara ve şahlara bir şey olmaz.',
+      'Şah yerse patlamaz. Patlama kendi şahını açıkta bırakamaz.',
+    ],
+    tempo: 'turn', army: 'full', minSeats: 2, maxSeats: 6, teams: TEAMS,
   },
 };
 

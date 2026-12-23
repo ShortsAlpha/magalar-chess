@@ -1,4 +1,4 @@
-import { cellAt, createBoard } from './board';
+import { cellAt, createBoard, distance } from './board';
 import { MODES } from './modes';
 import { COOP } from './tuning';
 import type { ArmyId, Board, BoardKind, BoardShape, CellId, ModeId, PieceType } from './types';
@@ -48,6 +48,39 @@ export function armyPlacements(board: Board, army: ArmyId, side: number): Placem
   if (board.kind === 'hex') return guard ? hexGuard(board, side) : hexArmy(board, HEX_ARMY, side);
   return armArmy(board, guard ? ARM_GUARD : ARM_ARMY, side, guard);
 }
+
+/** How far a cell is from a side of the board that somebody may sit at, on the hexagon from a corner; Infinity for sides it does not touch. */
+function fromSide(board: Board, cell: CellId, side: number): number {
+  const { a, b, sector } = board.cells[cell]!;
+  if (board.kind === 'hex') return distance(board, cell, walk(board, [[side, board.size]]));
+  const sides = SIDES[board.kind];
+  if (side === sector) return a;
+  if (side === (sector + 1) % sides) return b;
+  // Opposite sides exist only where there are four.
+  if (sides !== 4) return Infinity;
+  return 2 * board.size - 1 - (side === (sector + 2) % 4 ? a : b);
+}
+
+const halves = new WeakMap<Board, Map<string, CellId[]>>();
+/** The cells that are nearer to this seat's side than to that of anybody else; ties belong to nobody. */
+export function ownHalf(board: Board, seatCount: number, seat: number): readonly CellId[] {
+  let known = halves.get(board);
+  if (!known) halves.set(board, (known = new Map()));
+  const name = `${seatCount} ${seat}`;
+  let cells = known.get(name);
+  if (!cells) {
+    const sides = seatSides(board.kind, seatCount);
+    cells = board.cells.map((x) => x.id).filter((c) => {
+      const mine = fromSide(board, c, sides[seat]!);
+      return sides.every((side, x) => x === seat || fromSide(board, c, side) > mine);
+    });
+    known.set(name, cells);
+  }
+  return cells;
+}
+/** The row everything starts from; no pawn may stand there. */
+export const onBackRow = (board: Board, seatCount: number, seat: number, cell: CellId): boolean =>
+  fromSide(board, cell, seatSides(board.kind, seatCount)[seat]!) === 0;
 
 const SIDES = { square: 4, tri: 3, cross: 4, penta: 5 };
 

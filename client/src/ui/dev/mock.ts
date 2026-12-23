@@ -7,16 +7,20 @@
  *   &ileri=5 (bots play up to that round, or wave in Çaydanlık, before you see anything)
  *   &durum=bekle | sah | mat (I am mated after 5 s) | rakip-sah | elendi | botlar (only bots left) | uzakta | dalga | taht | catlak | hazir | tepki
  *   &kahve=0,2 (these seats drink coffee)  &fal=x (another game id, so other fortunes)
+ *   &kadro=tekir,dayi (these bots sit at the table, from the last seat on; in the waiting room at the third)
+ *   &yuzsuz (nobody has chosen a character, and I am asked)
  *   &eski (an older server without talk, gestures and orders)
  *   &sohbet (the others talk, throw a slipper, order an ayran, clink glasses)
  *   &haber (a friend comes in, opens a table, calls me); #davet=ornek-davet opens the door, any other invite is too old
  *   &son=kazandim | borclu | ikili | takim | coop | coopkayip   (with mock=sonuc)
  */
 import {
-  applyAction, attackersOf, boardFor, botAction, createGame, deflateView, finishNow, legalMoves, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
-  type ChatLine, type ClientMsg, type DrinkKind, type SeatExtras, type SocialClientMsg, type SocialServerMsg, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
+  applyAction, attackersOf, boardFor, botAction, CAST_IDS, castOf, createGame, FACES, lineFor, lineKey, deflateView, finishNow, legalMoves, MODES, nextWakeAt, setAuto, shiftClock, teamModesFor, teamOf, tick, viewFor,
+  type CastId, type ChatLine, type ClientMsg, type FaceId, type DrinkKind, type SeatExtras, type SocialClientMsg, type SocialServerMsg, type GameEvent, type GameResult, type GameState, type LobbyClientMsg, type LobbyServerMsg, type ModeId,
   type RoomView, type ServerMsg, type TeamMode,
 } from '@shared';
+import type { ClassicTable, GamePage, GameSummary } from '@shared/classic/net';
+import type { GamePlayer } from '@shared/classic/types';
 import { context, refreshChecks } from '@shared/rules';
 import { backend, type Wire } from '../../net/backend';
 
@@ -32,6 +36,10 @@ const names = q.has('uzun')
   : ['Oyuncu 1', 'Oyuncu 2', 'Oyuncu 3', 'Oyuncu 4', 'Oyuncu 5', 'Oyuncu 6'];
 const ids = names.map((_, i) => `p${i + 1}`);
 const mine = q.has('izle') ? 'p6' : 'p1';
+/** The characters of the players; an older server knows nothing of them. */
+const faces: Record<string, FaceId | null> = Object.fromEntries(ids.map((id, i) => [id, q.has('yuzsuz') || i === 2 ? null : FACES[i * 2]!]));
+const looks = (id: string | null) => (q.has('eski') || !id ? {} : { face: faces[id] ?? null });
+const cast = (q.get('kadro')?.split(',') ?? []).filter((x): x is CastId => CAST_IDS.includes(x as CastId));
 /** `&eski`: a server from before talk, gestures and rounds of drinks. */
 const EXTRAS = (q.has('eski') ? {} : { offer: null, simit: null }) as SeatExtras;
 const clone = <T>(x: T): T => structuredClone(x);
@@ -51,6 +59,25 @@ class MockWire implements Wire {
   drop(code = 1006): void { this.open = false; this.onclose?.({ code } as CloseEvent); }
 }
 
+/** Klasik: some games in the archive, against a regular, a friend, somebody from elsewhere, and one between others. */
+function shelf(): GamePage {
+  const friend = (i: number) => ({ id: ids[i]!, name: names[i]!, ...looks(ids[i]!) });
+  const bot = (id: CastId) => ({ name: castOf(id).name, bot: true });
+  const one = (n: number, white: GamePlayer, black: GamePlayer, more: Partial<GameSummary>): GameSummary => ({
+    id: `ornek${n}`, source: 'friend', white, black, result: '1-0', reason: 'mate', timeControl: { base: 600, increment: 0 }, plies: 61 + n, savedAt: Date.now() - n * 864e5,
+    owner: null, side: null, accuracy: null, opening: null, ...more,
+  });
+  return { games: [
+    one(0, friend(0), bot('taksici'), { source: 'bot', owner: friend(0), side: 'w', accuracy: { w: 82, b: 61 } }),
+    one(1, bot('emekli'), friend(0), { source: 'bot', owner: friend(0), side: 'b' }), one(2, friend(1), friend(0), { result: '1/2-1/2' }),
+    one(3, { name: 'Misafir 81' }, friend(0), { source: 'import', result: '0-1', side: 'b', owner: friend(0) }), one(4, friend(3), friend(2), { accuracy: { w: 77, b: 70 } }),
+  ], next: null };
+}
+const standings = (): ClassicTable => ({
+  players: names.map((name, i) => ({ id: ids[i]!, name, ...looks(ids[i]!), elo: 1200 + [40, 95, -30, 12, 0, 0][i]!, games: [5, 9, 4, 2, 0, 0][i]!, wins: 1, draws: 1, losses: 1 })),
+  duels: [{ a: 'p1', b: 'p2', aWins: 2, bWins: 3, draws: 1 }],
+});
+
 export function install(): void {
   let inside = state !== 'giris';
   if (location.pathname === '/' && ['lobi', 'lobi-bos'].includes(state)) {
@@ -66,16 +93,18 @@ export function install(): void {
   backend.request = async (path, init) => {
     await new Promise((done) => setTimeout(done, 80));
     if (state === 'kapali') throw new TypeError('offline');
-    if (path === '/api/me') return inside ? json({ me: { id: mine, name: names[ids.indexOf(mine)] }, invite: 'ornek-davet' }) : json({ error: 'Önce giriş yap.' }, 401);
+    if (path === '/api/me') return inside ? json({ me: { id: mine, name: names[ids.indexOf(mine)], ...looks(mine) }, invite: 'ornek-davet' }) : json({ error: 'Önce giriş yap.' }, 401);
     if (path === '/api/logout') { inside = false; return json({ ok: true }); }
     if (path === '/api/login') {
       const { code, invite, playerId } = JSON.parse(init!.body as string) as { code?: string; invite?: string; playerId?: string };
       if (invite && invite !== 'ornek-davet') return json({ error: 'Bu davetin süresi dolmuş. Arkadaşından yenisini iste.' }, 401);
       if (!invite && code !== 'cay') return json({ error: 'Kod tutmadı. Gruptan doğrusunu iste.' }, 403);
-      if (!playerId) return json({ players: names.map((name, i) => ({ id: ids[i], name, taken: i === 2 || i === 4 })) });
+      if (!playerId) return json({ players: names.map((name, i) => ({ id: ids[i], name, taken: i === 2 || i === 4, ...looks(ids[i]!) })) });
       inside = true;
-      return json({ me: { id: playerId, name: names[ids.indexOf(playerId)] }, invite: 'ornek-davet' });
+      return json({ me: { id: playerId, name: names[ids.indexOf(playerId)], ...looks(playerId) }, invite: 'ornek-davet' });
     }
+    if (path.startsWith('/api/klasik/games?')) return json(shelf());
+    if (path === '/api/klasik/table') return json(standings());
     return json({ error: 'yok' }, state === 'yok' ? 404 : 426);
   };
 
@@ -104,8 +133,8 @@ function lobbyState(): LobbyServerMsg {
   const teas = empty ? [0, 0, 0, 0, 0, 0] : [3, 11, 0, 5, 7, 1];
   const here = location.pathname.startsWith('/masa/') ? room.seats.map((s) => s.playerId) : [];
   return {
-    t: 'lobby', me: { id: mine, name: names[ids.indexOf(mine)]! },
-    players: names.map((name, i) => ({ id: ids[i]!, name, online: empty ? i === 0 : full || (i !== 3 && i !== 5), room: here.includes(ids[i]!) ? 'CAY7K' : empty || !i ? null : i < 3 ? 'KAHVE' : full || i === 4 ? 'SEKER' : null })),
+    t: 'lobby', me: { id: mine, name: names[ids.indexOf(mine)]!, ...looks(mine) },
+    players: names.map((name, i) => ({ id: ids[i]!, name, ...looks(ids[i]!), online: empty ? i === 0 : full || (i !== 3 && i !== 5), room: here.includes(ids[i]!) ? 'CAY7K' : empty || !i ? null : i < 3 ? 'KAHVE' : full || i === 4 ? 'SEKER' : null })),
     rooms: empty ? [] : [
       { code: 'KAHVE', mode: 'istaka', status: 'waiting', hostName: names[1]!, seated: [names[1]!, names[2]!], seatCount: 4 },
       { code: 'SEKER', mode: 'taht', status: 'playing', hostName: names[4]!, seated: [names[4]!, full ? names[3]! : 'Bot Cezve', full ? names[5]! : 'Bot Semaver'], seatCount: 3 },
@@ -122,6 +151,13 @@ function visitors(wire: MockWire): void {
   setTimeout(() => wire.tell({ t: 'invite', from: { id: host.id, name: host.name }, path: '/masa/DEMLK', mode: 'istaka' }), 9000);
 }
 function lobbyHears(msg: LobbyClientMsg, wire: MockWire): void {
+  if (msg.t === 'face') {
+    faces[mine] = msg.id;
+    for (const s of room.seats) if (s.playerId === mine) s.face = msg.id;
+    wire.tell(lobbyState());
+    seat0?.tell({ t: 'room', room: clone(room) });
+    return;
+  }
   if (msg.t !== 'create') return;
   room = freshRoom(msg.mode, 4);
   wire.tell({ t: 'created', code: 'CAY7K' });
@@ -139,8 +175,9 @@ function freshRoom(m: ModeId, n: number): RoomView {
   const seats = Array.from({ length: n }, (_, seat) => {
     const taken = state !== 'masa' || seat < Math.min(3, n - 1);
     const bot = state === 'masa' && seat === 2;
-    const spare = (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
-    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : bot || spare ? 'Bot Cezve' : names[seat]!, bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind, ...EXTRAS };
+    const sits = state === 'masa' ? (bot ? cast[0] : undefined) : cast[n - 1 - seat];
+    const spare = !!sits || (q.has('izle') && seat === 5) || (durum === 'botlar' && seat > 0);
+    return { seat, playerId: !taken || bot || spare ? null : ids[seat]!, name: !taken ? null : sits ? castOf(sits).short : bot || spare ? 'Bot Cezve' : names[seat]!, ...(sits ? { cast: sits } : {}), ...looks(!taken || bot || spare ? null : ids[seat]!), bot: bot || spare, team: teamOf(m, takim, seat), online: seat !== 1 || state !== 'masa', drink: (q.get('kahve')?.includes(String(seat)) ? 'kahve' : 'cay') as DrinkKind, ...EXTRAS };
   });
   return {
     code: 'CAY7K', gameId: q.get('fal') ?? 'ornek', hostId: q.has('misafir') || q.has('izle') ? 'p2' : mine, status: state === 'masa' || state === 'lobi' ? 'waiting' : 'playing',
@@ -206,6 +243,15 @@ function chatter(): void {
     [10_500, () => social({ t: 'gesture', from: 2, to: null, kind: 'alkis' })],
   ];
   for (const [ms, run] of talk) setTimeout(run, ms);
+  for (const s of r.seats) {
+    if (!s.cast) continue;
+    const speak = (moment: 'hello' | 'capture') => {
+      const what = lineFor(s.cast!, moment, [], Math.random())!;
+      social({ t: 'chat', fresh: true, lines: [{ id: ++lineCount, at: 0, by: `bot-${s.seat}`, name: s.name!, seat: s.seat, bot: true, scope: 'all', text: what.text, cast: s.cast!, line: lineKey(s.cast!, what) }] });
+    };
+    setTimeout(() => speak('hello'), 1000 + s.seat * 2500);
+    setTimeout(() => speak('capture'), 16_000 + s.seat * 2500);
+  }
 }
 const wireSip = (seat: number) => seat0?.tell({ t: 'sip', seat });
 
@@ -228,12 +274,16 @@ function roomHears(msg: ClientMsg | SocialClientMsg, wire: MockWire): void {
     case 'chat': case 'throw': case 'gesture': case 'answer': case 'order': return company(msg, tellRoom);
     case 'sit':
       for (const s of room.seats) if (s.playerId === mine) Object.assign(s, { playerId: null, name: null });
-      Object.assign(room.seats[msg.seat]!, { playerId: mine, name: names[0]!, bot: false, online: true });
+      Object.assign(room.seats[msg.seat]!, { playerId: mine, name: names[0]!, bot: false, online: true, cast: undefined, ...looks(mine) });
       return tellRoom();
     case 'stand':
       for (const s of room.seats) if (s.playerId === mine) Object.assign(s, { playerId: null, name: null });
       return tellRoom();
-    case 'bot': Object.assign(room.seats[msg.seat]!, { bot: msg.on, name: msg.on ? 'Bot Cezve' : null }); return tellRoom();
+    case 'bot': {
+      const who = msg.cast ?? CAST_IDS.filter((x) => !room.seats.some((s) => s.cast === x))[Math.floor(Math.random() * 11)]!;
+      Object.assign(room.seats[msg.seat]!, { bot: msg.on, name: msg.on ? castOf(who).short : null, cast: msg.on ? who : undefined });
+      return tellRoom();
+    }
     case 'team': room.seats[msg.seat]!.team = msg.team; return tellRoom();
     case 'config': {
       const c = { ...room.config, ...msg.patch };
@@ -277,7 +327,7 @@ function start(): void {
   const { config, seats } = room;
   game = createGame({
     mode: config.mode, board: config.board, teams: config.teams, turnMs: config.turnMs, seed: 7,
-    seats: seats.map((s) => ({ seat: s.seat, name: s.name ?? 'Bot Cezve', playerId: s.playerId, bot: !s.playerId, team: s.team })),
+    seats: seats.map((s) => ({ seat: s.seat, name: s.name ?? 'Bot Cezve', playerId: s.playerId, bot: !s.playerId, team: s.team, ...(s.cast ? { cast: s.cast } : {}) })),
   }, Date.now());
   if (q.has('ileri')) forward(game, Number(q.get('ileri')));
   pose(game);

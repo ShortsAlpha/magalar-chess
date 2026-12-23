@@ -1,4 +1,4 @@
-import type { PlayerRef } from '@shared';
+import { UNFINISHED, type ModeId, type PlayerRef } from '@shared';
 import type { Archive } from './classic/archive';
 import type { ClassicRoom } from './classic/room';
 import type { Lobby } from './lobby';
@@ -16,6 +16,8 @@ export interface Env {
   SESSION_SECRET?: string;
   /** Tests only: multiplies how long a table waits for people who are away, e.g. 0.05. */
   WAIT_SCALE?: string;
+  /** Tests only: 'open' lets tables play the modes that are not released yet. */
+  UNFINISHED_MODES?: string;
 }
 
 const DEFAULT_PLAYERS = ['Oyuncu 1', 'Oyuncu 2', 'Oyuncu 3', 'Oyuncu 4', 'Oyuncu 5', 'Oyuncu 6'];
@@ -62,3 +64,6 @@ export function send(ws: WebSocket, text: string): void {
     // The socket is gone; its close event does the rest.
   }
 }
+
+/** A mode nobody may play yet. */
+export const isClosed = (env: Env, mode: ModeId): boolean => UNFINISHED.includes(mode) && env.UNFINISHED_MODES !== 'open';

@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import { sound } from '../audio';
+import { keepQuiet } from '../audio/voices';
 
 /**
  * Nobody misses their turn: chime, vibration, a reminder and ticking, and, while the page is out of sight, the title,
@@ -18,6 +19,9 @@ export interface Turn {
 
 const TITLE = 'Sıra sende';
 const TICK_FROM = 5;
+/** No bot begins to talk in my last seconds. */
+const HUSH_MS = 10_000;
+const CHIME_MS = 1200;
 const ASKED = 'haber-soruldu';
 
 let over: (() => void) | null = null;
@@ -25,6 +29,7 @@ let over: (() => void) | null = null;
 /** Calls the player. The result ends the call; a new call ends the one before by itself. */
 export function callTurn(turn: Turn): () => void {
   over?.();
+  keepQuiet(CHIME_MS, true);
   sound.turn();
   // Browsers complain about a vibration before the first touch.
   if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([90, 70, 90]);
@@ -34,6 +39,7 @@ export function callTurn(turn: Turn): () => void {
   const watch = setInterval(() => {
     const left = turn.left?.();
     if (left == null || !turn.total) return;
+    if (left < HUSH_MS) keepQuiet(250);
     const seconds = Math.ceil(left / 1000);
     if (seconds > 0 && seconds < ticked && seconds <= TICK_FROM) {
       ticked = seconds;

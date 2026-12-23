@@ -2,8 +2,11 @@ import { useEffect, useRef } from 'preact/hooks';
 import type { ButtonHTMLAttributes, ComponentChildren, RefObject } from 'preact';
 import { serverNow, tick } from '../net/clock';
 import { notice } from '../net/store';
+import type { CastId } from '@shared';
 import { sound, toggleMute, muted } from '../audio';
+import { toggleVoices, voicesOff } from '../audio/voices';
 import { Icon, Symbol, type IconName } from './art';
+import { Portrait } from './Portrait';
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
 
@@ -13,12 +16,22 @@ export function fit(name: string): string {
   return n > 15 ? 'cok-uzun' : n > 11 ? 'uzun' : n > 8 ? 'orta' : '';
 }
 
-/** A name on an ivory tile, with the seat's symbol when it has one. */
-export function NameTile({ name, seat, children, class: cls }: {
-  name: string; seat?: number | null; children?: ComponentChildren; class?: string;
+/** The picture of whoever sits on a chair: a bot, a person, or nobody anyone knows by face. */
+export function SeatFace({ cast, player, name, seat, size, lost }: {
+  cast: CastId | undefined; player: string | null; name: string; seat: number; size: number; lost?: boolean;
+}) {
+  const ring = `var(--koltuk-${seat})`;
+  if (cast) return <Portrait cast={cast} size={size} ring={ring} lost={lost ?? false} />;
+  return player ? <Portrait player={player} name={name} size={size} ring={ring} color={`var(--yazi-${seat})`} /> : null;
+}
+
+/** A name on an ivory tile, with the seat's symbol when it has one. `face` goes before the name. */
+export function NameTile({ name, seat, face, children, class: cls }: {
+  name: string; seat?: number | null; face?: ComponentChildren; children?: ComponentChildren; class?: string;
 }) {
   return (
     <span class={cx('tas', 'isim-tasi', cls)} style={seat == null ? undefined : { '--yazi': `var(--yazi-${seat})` }}>
+      {face}
       {seat != null && <Symbol seat={seat} />}
       <span class={cx('isim', fit(name))} title={name}>{name}</span>
       {children}
@@ -33,11 +46,11 @@ export function secondsLeft(until: number | null | undefined): number | null {
 }
 export const clockText = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-export function RoundButton({ icon, label, pressed, onClick, buttonRef, expanded }: {
-  icon: IconName; label: string; pressed?: boolean; expanded?: boolean; onClick: () => void; buttonRef?: RefObject<HTMLButtonElement>;
+export function RoundButton({ icon, label, pressed, onClick, buttonRef, expanded, disabled }: {
+  icon: IconName; label: string; pressed?: boolean; expanded?: boolean; disabled?: boolean; onClick: () => void; buttonRef?: RefObject<HTMLButtonElement>;
 }) {
   return (
-    <button ref={buttonRef} type="button" class="yuvarlak" aria-label={label} title={label} aria-pressed={pressed} aria-expanded={expanded} onClick={onClick}>
+    <button ref={buttonRef} type="button" class="yuvarlak" aria-label={label} title={label} aria-pressed={pressed} aria-expanded={expanded} disabled={disabled} onClick={onClick}>
       <Icon name={icon} />
     </button>
   );
@@ -45,6 +58,12 @@ export function RoundButton({ icon, label, pressed, onClick, buttonRef, expanded
 
 export function MuteButton() {
   return <RoundButton icon={muted.value ? 'sessiz' : 'ses'} label={muted.value ? 'Sesi aç' : 'Sesi kapat'} onClick={toggleMute} />;
+}
+
+/** "Bot sesleri": belongs beside the sound button wherever bots talk. Without any sound there is nothing left to switch. */
+export function VoiceButton() {
+  const off = voicesOff.value;
+  return <RoundButton icon={off || muted.value ? 'suskun' : 'sesli'} label={muted.value ? 'Bot sesleri, ses kapalı' : off ? 'Bot seslerini aç' : 'Bot seslerini kapat'} disabled={muted.value} onClick={toggleVoices} />;
 }
 
 export function Button({ kind = 'ana', children, onClick, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {

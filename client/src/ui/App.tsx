@@ -9,6 +9,7 @@ import { Button, Notice, Stop } from './bits';
 import { Game } from './game/Game';
 import { SlowNote } from './SlowNote';
 import { Visitors } from './Invite';
+import { FaceChoice } from './Kadro';
 import { Lobby } from './Lobby';
 import { Login } from './Login';
 import { Room } from './Room';
@@ -56,6 +57,7 @@ export function App() {
       <Screen />
       {who && !playing && where !== 'klasik' && <SlowNote />}
       {who && !playing && !busy && <Visitors />}
+      {who && !playing && !busy && <FaceChoice ask={!code && (where === 'doors' || where === 'arcade')} />}
       <Notice />
     </>
   );

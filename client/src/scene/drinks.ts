@@ -310,6 +310,11 @@ export class Drinks {
     this.left[seat] = left;
   }
 
+  /** What else may stand on the felt: plates and trays. */
+  others(): { at: Pt; r: number }[] {
+    return [...this.simitAt.slice(0, this.count).map((at) => ({ at, r: 0.47 })), ...this.trayAt.slice(0, this.count).map((at) => ({ at, r: 0.58 }))];
+  }
+
   /** Where something thrown at a seat comes down. */
   landing(seat: number): Pt {
     return this.landAt[seat] ?? [this.x[seat] ?? 0, this.z[seat] ?? 0];

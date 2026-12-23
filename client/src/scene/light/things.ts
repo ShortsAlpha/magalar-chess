@@ -318,19 +318,12 @@ export function drawFrame(g: Ctx, picture: (r: number) => void, look: { out: boo
   g.stroke();
   disc(1, brass);
   disc(0.9, look.out ? '#2E2C28' : '#5A3412');
-  g.save();
   picture(0.86);
-  g.restore();
-  g.beginPath();
-  g.arc(0, 0, 0.86, 0, TAU);
-  g.clip();
   if (look.out) {
     g.globalCompositeOperation = 'saturation';
-    g.fillStyle = '#808080';
-    g.fillRect(-1, -1, 2, 2);
+    disc(0.87, '#808080');
     g.globalCompositeOperation = 'source-over';
-    g.fillStyle = 'rgba(12,16,15,0.45)';
-    g.fillRect(-1, -1, 2, 2);
+    disc(0.87, 'rgba(12,16,15,0.45)');
   }
   if (look.juice <= 0) return;
   g.globalAlpha = look.juice;

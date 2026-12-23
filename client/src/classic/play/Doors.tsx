@@ -4,6 +4,7 @@ import { go } from '../../net/route';
 import { leaveSession, lobby, lobbyLink } from '../../net/store';
 import { andList } from '../../ui/ek';
 import { MuteButton, RoundButton } from '../../ui/bits';
+import { HOW_MANY } from '../../ui/modes';
 import { SHAPES } from '../board/pieces';
 import { Friends, InviteButton } from './borrowed';
 import './doors.css';
@@ -32,7 +33,7 @@ export function Doors({ classic }: { classic: ClassicSummary[] }) {
       <div class="kahve-ahali">{data && <Friends />}</div>
       <div class="kahve-oda">
         <Place
-          to="/arcade" cls="orta" name="Arcade" text="Yedi oyun, iki ila altı kişi. Tahta her elde başka."
+          to="/arcade" cls="orta" name="Arcade" text={`${HOW_MANY[0]!.toLocaleUpperCase('tr')}${HOW_MANY.slice(1)}, iki ila altı kişi. Tahta her elde başka.`}
           who={atArcade} empty="Masa boş, taşlar hazır." call={free ? `${free} masa oyuncu bekliyor` : ''} art={<RoundTable />}
         />
         <Place

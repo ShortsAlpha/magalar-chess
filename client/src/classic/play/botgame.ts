@@ -9,6 +9,7 @@ import { Engine } from '../engine';
 import { archive } from './archive';
 import { botOf, type BotId } from './bots';
 import { decide, pause, work } from './brain';
+import * as ahead from '../review/ahead';
 import { drink } from './cups';
 import * as hear from '../sounds';
 
@@ -71,6 +72,8 @@ function awake(): void {
 
 export function begin(bot: BotId, side: Color, time: TimeId): void {
   stopThinking();
+  ahead.halt();
+  ahead.forgetAll();
   const base = TIMES[time] ? TIMES[time].base * 1000 : null;
   put({
     v: 2, key: crypto.randomUUID(), bot, side, time, startedAt: Date.now(), moves: [], lefts: [],
@@ -90,8 +93,15 @@ function advance(m: BotMatch, move: PlayedMove): void {
 }
 function finish(m: BotMatch): void {
   put(m);
-  if (!m.result) { think(); return; }
+  ahead.pause();
+  if (!m.result) {
+    think();
+    if (present && turnOfMatch(m) === m.side) ahead.ponder(m.moves);
+    return;
+  }
   stopThinking();
+  // The review begins behind the result slip.
+  if (m.moves.length > 1) ahead.review(START_FEN, m.moves, { quiet: true });
   hear.over(m.result.result, m.side);
   keep(m);
 }
@@ -213,10 +223,12 @@ export function arrive(): () => void {
   };
   addEventListener('storage', elsewhere);
   think();
+  if (m && !m.result && turnOfMatch(m) === m.side) ahead.ponder(m.moves);
   void deliver();
   return () => {
     present = false;
     stopThinking();
+    ahead.rest();
     mind.value = 'idle';
     removeEventListener('storage', elsewhere);
     const running = engine;
@@ -259,7 +271,11 @@ export async function deliver(): Promise<void> {
         say(e.message);
       }
       write(UNSENT, (read<Unsent[]>(UNSENT) ?? []).filter((x) => x.key !== key));
-      if (id && match.value?.key === key) put({ ...match.value, saved: id });
+      if (id && match.value?.key === key) {
+        const m = match.value;
+        put({ ...m, saved: id });
+        if (present) ahead.review(START_FEN, m.moves, { quiet: true, id });
+      }
     }
     saving.value = 'idle';
   } catch { saving.value = 'failed'; } finally { delivering = false; }

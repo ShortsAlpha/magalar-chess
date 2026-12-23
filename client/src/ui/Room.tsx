@@ -1,16 +1,20 @@
+import { useSignal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { MODES, teamModesFor, TURN_MS_CHOICES, type BotPace, type RoomConfig, type RoomView, type TeamMode } from '@shared';
+import { sound } from '../audio';
 import { KLASIK } from '../net/doors';
 import { go } from '../net/route';
 import { amHost, me, room, roomLink, tell } from '../net/store';
 import { Crown, Icon, SEAT_NAMES } from './art';
-import { Button, cx, MuteButton, NameTile, RoundButton } from './bits';
+import { Button, cx, MuteButton, NameTile, RoundButton, SeatFace, VoiceButton } from './bits';
 import { Says } from './Chat';
 import { Drink, DrinkChoice } from './Drink';
 import { chat, personAt } from './social';
 import { chatShown, TableChat, TableChatButton } from './TableChat';
 import { drinkOf, myDrink, pickDrink } from './drinks';
 import { andList } from './ek';
+import { canChoose, choosing } from './faces';
+import { BotChoice } from './Kadro';
 import { LookButton } from './Look';
 import { CallOver, InviteButton } from './Invite';
 import { ModeRack } from './ModeRack';
@@ -39,6 +43,7 @@ export function Room() {
         <TableChatButton />
         <LookButton down />
         <MuteButton />
+        {r.seats.some((s) => s.bot) && <VoiceButton />}
       </header>
       {!online && <p class="kagit serit-not" role="status">Bağlantı koptu, yeniden bağlanıyor…</p>}
 
@@ -100,6 +105,9 @@ function SeatTable({ r, host }: { r: RoomView; host: boolean }) {
   const { angles } = shapeOf(mode, r.seats.length);
   const mine = r.seats.find((s) => s.playerId === me.value?.id)?.seat;
   const turn = angles[mine ?? 0]! - Math.PI / 2;
+  /** The bot somebody else shall take the place of. */
+  const swap = useSignal<number | null>(null);
+  const swapped = swap.value === null ? undefined : r.seats[swap.value];
   return (
     <div class={cx('yuvarlak-masa', teams !== 'ffa' && 'takimli')}>
       <div class="masa-ortu"><BoardPicture mode={mode} count={r.seats.length} turn={turn} /></div>
@@ -112,9 +120,11 @@ function SeatTable({ r, host }: { r: RoomView; host: boolean }) {
             <li key={s.seat} style={style} class={cx('koltuk', s.seat === mine && 'benim')}>
               {s.playerId || s.bot ? (
                 <span class={cx('oturan', !s.bot && !s.online && 'dustu')}>
-                  <NameTile name={s.name ?? 'Bot'} seat={s.seat}>
+                  <NameTile name={s.name ?? 'Bot'} seat={s.seat} face={<SeatFace cast={s.cast} player={s.playerId} name={s.name ?? ''} seat={s.seat} size={46} />}>
                     {s.playerId === r.hostId && <Crown />}
                     {s.bot && <Icon name="bot" />}
+                    {s.cast && host && <button type="button" class="degistir" aria-label={`${s.name}, botu değiştir`} title="Botu değiştir" onClick={() => { sound.tile(); swap.value = s.seat; }} />}
+                    {s.seat === mine && canChoose.value && <button type="button" class="degistir" aria-label="Karakterini seç" title="Karakterini seç" onClick={() => { sound.tile(); choosing.value = true; }} />}
                   </NameTile>
                   <Drink kind={drinkOf(s.seat)} />
                   <Says said={chat.bubbles.value[personAt(s.playerId, s.seat)]} />
@@ -136,6 +146,10 @@ function SeatTable({ r, host }: { r: RoomView; host: boolean }) {
           );
         })}
       </ol>
+      <BotChoice
+        open={!!swapped?.bot} now={swapped?.cast} here={r.seats.map((s) => s.cast)}
+        onPick={(cast) => tell({ t: 'bot', seat: swap.peek()!, on: true, cast })} onClose={() => { swap.value = null; }}
+      />
     </div>
   );
 }

@@ -1,10 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  MODES, type CoopBest, type LedgerRow, type LobbyServerMsg, type ModeId, type RoomSummary, type ClassicReserved,
+  isFace, MODES, type CoopBest, type FaceId, type LedgerRow, type LobbyServerMsg, type ModeId, type RoomSummary, type ClassicReserved,
 } from '@shared';
 import type { ClassicSummary, ColorWish, TimeId } from '@shared/classic/net';
 import { isTime, isWish } from './classic/messages';
-import { classicOf, hangUp, nameOf, PLAYER_HEADER, roomOf, roster, send, type Env } from './env';
+import type { FaceList } from './faces';
+import { classicOf, hangUp, isClosed, nameOf, PLAYER_HEADER, roomOf, roster, send, type Env } from './env';
 
 /** No letters that look alike, and none that change under Turkish upper case. */
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
@@ -63,6 +64,12 @@ export class Lobby extends DurableObject<Env> {
       address, now + WRONG_CODES_MS,
     );
     return 'wrong';
+  }
+
+  /** The characters people have chosen; nobody who is no longer on the list. */
+  faces(): FaceList {
+    const all = this.ctx.storage.kv.get<FaceList>('faces') ?? {};
+    return Object.fromEntries(roster(this.env).flatMap(({ id }) => (all[id] ? [[id, all[id]]] : [])));
   }
 
   online(): string[] {
@@ -137,7 +144,7 @@ export class Lobby extends DurableObject<Env> {
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string' || message.length > 500) return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
-    let msg: Partial<Record<'t' | 'mode' | 'playerId' | 'path' | 'time' | 'color' | 'friend', unknown>> | null;
+    let msg: Partial<Record<'t' | 'mode' | 'playerId' | 'path' | 'time' | 'color' | 'friend' | 'id', unknown>> | null;
     try {
       msg = JSON.parse(message) as typeof msg;
     } catch {
@@ -146,12 +153,14 @@ export class Lobby extends DurableObject<Env> {
     if (msg?.t === 'invite' && typeof msg.playerId === 'string' && typeof msg.path === 'string') {
       return this.invite(ws, msg.playerId, msg.path);
     }
+    if (msg?.t === 'face' && (msg.id === null || isFace(msg.id))) return this.chooseFace(ws, msg.id);
     if (msg?.t === 'createClassic' && isTime(msg.time) && isWish(msg.color) && (msg.friend === undefined || typeof msg.friend === 'string')) {
       return this.createClassic(ws, msg.time, msg.color, msg.friend ?? null);
     }
     if (msg?.t !== 'create' || typeof msg.mode !== 'string' || !Object.hasOwn(MODES, msg.mode)) {
       return this.refuse(ws, 'Bu mesaj anlaşılmadı.');
     }
+    if (isClosed(this.env, msg.mode as ModeId)) return this.refuse(ws, 'Bu mod daha hazır değil.');
     if (this.rooms().length >= MAX_ROOMS) return this.refuse(ws, 'Çok fazla açık masa var. Birine otur ya da biraz bekle.');
     const code = this.freeCode();
     await roomOf(this.env, code).open(code, this.playerOf(ws), msg.mode as ModeId);
@@ -165,6 +174,24 @@ export class Lobby extends DurableObject<Env> {
 
   override webSocketError(ws: WebSocket): void {
     this.broadcast(ws);
+  }
+
+  private chooseFace(ws: WebSocket, id: FaceId | null): void {
+    const me = this.playerOf(ws);
+    const faces = this.faces();
+    if ((faces[me] ?? null) === id) return;
+    const owner = id && Object.keys(faces).find((x) => faces[x] === id);
+    if (owner) return this.refuse(ws, `Bu karakteri ${nameOf(this.env, owner)} seçti. Başka birini seç.`);
+    if (id) faces[me] = id;
+    else delete faces[me];
+    this.ctx.storage.kv.put('faces', faces);
+    this.broadcast();
+    // Rooms where nobody is ask for the list themselves once somebody comes in.
+    const told = [
+      ...this.rooms().filter((r) => r.present.length).map((r) => roomOf(this.env, r.summary.code).setFaces(faces)),
+      ...this.classic().filter((r) => r.present.length).map((r) => classicOf(this.env, r.code).setFaces(faces)),
+    ];
+    this.ctx.waitUntil(Promise.allSettled(told));
   }
 
   private async createClassic(ws: WebSocket, time: TimeId, color: ColorWish, friend: string | null): Promise<void> {
@@ -265,9 +292,13 @@ export class Lobby extends DurableObject<Env> {
   private broadcast(leaving?: WebSocket): void {
     const sockets = this.ctx.getWebSockets().filter((ws) => ws !== leaving && ws.readyState === WebSocket.OPEN);
     if (!sockets.length) return;
-    const players = roster(this.env);
+    const faces = this.faces();
+    const players = roster(this.env).map((x) => ({ ...x, face: faces[x.id] ?? null }));
     const rooms = this.rooms();
-    const classics = this.classic();
+    const faced = <T extends { id: string } | null | undefined>(x: T): T => (x ? { ...x, face: faces[x.id] ?? null } : x);
+    const classics = this.classic().map((g) => ({
+      ...g, host: faced(g.host), white: faced(g.white), black: faced(g.black), reserved: faced(g.reserved),
+    }));
     const here = new Set(sockets.map((ws) => this.playerOf(ws)));
     const rows = new Map(
       this.sql.exec<{ player: string; games: number; wins: number; teas: number }>('SELECT * FROM ledger').toArray()

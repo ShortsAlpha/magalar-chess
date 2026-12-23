@@ -9,6 +9,7 @@ import { Button, cx } from '../bits';
 import { nudge, recall, tableBusy, tableState } from '../table';
 import { answerNotes, callTurn, offerNotes } from '../turn';
 import { legal, stance, turnTotal } from './control';
+import { diceText } from './dice';
 import { missed, moveText } from './moves';
 
 /** Runs once the table has stopped moving, or after `max` ms. Returns a canceller. */
@@ -43,7 +44,8 @@ export function MyTurn({ v }: { v: GameView }) {
     let end: (() => void) | undefined;
     let gone: ReturnType<typeof setTimeout> | undefined;
     let waiting: (() => void) | undefined;
-    const stop = whenSettled(1500, () => {
+    // Dice want to be seen first.
+    const stop = whenSettled(v.dice ? 2600 : 1500, () => {
       done.current = key;
       const now = view.peek()!;
       const moves = now.movesLeft;
@@ -55,7 +57,7 @@ export function MyTurn({ v }: { v: GameView }) {
       const text = kind === 'plan' ? 'Şimdi planla' : kind === 'coop' ? 'Sıra bizde' : 'Sıra sende';
       const say = () => {
         const seconds = Math.max(1, Math.round(Math.min(left() ?? Infinity, turnTotal(now)) / 1000));
-        return kind === 'plan' ? `En çok ${SECRET.movesPerRound} gizli hamle, ${seconds} saniye` : kind === 'coop' ? `${moves} hamlen var, ${seconds} saniye` : `${seconds} saniyen var`;
+        return kind === 'plan' ? `En çok ${SECRET.movesPerRound} gizli hamle, ${seconds} saniye` : kind === 'coop' ? `${moves} hamlen var, ${seconds} saniye` : now.dice ? diceText(now.dice) : `${seconds} saniyen var`;
       };
       const lately = missed(now, seat);
       end = callTurn({
@@ -70,7 +72,8 @@ export function MyTurn({ v }: { v: GameView }) {
         shown = true;
         tile.value = { text, sub: say(), n: ++count };
         gone = setTimeout(() => { tile.value = null; }, TILE_MS);
-        recall(lately.map((m) => ({ seat: m.seat, from: m.from, to: m.to, captured: m.took !== null })));
+        // What was put down from a rack has come from nowhere.
+        recall(lately.filter((m) => !m.drop).map((m) => ({ seat: m.seat, from: m.from, to: m.to, captured: m.took !== null })));
         nudge(now.pieces.filter((p) => p.owner === seat && p.cell !== null && legal(now, p).length).map((p) => p.id));
       };
       document.addEventListener('visibilitychange', back);

@@ -6,16 +6,19 @@ import { BRASS, IVORY, tintOf } from '../colors';
 import { idleView } from '../idle';
 import { listen } from '../input';
 import { Reminder } from '../reminder';
+import { diceSpots, poseOfDie, seedOf, throwOf } from '../roll';
+import type { DicePlaces } from '../roll';
 import { routeOf } from '../route';
 import { Portraits } from '../portraits';
 import { besideDrink, drinkSpots, faceSpots, reachOf } from '../shape';
-import type { Beside, Faces, Pt } from '../shape';
+import type { Beside, Eye, Faces, Pt } from '../shape';
 import { ease } from '../timeline';
 import type { Beat, Drink, GestureKind, Insets, Recalled, SceneStats, Selection, TableScene } from '../types';
 import { plan } from './batch';
 import type { Batch, Effect, Ghost, Scene } from './batch';
 import { boxOf, CRACKED, Floor, Ground, HOLE, Look, meet, path, WHOLE, WOODS } from './ground';
 import type { Box, Ctx } from './ground';
+import { drawDie } from './die';
 import { drawPot, shard, TOKEN_REACH, Tokens } from './sprites';
 import { drawDrink, drawFrame, drawSimit, drawThing, drawTray } from './things';
 
@@ -100,7 +103,8 @@ export class LightTable implements TableScene, Scene {
   private sparks: { id: number; e: Effect; since: number }[] = [];
   private sparkCount = 0;
   private beside: Beside[] = [];
-  private faces: Faces = { r: 0, at: [] };
+  private faces: Faces = { r: [], at: [] };
+  private dice: DicePlaces | null = null;
   private readonly portraits = new Portraits(() => this.draw());
   /** Since when each picture has had tomato on it. */
   private readonly hits = new Map<Seat, number>();
@@ -429,6 +433,14 @@ export class LightTable implements TableScene, Scene {
     return Date.now() + this.offset;
   }
 
+  home(seat: Seat): Pt | null {
+    return this.faces.at[seat] ?? null;
+  }
+
+  diceAt(seat: Seat): readonly [Pt, Pt] | null {
+    return this.dice?.at[seat] ?? null;
+  }
+
   beat(b: Beat): void {
     for (const cb of this.beatCbs) cb(b);
   }
@@ -463,6 +475,7 @@ export class LightTable implements TableScene, Scene {
   /** What stays visible after the animation: the last move. */
   private note(events: readonly GameEvent[], view: GameView): void {
     for (const e of events) {
+      if (e.e === 'drop') this.lastMove = { from: e.cell, to: e.cell, owner: e.seat };
       if (e.e === 'castle') this.lastMove = { from: e.from, to: e.to, owner: e.seat };
       if (e.e === 'move') this.lastMove = { from: e.from, to: e.to, owner: view.pieces.find((p) => p.id === e.piece)?.owner ?? -1 };
     }
@@ -623,13 +636,16 @@ export class LightTable implements TableScene, Scene {
     const free = this.free;
     // Where the table is larger than the picture, only what can be seen without dragging counts.
     const still = this.zoom > 1.001 ? this.fit(1) : look;
-    this.faces = this.attract ? { r: 0, at: [] } : faceSpots(ground.frame, ground.outline, ground.radius, this.spots, {
+    const eye: Eye = {
       angle: viewer, slant: 1, glass: GLASS_SEEN, inside: (x, z) => {
         const [px, py] = still.at(x, z);
         return Math.min(px / this.ratio - free[0], free[2] - px / this.ratio, py / this.ratio - free[1], free[3] - py / this.ratio) / (still.unit / this.ratio);
       },
-    });
+    };
+    this.faces = this.attract ? { r: [], at: [] } : faceSpots(ground.frame, ground.outline, ground.radius, this.spots, eye);
     this.beside = this.spots.map((_, i) => besideDrink(ground.frame, ground.radius, this.spots, i, viewer, this.faces));
+    const others = this.beside.flatMap((b) => [{ at: b.simit, r: 0.47 }, { at: b.tray, r: 0.58 }]);
+    this.dice = view.config.mode === 'zar' ? diceSpots(ground.frame, ground.radius, angles, this.spots, this.faces, others, eye) : null;
     const r = TOKEN * ground.pieceSize * look.unit;
     if (Math.abs(this.tokens.radius - r) > 0.01) this.tokens = new Tokens(r);
     this.cells();
@@ -737,7 +753,7 @@ export class LightTable implements TableScene, Scene {
         return { x: leg.walk.x, z: leg.walk.z, lift: 0, size: Math.max(0.02, Math.abs(1 - 2 * k)) };
       }
       leg.walk.at(ease.inOut(k));
-      return { x: leg.walk.x, z: leg.walk.z, lift: leg.lift * 4 * k * (1 - k), size: 1 };
+      return { x: leg.walk.x, z: leg.walk.z, lift: leg.lift * (leg.fall ? 1 - k * k : 4 * k * (1 - k)), size: 1 };
     }
     return null;
   }
@@ -803,7 +819,16 @@ export class LightTable implements TableScene, Scene {
     s.id = -g.piece.id - 1;
     s.lift = way?.lift ?? 0;
     if (k > 0) {
-      if (g.how === 'pop') {
+      if (g.how === 'fly' && g.to) {
+        const e = ease.inOut(k);
+        s.x = g.x + (g.to[0] - g.x) * e;
+        s.z = g.z + (g.to[1] - g.z) * e;
+        s.moving = true;
+        s.lift = this.calm ? 0 : 2 * 4 * k * (1 - k);
+        s.size = 1 - 0.5 * k * k;
+        s.turn = this.calm ? 0 : k * TAU;
+        s.alpha = Math.min(1, (1 - k) * 5);
+      } else if (g.how === 'pop') {
         s.size = 1 + 0.25 * k;
         s.alpha = 1 - k;
       } else if (g.how === 'fall') {
@@ -964,6 +989,7 @@ export class LightTable implements TableScene, Scene {
       }
       for (const c of sel.captures) wash('take', c, CAPTURE, 0.42, 1, 0.12);
       for (const c of sel.picks) wash('pick', c, PICK, 0.36, 1, 0.1);
+      for (const c of sel.blast?.cells ?? []) wash('blast', c, '#FF5A2A', 0.34, 0.95, 0.08);
     }
     if (this.hovered >= 0) wash('hover', this.hovered, IVORY, 0.12, 0.8, 0.05);
 
@@ -992,7 +1018,9 @@ export class LightTable implements TableScene, Scene {
     if (sel) {
       const halos: [CellId, string][] = [...sel.captures.map((c): [CellId, string] => [c, CAPTURE]), ...sel.picks.map((c): [CellId, string] => [c, PICK])];
       if (sel.piece !== null) halos.push([sel.piece, MOVE]);
-      for (const [c, color] of halos) if (view.pieces.some((p) => p.cell === c)) out.push(this.halo(c, color));
+      const blown = sel.blast ? view.pieces.filter((p) => p.cell !== null && p.cell !== sel.piece && sel.blast!.pieces.includes(p.id)) : [];
+      const colors = new Map([...halos, ...blown.map((p): [CellId, string] => [p.cell!, '#FF7A2A'])]);
+      for (const [c, color] of colors) if (view.pieces.some((p) => p.cell === c)) out.push(this.halo(c, color));
     }
     for (const b of bombs) out.push(this.bomb(b.cell, b.turns));
     if (view.potMaxHp > 0 && view.config.mode === 'caydanlik') this.pot(out, view);
@@ -1004,6 +1032,7 @@ export class LightTable implements TableScene, Scene {
     for (const m of moves) out.push(this.arrow(m.from, m.to, tintOf(m.seat).light, Math.ceil(alpha * 12) / 12, m.captured));
 
     this.drinkItems(out, view);
+    this.diceItems(out, view);
     effects(false);
     return out;
   }
@@ -1323,7 +1352,7 @@ export class LightTable implements TableScene, Scene {
       const k = (clock - (this.hits.get(i) ?? -Infinity)) / HIT_MS;
       if (k >= 1) this.hits.delete(i);
       const juice = k < 1 ? Math.min(1, (1 - k) * 2.2) : 0;
-      put(`face${i}`, [this.portraits.version[i], s.alive, on, juice.toFixed(2)].join(), at, 1.75, unit * this.faces.r, (g) => {
+      put(`face${i}`, [this.portraits.version[i], s.alive, on, juice.toFixed(2)].join(), at, 1.75, unit * this.faces.r[i]!, (g) => {
         drawFrame(g, (r) => this.portraits.draw(g, i, r), { out: !s.alive, glow: on ? tintOf(i).light : null, juice });
       });
     });
@@ -1398,6 +1427,39 @@ export class LightTable implements TableScene, Scene {
     for (const add of top) add();
     this.thrownItems(put, view, clock);
     out.push(...this.late.splice(0));
+  }
+
+  /** Zar: the dice as they lie, or on their way, or those of the seat before until they are taken. */
+  private diceItems(out: Item[], view: GameView): void {
+    const { look, ground, dice } = this;
+    if (!dice || this.attract) return;
+    const batch = this.batches.at(-1);
+    let faces = view.dice ?? null;
+    let { turn, round } = view;
+    let k = 1;
+    let size = 1;
+    if (batch?.dice && batch.t >= batch.dice.at) {
+      k = Math.min(1, (batch.t - batch.dice.at) / batch.dice.dur);
+      if (this.calm) [size, k] = [k, 1];
+    } else if (batch && batch.t < batch.diceUntil && batch.old.dice) {
+      ({ turn, round } = batch.old);
+      faces = batch.old.dice;
+      size = Math.min(1, (batch.diceUntil - batch.t) / 150);
+    } else if (batch?.dice) return;
+    if (!faces || turn === null || !dice.at[turn] || size <= 0) return;
+    const angles = view.seats.map((s) => s.angle);
+    const viewer = angles[this.mySeat ?? 0] ?? Math.PI / 2;
+    const roll = throwOf(turn, faces, angles[turn]!, dice, ground.frame, ground.radius, viewer, seedOf(round, turn));
+    for (const die of [0, 1] as const) {
+      const pose = poseOfDie(roll, die, k);
+      const [x, y] = look.at(pose.x, pose.z);
+      const edge = dice.size * size;
+      const r = (edge * 1.25 + pose.lift * 0.5) * look.unit + 2;
+      out.push({
+        id: `die${die}`, sig: [x.toFixed(1), y.toFixed(1), k.toFixed(3), size.toFixed(2), faces[die], turn, round, look.unit.toFixed(2)].join(),
+        box: [Math.floor(x - r), Math.floor(y - r), Math.ceil(x + r), Math.ceil(y + r)], draw: (g) => drawDie(g, look, pose, edge),
+      });
+    }
   }
 
   private guestItems(put: Put, seat: Seat, clock: number): void {

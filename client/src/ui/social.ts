@@ -23,6 +23,7 @@ let lastLine = 0;
 
 const toLine = (l: ChatLine): Line => ({
   id: l.by, name: l.name, text: l.text, color: l.seat === null ? '#5b4a36' : `var(--yazi-${l.seat})`, bot: l.bot, mine: l.by === me.peek()?.id,
+  ...(l.cast ? { cast: l.cast } : {}), ...(l.line ? { voice: l.line } : {}),
   ...(l.scope === 'team' ? { aside: 'takıma' } : l.scope === 'watchers' ? { aside: 'izleyenlere' } : {}),
 });
 export const speak = (text: string, team: boolean) => roomLink.send({ t: 'chat', text, ...(team ? { team } : {}) });

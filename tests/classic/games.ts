@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Analyse } from '@shared/classic/review';
+import { pickLine, type Analyse } from '@shared/classic/review';
 import type { EngineLine } from '@shared/classic/types';
 
 /** Whole games with what the engine said about them, so that the review can be tested without an engine. */
@@ -39,9 +39,10 @@ const unpack = (rows: Recorded['calls'][string]): EngineLine[] =>
   rows.map(([s, depth, pv]) => ({ score: typeof s === 'string' ? { mate: Number(s.slice(1)) } : { cp: s }, depth, pv: pv.split(' ') }));
 
 export const keyOf = (job: { moves: string[]; lines: number }) => `${job.lines}:${job.moves.join('')}`;
-/** Answers from the recording; a deeper look that was not recorded falls back to the quick one. */
+/** Answers from the recording, which has several lines at once: the deeper look if there was one. */
 export const fromRecord = (r: Recorded): Analyse => async (job) => {
-  const hit = r.calls[keyOf(job)] ?? (job.lines === 3 ? r.calls[keyOf({ ...job, lines: 2 })] : undefined);
+  const at = (lines: number) => r.calls[keyOf({ ...job, lines })];
+  const hit = job.aside ? at(1) : at(3) ?? at(2);
   if (!hit) throw new Error(`not recorded: ${keyOf(job)}`);
-  return unpack(hit);
+  return job.aside ? unpack(hit) : pickLine(unpack(hit), job);
 };

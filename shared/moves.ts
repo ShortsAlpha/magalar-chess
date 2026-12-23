@@ -1,6 +1,7 @@
 import { around, bishopLines, kingCells, knightCells, pawnCells, rookLines } from './board';
 import { MODES } from './modes';
-import type { Board, Castling, CellId, GameState, GameView, MoveProblem, Owner, Piece, Plan, Seat } from './types';
+import { onBackRow, ownHalf } from './setup';
+import type { Blast, Board, Castling, CellId, GameState, GameView, MoveProblem, Owner, Piece, PieceType, Plan, Seat } from './types';
 
 export function pieceAt(v: GameView, cell: CellId): Piece | undefined {
   return v.pieces.find((p) => p.cell === cell);
@@ -54,7 +55,8 @@ export function kingOf(v: GameView, seat: Owner): Piece | undefined {
 
 /** Moves by the piece's own rules, before asking what they mean for its king. A king is never a target. */
 function reach(t: Terrain, v: GameView, p: Piece, now: number): CellId[] {
-  if (p.cell === null || p.owner === -1 || p.frozen > 0 || v.movedThisTurn.includes(p.id)) return [];
+  // In Zar a double may be used with one piece alone.
+  if (p.cell === null || p.owner === -1 || p.frozen > 0 || (v.movedThisTurn.includes(p.id) && v.config.mode !== 'zar')) return [];
   const plans = plansOf(v, p.owner).filter((x) => x.piece !== p.id);
   if (plans.some((x) => x.rook?.piece === p.id)) return [];
   // A king in check may move even while it cools down.
@@ -122,6 +124,14 @@ function between(board: Board, king: CellId, attacker: Piece): CellId[] {
 
 /** Legal moves, for callers that look at many pieces of one position. */
 export function movesOn(t: Terrain, v: GameView, p: Piece, now: number): CellId[] {
+  return diceForbid(v, p) ? [] : anyMoves(t, v, p, now);
+}
+
+/** Zar: the seat to move has rolled something else. */
+const diceForbid = (v: GameView, p: Piece): boolean => !!v.dice && p.owner === v.turn && !v.dice.includes(p.type);
+
+/** Legal moves whatever the dice say. */
+export function anyMoves(t: Terrain, v: GameView, p: Piece, now: number): CellId[] {
   const cells = reach(t, v, p, now);
   const legal = cells.length ? cells.filter(kingTest(t, v, p)) : cells;
   return p.type === 'K' && !p.moved ? [...legal, ...castlesOn(t, v, p, now).map((x) => x.to)] : legal;
@@ -183,9 +193,65 @@ function withPlans(now: Terrain, v: GameView, plans: readonly Plan[], king: Piec
 /**
  * Tells for each target whether the piece's own king is safe afterwards. In secret tempo that
  * includes what else the seat has planned. In realtime only the king itself is bound by this;
- * anyone else may leave it in check, and the clock runs.
+ * anyone else may leave it in check, and the clock runs. In Barut a capture counts with all it blows up.
  */
 function kingTest(now: Terrain, v: GameView, p: Piece): (to: CellId) => boolean {
+  const plain = plainTest(now, v, p);
+  const king = v.config.mode === 'barut' && p.owner >= 0 ? kingOf(v, p.owner) : undefined;
+  if (!king || king.cell === null || king === p) return plain;
+  return (to) => {
+    if (!now.at[to]) return plain(to);
+    const gone = [p.cell!, to, ...blownUp(now, to).map((x) => x.cell!)];
+    const before = gone.map((c) => now.at[c]);
+    for (const c of gone) now.at[c] = undefined;
+    const safe = attackersOn(now, v, king.cell!, p.owner).length === 0;
+    gone.forEach((c, i) => { now.at[c] = before[i]; });
+    return safe;
+  };
+}
+
+/** Barut: what goes with a capture on this cell besides the two that meet there. Pawns and kings stand it. */
+export function blownUp({ board, at }: Terrain, cell: CellId): Piece[] {
+  return around(board, cell).flatMap((c) => (at[c] && at[c].type !== 'P' && at[c].type !== 'K' ? [at[c]] : []));
+}
+
+/** Barut, for the player's eyes: what this capture would blow up. null when nothing explodes. */
+export function blastOf(v: GameView, pieceId: number, to: CellId): Blast | null {
+  const p = v.pieces.find((x) => x.id === pieceId);
+  const t = terrainOf(v);
+  const target = t.at[to];
+  if (v.config.mode !== 'barut' || !p || p.cell === null || p.type === 'K' || !target) return null;
+  // The captor has left its own cell by then, also if that is next door.
+  const others = blownUp(t, to).filter((x) => x !== p);
+  return { cells: [to, ...around(v.board, to)].filter((c) => !t.shut[c]), pieces: [p.id, target.id, ...others.map((x) => x.id)] };
+}
+
+/**
+ * Esir: where a prisoner of this type may be put down now: on empty cells of the own half, a pawn not on the back row,
+ * with the own king safe afterwards and without giving check.
+ */
+export function dropsOn(t: Terrain, v: GameView, seat: Seat, type: PieceType): CellId[] {
+  const king = kingOf(v, seat);
+  if (!king || king.cell === null || v.movedThisTurn.length) return [];
+  const count = v.seats.length;
+  const attackers = attackersOn(t, v, king.cell, seat);
+  const answers = attackers.length
+    ? attackers.map((x) => between(t.board, king.cell!, x)).reduce((x, y) => x.filter((c) => y.includes(c))) : null;
+  const kings = v.pieces.filter((p) => p.type === 'K' && p.cell !== null && p.owner >= 0 && !sameSide(v, p.owner, seat)).map((p) => p.cell!);
+  const man: Piece = { ...king, id: 0, type };
+  return ownHalf(t.board, count, seat).filter((cell) => {
+    if (t.shut[cell] || t.at[cell] || (answers && !answers.includes(cell))) return false;
+    if (type === 'P' && onBackRow(t.board, count, seat, cell)) return false;
+    man.cell = cell;
+    const hits = strikes(t, man);
+    return !kings.some((k) => hits.includes(k));
+  });
+}
+export const dropCells = (v: GameView, seat: Seat, type: PieceType): CellId[] => dropsOn(terrainOf(v), v, seat, type);
+/** The types on a rack, each once. */
+export const heldTypes = (v: GameView, seat: Seat): PieceType[] => [...new Set((v.racks?.[seat] ?? []).map((x) => x.type))];
+
+function plainTest(now: Terrain, v: GameView, p: Piece): (to: CellId) => boolean {
   const { tempo } = MODES[v.config.mode];
   const king = p.owner >= 0 && tempo !== 'coop' ? kingOf(v, p.owner) : undefined;
   if (!king || king.cell === null || (tempo === 'realtime' && p !== king)) return () => true;
@@ -230,6 +296,7 @@ export function whyNot(v: GameView, pieceId: number, to: CellId, now: number): M
   const p = v.pieces.find((x) => x.id === pieceId);
   if (!p) return null;
   const t = terrainOf(v);
+  if (diceForbid(v, p) && anyMoves(t, v, p, now).includes(to)) return 'dice';
   if (!reach(t, v, p, now).includes(to) || kingTest(t, v, p)(to)) return null;
   if (p.type === 'K') return 'kingAttacked';
   return v.checks.some((x) => x.seat === p.owner) ? 'inCheck' : 'pinned';
@@ -239,6 +306,7 @@ export const MOVE_PROBLEMS: Record<MoveProblem, string> = {
   pinned: 'Bu taş oynarsa şahın açıkta kalır.',
   inCheck: 'Şahın tehdit altında. Önce onu kurtar.',
   kingAttacked: 'Orası tehdit altında, şahın oraya gidemez.',
+  dice: 'Zarda bu taş yok. Zardaki taşlardan birini oyna.',
 };
 
 /** What to tell a player whose move was refused. */
@@ -249,7 +317,8 @@ export function refusal(v: GameView, p: Piece, to: CellId, now: number): string 
 }
 
 export function hasMove(t: Terrain, v: GameView, seat: Seat, now: number): boolean {
-  return v.pieces.some((p) => p.owner === seat && movesOn(t, v, p, now).length > 0);
+  return v.pieces.some((p) => p.owner === seat && movesOn(t, v, p, now).length > 0)
+    || heldTypes(v, seat).some((type) => dropsOn(t, v, seat, type).length > 0);
 }
 
 export function kingSafe(t: Terrain, v: GameView, seat: Seat): boolean {

@@ -1,20 +1,22 @@
-import type { GameEvent, GameState, PieceType, Seat } from '@shared';
-import { banter, REGULARS, type Moment, type Words } from '../shared/banter';
+import { lineFor, lineKey, type CastId, type CastLine, type GameEvent, type GameState, type Moment, type PieceType, type Seat } from '@shared';
 
-/** At most one line a minute for all bots together. */
-const QUIET_MS = 60_000;
+/** At most one line in this time for all bots together, so two voices never meet. */
+const QUIET_MS = 25_000;
 /** Nobody talks into somebody's last seconds. */
 const HUSH_MS = 10_000;
 /** A human who takes longer than this part of the turn, and than so long, may hear a remark. */
 const LONG_PART = 0.55;
 const LONG_MS = 14_000;
-/** How often a bot says something when it could. */
+/** How often a bot says something when it could. `blunder` belongs to Klasik. */
 const CHANCE: Record<Moment, number> = {
-  capture: 0.4, captured: 0.4, check: 0.4, mate: 0.9, castle: 0.8, waiting: 0.35, win: 0.9, loss: 0.9, treat: 1,
+  hello: 1, capture: 0.4, captured: 0.4, check: 0.4, mate: 0.9, castle: 0.7, waiting: 0.3, good: 0.35, blunder: 0, draw: 0.9, win: 0.9, loss: 0.9, treat: 1,
+  double: 0.6, prisoner: 0.4, blast: 0.4,
 };
 const BIG: readonly PieceType[] = ['N', 'B', 'R', 'Q'];
+/** Nobody says the same thing again before so many others. */
+const LATELY = 24;
 
-export interface Remark { seat: Seat; text: string }
+export interface Remark { seat: Seat; cast: CastId; line: CastLine }
 
 /** Decides which bot says what, and when to keep quiet. Holds nothing that has to survive a restart. */
 export class Talkers {
@@ -28,35 +30,47 @@ export class Talkers {
     this.random = random;
   }
 
-  /** For a new game: not a word in the first half minute. */
-  begin(now: number): void {
-    this.last = now - QUIET_MS / 2;
+  /** A new game begins, and one of the bots says hello. */
+  hello(s: GameState, now: number): Remark | null {
+    this.last = 0;
     this.waited = '';
+    const bots = s.seats.filter((x) => x.bot);
+    return bots.length ? this.say(s, bots[Math.floor(this.random() * bots.length)]!.seat, 'hello', now) : null;
   }
 
   /** What a bot says about what has just happened, or null. The most telling moment wins. */
   about(s: GameState, events: readonly GameEvent[], now: number): Remark | null {
     const isBot = (seat: Seat | null): seat is Seat => seat !== null && seat >= 0 && s.seats[seat]!.bot;
     const isHuman = (seat: Seat | null): seat is Seat => seat !== null && seat >= 0 && !s.seats[seat]!.bot;
-    const found: [Seat, Moment, Words][] = [];
+    const found: [Seat, Moment][] = [];
     for (const e of events) {
       if (e.e === 'end') {
-        const winner = e.result.winners.find(isBot);
+        const { winners } = e.result;
+        const winner = winners.find(isBot);
         const loser = s.seats.find((x) => x.bot);
-        if (winner !== undefined) found.unshift([winner, 'win', {}]);
-        else if (loser) found.unshift([loser.seat, 'loss', {}]);
+        const shared = new Set(winners.map((x) => s.seats[x]!.team)).size > 1;
+        if (winner !== undefined) found.unshift([winner, shared ? 'draw' : 'win']);
+        else if (loser) found.unshift([loser.seat, 'loss']);
       } else if (e.e === 'mate') {
-        if (isBot(e.by) && isHuman(e.seat)) found.unshift([e.by, 'mate', {}]);
+        if (isBot(e.by) && isHuman(e.seat)) found.unshift([e.by, 'mate']);
+      } else if (e.e === 'dice') {
+        if (e.faces[0] === e.faces[1] && isBot(e.seat)) found.push([e.seat, 'double']);
+      } else if (e.e === 'drop') {
+        if (isBot(e.seat)) found.push([e.seat, 'prisoner']);
+      } else if (e.e === 'explode') {
+        const bots = s.seats.filter((x) => x.bot && x.alive);
+        if (s.config.mode === 'barut' && e.pieces.length > 1 && bots.length) found.push([bots[Math.floor(this.random() * bots.length)]!.seat, 'blast']);
       } else if (e.e === 'castle') {
-        if (isBot(e.seat)) found.push([e.seat, 'castle', {}]);
+        if (isBot(e.seat)) found.push([e.seat, 'castle']);
       } else if (e.e === 'check') {
-        const by = isHuman(e.seat) && s.pieces.find((p) => e.by.includes(p.id) && isBot(p.owner));
-        if (by) found.push([by.owner, 'check', {}]);
+        const by = s.pieces.find((p) => e.by.includes(p.id));
+        if (by && isHuman(e.seat) && isBot(by.owner)) found.push([by.owner, 'check']);
+        else if (by && isBot(e.seat) && isHuman(by.owner)) found.push([e.seat, 'good']);
       } else if (e.e === 'capture') {
         const move = s.recent.findLast((r) => r.piece === e.by && r.to === e.cell && r.took);
         if (!move?.took || !BIG.includes(move.took.type)) continue;
-        if (isBot(move.seat) && isHuman(move.took.owner)) found.push([move.seat, 'capture', { tas: move.took.type }]);
-        else if (isHuman(move.seat) && isBot(move.took.owner)) found.push([move.took.owner, 'captured', { tasim: move.took.type }]);
+        if (isBot(move.seat) && isHuman(move.took.owner)) found.push([move.seat, 'capture']);
+        else if (isHuman(move.seat) && isBot(move.took.owner)) found.push([move.took.owner, 'captured']);
       }
     }
     const [first] = found;
@@ -74,21 +88,21 @@ export class Talkers {
   waiting(s: GameState, now: number): Remark | null {
     this.waited = `${s.round} ${s.turn}`;
     const bots = s.seats.filter((x) => x.bot && x.alive);
-    return this.say(s, bots[Math.floor(this.random() * bots.length)]!.seat, 'waiting', {}, now);
+    return this.say(s, bots[Math.floor(this.random() * bots.length)]!.seat, 'waiting', now);
   }
 
-  /** Somebody ordered something for a bot. */
-  thanks(s: GameState | null, seat: Seat, name: string, now: number): Remark | null {
-    return this.say(s, seat, 'treat', { ad: name }, now);
+  /** Somebody ordered something for a bot. In the waiting room there is no game yet. */
+  thanks(s: GameState | null, seat: Seat, cast: CastId, now: number): Remark | null {
+    return this.say(s, seat, 'treat', now, cast);
   }
 
-  private say(s: GameState | null, seat: Seat, moment: Moment, words: Words, now: number): Remark | null {
-    if (now - this.last < QUIET_MS || (s && hush(s, now)) || this.random() >= CHANCE[moment]) return null;
-    const text = banter(REGULARS[seat]!, moment, words, this.lately, this.random());
-    if (!text) return null;
+  private say(s: GameState | null, seat: Seat, moment: Moment, now: number, cast = s?.seats[seat]!.cast): Remark | null {
+    if (!cast || now - this.last < QUIET_MS || (s && hush(s, now)) || this.random() >= CHANCE[moment]) return null;
+    const line = lineFor(cast, moment, this.lately, this.random());
+    if (!line) return null;
     this.last = now;
-    this.lately = [...this.lately.slice(-9), text];
-    return { seat, text };
+    this.lately = [...this.lately.slice(1 - LATELY), lineKey(cast, line)];
+    return { seat, cast, line };
   }
 }
 

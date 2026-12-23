@@ -8,6 +8,7 @@ import { asked, callFriend, inviteToken, lobby, lobbyLink, me, room, say } from 
 import { Icon } from './art';
 import { Button, cx, fit } from './bits';
 import { andList } from './ek';
+import { Portrait } from './Portrait';
 
 /** Shares this page with the invite in it: whoever opens the link only picks their name. */
 export function InviteButton() {
@@ -57,6 +58,7 @@ export function CallOver() {
           return (
             <li key={p.id}>
               <button type="button" class={cx('tas', 'isim-tasi')} disabled={busy || sent} onClick={() => callFriend(p.id)}>
+                <Portrait player={p.id} name={p.name} size={34} />
                 <span class={cx('isim', fit(p.name))} title={p.name}>{p.name}</span>
                 <small>{busy ? 'oyunda' : sent ? 'çağrıldı' : 'çağır'}</small>
               </button>

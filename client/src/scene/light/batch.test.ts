@@ -28,7 +28,7 @@ function playOut(mode: ModeId, count: number, check: (events: GameEvent[], old: 
 }
 
 describe('animations of the light table', () => {
-  it.each<[ModeId, number]>([['meydan', 5], ['simsek', 3], ['cokus', 2], ['istaka', 4], ['gizli', 6], ['taht', 3], ['caydanlik', 4]])(
+  it.each<[ModeId, number]>([['meydan', 5], ['simsek', 3], ['cokus', 2], ['istaka', 4], ['gizli', 6], ['taht', 3], ['caydanlik', 4], ['zar', 4], ['esir', 3], ['barut', 5]])(
     '%s with %i players: every batch ends, and every piece where the view has it', (mode, count) => {
       let ground: Ground | null = null;
       let batches = 0;

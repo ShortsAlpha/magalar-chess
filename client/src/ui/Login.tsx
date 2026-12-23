@@ -7,6 +7,8 @@ import { dropInvite, invite, roomCode } from '../net/route';
 import { loggedIn, sessionExpired } from '../net/store';
 import { Icon } from './art';
 import { Button, cx, fit, MuteButton } from './bits';
+import { Portrait } from './Portrait';
+import { HOW_MANY } from './modes';
 import { SlowNote } from './SlowNote';
 
 const why = (e: unknown) => (e instanceof Refused ? e.message : 'Sunucuya ulaşamadık. İnternetini kontrol edip yeniden dene.');
@@ -88,7 +90,7 @@ export function Login() {
       <div class="kose"><MuteButton /></div>
       <header class="tabela">
         <h1>Magalar Chess</h1>
-        <p><span>Aynı masada altı kişi, yedi oyun.</span> <span>Kaybeden çayları öder.</span></p>
+        <p><span>Aynı masada altı kişi, {HOW_MANY}.</span> <span>Kaybeden çayları öder.</span></p>
       </header>
       <SlowNote />
 
@@ -128,7 +130,7 @@ export function Login() {
                   aria-label={p.taken ? `${p.name}, şu an içeride` : p.name} onClick={() => void sit(p.id, p.taken)}
                 >
                   <span class={cx('isim', fit(p.name))}>{p.name}</span>
-                  <i class="oyuk" />
+                  <Portrait player={p.id} name={p.name} face={p.face ?? null} size={46} color="var(--yazi)" />
                 </button>
               );
             })}

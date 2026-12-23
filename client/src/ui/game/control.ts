@@ -1,13 +1,17 @@
 import { computed, effect, signal } from '@preact/signals';
 import {
-  castlingAt, castlings, COOP, legalMoves, MODES, MOVE_PROBLEMS, pieceAt, SECRET, tilePickCount, tileTargets, whyNot, type CellId, type GameView, type Piece, type TileId,
+  blastOf, castlingAt, castlings, COOP, dropCells, heldTypes, legalMoves, MODES, MOVE_PROBLEMS, ownHalf, pieceAt, SECRET, tilePickCount, tileTargets, whyNot,
+  type CellId, type GameView, type Piece, type PieceType, type TileId,
 } from '@shared';
+import { onBackRow } from '@shared/setup';
 import { sound } from '../../audio';
 import { serverNow, tick } from '../../net/clock';
 import { act, mySeat, notice, pending, say, view } from '../../net/store';
 import type { Selection } from '../../scene/types';
-import { showSelection, tableState } from '../table';
+import { PIECE_NAMES } from '../art';
+import { onTableHover, showSelection, tableState } from '../table';
 import { helpers, myCheck } from './check';
+import { dicePrompt, rolling } from './dice';
 
 /** What this player can do right now. */
 export type Stance =
@@ -36,6 +40,8 @@ export const canMove = (s: Stance) => s === 'mine' || s === 'free' || s === 'pla
 export const selected = signal<number | null>(null);
 /** A power tile whose targets are being picked. */
 export const using = signal<{ uid: number; tile: TileId; picks: CellId[] } | null>(null);
+/** Esir: the prisoner in my hand, looking for a place. */
+export const placing = signal<PieceType | null>(null);
 /** A power tile lifted off the rack to read what it does. */
 export const reading = signal<number | null>(null);
 
@@ -43,7 +49,7 @@ const mine = (v: GameView, id: number | null): Piece | null =>
   v.pieces.find((p) => p.id === id && p.owner === mySeat.value && p.cell !== null) ?? null;
 
 export const picked = computed(() => (view.value ? mine(view.value, selected.value) : null));
-export const inFlight = computed(() => pending.value.some((p) => p.action.type === 'move' || p.action.type === 'tile'));
+export const inFlight = computed(() => pending.value.some((p) => p.action.type === 'move' || p.action.type === 'tile' || p.action.type === 'drop'));
 
 export function legal(v: GameView, piece: Piece): CellId[] {
   const cells = legalMoves(v, piece.id, serverNow());
@@ -58,6 +64,26 @@ export function targetsOf(tile: TileId, picks: CellId[]): CellId[] {
   const seat = mySeat.value;
   return v && seat !== null ? tileTargets(v, seat, tile, picks) : [];
 }
+
+// ---- Barut: the capture in question ----
+
+/** Tapped once: on a touch screen the second tap means it. */
+const aimed = signal<CellId | null>(null);
+const under = signal<CellId | null>(null);
+onTableHover((cell) => { under.value = cell; });
+effect(() => { void selected.value; aimed.value = null; });
+/** What the capture under the mouse, or tapped once, would blow up. */
+export const blast = computed(() => {
+  const v = view.value;
+  const piece = picked.value;
+  if (!v || !piece || v.config.mode !== 'barut') return null;
+  const cells = legal(v, piece);
+  for (const cell of [under.value, aimed.value]) {
+    const what = cell !== null && cells.includes(cell) ? blastOf(v, piece.id, cell) : null;
+    if (what) return { ...what, sure: cell === under.value };
+  }
+  return null;
+});
 
 const selection = computed<Selection>(() => {
   const v = view.value;
@@ -79,15 +105,18 @@ const selection = computed<Selection>(() => {
   });
   const tile = using.value;
   if (tile) return { ...none, piece: tile.picks.at(-1) ?? null, picks: targetsOf(tile.tile, tile.picks), plans: arrows };
+  const seat = mySeat.value;
+  if (placing.value && seat !== null) return { ...none, picks: dropCells(v, seat, placing.value), plans: arrows };
   const piece = picked.value;
-  // In check with nothing in hand: the pieces that can help are the ones to pick.
-  if (!piece) return { ...none, picks: myCheck.value && canMove(stance.value) ? helpers.value : [], plans: arrows };
+  // In check with nothing in hand: the pieces that can help are the ones to pick. With dice on the table, those they allow.
+  if (!piece) return { ...none, picks: !canMove(stance.value) ? [] : myCheck.value ? helpers.value : v.dice && !rolling.value ? playable(v) : [], plans: arrows };
   if (MODES[v.config.mode].tempo === 'realtime') void tick.value;       // cooldowns end between two messages
   const cells = legal(v, piece);
   const captures = cells.filter((c) => pieceAt(v, c));
   const castles = piece.type === 'K' ? castlings(v, piece.id, serverNow()).map((x) => ({ to: x.to, rook: x.rookFrom })) : [];
-  return { piece: piece.cell, moves: cells.filter((c) => !captures.includes(c)), captures, picks: [], plans: arrows, castles };
+  return { piece: piece.cell, moves: cells.filter((c) => !captures.includes(c)), captures, picks: [], plans: arrows, castles, blast: blast.value };
 });
+const playable = (v: GameView) => v.pieces.filter((p) => p.owner === mySeat.value && p.cell !== null && legal(v, p).length).map((p) => p.cell!);
 
 /** The castlings of the king in my hand. */
 export const castles = computed(() => selection.value.castles ?? []);
@@ -107,7 +136,8 @@ export const redraw = () => showSelection(selection.peek());
 // Drop choices the game has overtaken.
 effect(() => {
   const v = view.value;
-  if (!v) { selected.value = using.value = reading.value = null; return; }
+  if (!v) { selected.value = using.value = reading.value = placing.value = null; return; }
+  if (placing.value && !heldTypes(v, mySeat.value ?? -1).includes(placing.value)) placing.value = null;
   if (selected.value !== null && !mine(v, selected.value)) selected.value = null;
   const holds = (uid: number) => v.hand.some((h) => h.uid === uid);
   if (using.value && (stance.value !== 'mine' || v.tileUsed || !holds(using.value.uid))) using.value = null;
@@ -123,20 +153,57 @@ function nudge(text: string): void {
 export function cancel(): void {
   using.value = null;
   reading.value = null;
+  placing.value = null;
   selected.value = null;
+}
+
+/** Esir: takes a prisoner off the rack, or puts it back. */
+export function hold(type: PieceType): void {
+  const v = view.value;
+  const again = placing.value === type;
+  cancel();
+  notice.value = null;
+  if (again || !v || mySeat.value === null) return;
+  if (!dropCells(v, mySeat.value, type).length) return nudge(myCheck.value ? 'Bu esir şahını kurtaramaz.' : 'Şu an bu esire uygun yer yok.');
+  placing.value = type;
+}
+
+function place(v: GameView, type: PieceType, cell: CellId, now: Stance): void {
+  const seat = mySeat.value!;
+  if (!dropCells(v, seat, type).includes(cell)) {
+    return nudge(pieceAt(v, cell) ? 'Esir boş bir kareye konur.'
+      : !ownHalf(v.board, v.seats.length, seat).includes(cell) ? 'Esiri ancak kendi yarına koyabilirsin.'
+      : type === 'P' && onBackRow(v.board, v.seats.length, seat, cell) ? 'Piyon en arka sıraya konmaz.'
+      : myCheck.value ? 'Bu, şahını kurtarmıyor.' : 'Esir iner inmez şah çekemez.');
+  }
+  if (now !== 'mine') return nudge('Sıra sende değil. Yerini şimdiden seç, sıra gelince koy.');
+  if (!inFlight.value && act({ type: 'drop', piece: type, to: cell })) placing.value = null;
 }
 
 export function tap(cell: CellId | null): void {
   const v = view.value;
   const now = stance.value;
   if (!v || now === 'watch' || now === 'out' || now === 'over') return;
-  if (cell === null) { selected.value = null; return; }
+  if (cell === null) { selected.value = placing.value = null; return; }
   const tile = using.value;
   if (tile) return pickFor(tile, cell);
 
-  const piece = picked.value;
   const there = pieceAt(v, cell);
-  if (piece && legal(v, piece).includes(cell)) return move(v, piece, cell, now);
+  if (placing.value) {
+    if (there?.owner !== mySeat.value) return place(v, placing.value, cell, now);
+    placing.value = null;
+  }
+  const piece = picked.value;
+  if (piece && legal(v, piece).includes(cell)) {
+    // Nobody blows something up without having seen what goes with it.
+    if (under.value !== cell && aimed.value !== cell && blastOf(v, piece.id, cell)) {
+      aimed.value = cell;
+      notice.value = null;
+      sound.pop();
+      return;
+    }
+    return move(v, piece, cell, now);
+  }
   // The king put on his own rook castles, too.
   const castling = piece?.type === 'K' ? castlingAt(v, piece.id, cell, serverNow()) : null;
   if (piece && castling) return move(v, piece, castling.to, now);
@@ -159,7 +226,7 @@ export function tap(cell: CellId | null): void {
 function stuckBecause(v: GameView, piece: Piece): string | null {
   if (piece.frozen > 0) return `Bu taş donmuş, ${piece.frozen} tur daha oynamaz.`;
   if (piece.readyAt > serverNow() && !legal(v, piece).length) return `Bu taş dinleniyor, ${Math.ceil((piece.readyAt - serverNow()) / 1000)} saniyesi var.`;
-  if (v.movedThisTurn.includes(piece.id)) return 'Bu taşı oynadın. İkinci hamle başka bir taşla.';
+  if (v.movedThisTurn.includes(piece.id) && v.config.mode !== 'zar') return 'Bu taşı oynadın. İkinci hamle başka bir taşla.';
   if (legal(v, piece).length) return null;
   // Its own moves exist, but each of them would leave the king open.
   for (const { id } of v.board.cells) {
@@ -230,13 +297,16 @@ export function prompt(v: GameView): { text: string; strong: boolean } {
   const call = (text: string) => ({ text, strong: true });
   const tile = using.value;
   if (tile) return call(`${PICK_TEXT[tile.tile][tile.picks.length] ?? 'Seç'}`);
+  if (placing.value) return call(`Esir ${PIECE_NAMES[placing.value]} nereye insin?`);
   const holding = picked.value;
   switch (stance.value) {
     case 'mine':
       if (inFlight.value) return calm('Oynanıyor…');
       if (holding) return call('Nereye gitsin?');
+      if (v.dice) return call(rolling.value ? 'Zar atılıyor…' : dicePrompt(v)!);
       if (v.movedThisTurn.length) return call('Bir hamlen daha var, başka bir taş seç');
       if (v.movesLeft > 1) return call(`Sıra sende: ${v.movesLeft} hamlen var`);
+      if (v.racks?.[mySeat.value ?? -1]?.length) return call('Sıra sende: hamle yap ya da esir koy');
       return call(v.config.mode === 'istaka' && !v.tileUsed && v.hand.length ? 'Sıra sende: güç taşı ya da hamle' : 'Sıra sende: bir taş seç');
     case 'wait': return calm(holding ? 'Sıranı beklerken bakıyorsun' : 'Sıranı bekle');
     case 'free': return holding ? call('Nereye gitsin?') : calm(v.config.mode === 'taht' ? 'Ortayı tut, sıra bekleme' : 'İstediğin taşı oyna, sıra yok');

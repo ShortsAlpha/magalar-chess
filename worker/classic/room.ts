@@ -7,6 +7,7 @@ import {
 import { turnOf } from '@shared/classic/rules';
 import { START_FEN, type ClassicGame, type Color } from '@shared/classic/types';
 import { Chat, tidy } from '../chat';
+import { Faces, type FaceList } from '../faces';
 import { archiveOf, hangUp, lobbyOf, nameOf, PLAYER_HEADER, send, type Env } from '../env';
 import * as live from './game';
 import { MAX_MESSAGE, parseMessage } from './messages';
@@ -59,6 +60,7 @@ export class ClassicRoom extends DurableObject<Env> {
   private readonly heard = new Map<WebSocket, number>();
   private readonly sips = new Map<string, number>();
   private readonly chat: Chat;
+  private readonly faces: Faces;
   private delivering = false;
   private readonly scale: number;
 
@@ -66,6 +68,7 @@ export class ClassicRoom extends DurableObject<Env> {
     super(ctx, env);
     this.scale = Number(env.WAIT_SCALE ?? 1);
     this.chat = new Chat(ctx.storage.kv);
+    this.faces = new Faces(ctx.storage.kv);
     this.state = ctx.storage.kv.get<State>('state') ?? null;
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
@@ -79,6 +82,11 @@ export class ClassicRoom extends DurableObject<Env> {
       code, hostId, reserved, time, color, no: 0, game: null, rematch: null, saved: null, unsaved: [], emptySince: Date.now(), alarmAt: null, told: '',
     };
     await this.commit(Date.now());
+  }
+
+  /** The characters people have chosen, whenever one of them changes. */
+  setFaces(list: FaceList): void {
+    if (this.state && this.faces.take(list)) this.sayAll({ t: 'state', now: Date.now(), room: this.view() });
   }
 
   // ---- sockets ----
@@ -97,6 +105,7 @@ export class ClassicRoom extends DurableObject<Env> {
     this.advance(now);
     this.commit(now);
     this.recall(server, id);
+    this.ctx.waitUntil(lobbyOf(this.env).faces().then((list) => this.setFaces(list), () => undefined));
     return response;
   }
 
@@ -408,7 +417,7 @@ export class ClassicRoom extends DurableObject<Env> {
   private view(leaving?: WebSocket): ClassicRoomView & ClassicReserved {
     const { game, ...state } = this.state!;
     const present = this.present(leaving);
-    const friend = (id: string) => ({ id, name: nameOf(this.env, id) });
+    const friend = (id: string) => ({ id, name: nameOf(this.env, id), face: this.faces.of(id) });
     const seat = (id: string) => ({ ...friend(id), online: present.includes(id), drink: this.drinkOf(id) });
     return {
       code: state.code, status: this.status, host: friend(state.hostId), time: state.time, color: state.color, reserved: this.reserved, game: state.no,

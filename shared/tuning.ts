@@ -45,6 +45,8 @@ export const SUDDEN_DEATH = {
 };
 
 export const HAND = { start: 1, max: 4, drawEveryTurns: 2 };
+/** Esir: prisoners one can hold; more are let go. */
+export const RACK = 8;
 export const TILE_RANGE = { bomba: 3, isinlan: 4 };
 export const FREEZE_TURNS = 2;
 

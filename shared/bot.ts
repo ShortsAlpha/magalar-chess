@@ -1,5 +1,6 @@
 import { distance } from './board';
-import { attackersOn, castlesOn, hasMove, movesOn, sameSide, strikes, terrainOf, type Terrain } from './moves';
+import { castOf, type CastStyle } from './cast';
+import { attackersOn, blownUp, castlesOn, dropsOn, hasMove, heldTypes, movesOn, sameSide, strikes, terrainOf, type Terrain } from './moves';
 import { random } from './rng';
 import { isOver, tempoOf } from './rules';
 import { tileError, tilePickCount, tileRescue, tileTargets } from './tiles';
@@ -40,7 +41,13 @@ interface Mind {
   /** 0..1: how close the cracked ring is to falling. */
   urgency: number;
   rng: { rng: number };
+  /** How this one likes to play, see cast.ts. It bends the weights, it does not make anybody stronger. */
+  style: CastStyle;
+  /** Who took something from us last. */
+  foe: Seat | null;
 }
+
+const PLAIN: CastStyle = { attack: 1, caution: 1, greed: 1, revenge: 0 };
 
 function think(s: GameState, seat: Seat, now: number): Mind {
   const open: GameState = s.phase === 'plan' ? { ...s, phase: 'play' } : s;
@@ -79,6 +86,8 @@ function think(s: GameState, seat: Seat, now: number): Mind {
       (s.rim?.state === 'set' && s.rim.at! - (tempoOf(s) === 'realtime' ? now : s.round) <= (tempoOf(s) === 'realtime' ? 30_000 : 6)),
     urgency: soon === Infinity ? 0 : Math.min(1, 1 / Math.max(1, soon)),
     rng: { rng: (s.hidden.rng ^ Math.imul(now | 0, 31) ^ (s.round << 12) ^ (seat << 4) ^ s.pieces.length) | 0 },
+    style: s.seats[seat]!.cast ? castOf(s.seats[seat]!.cast!).style : PLAIN,
+    foe: s.recent.findLast((r) => r.took?.owner === seat)?.seat ?? null,
   };
 }
 
@@ -106,7 +115,7 @@ function prize(m: Mind, p: Piece): number {
     const steps = m.s.board.cells[p.cell!]!.ring;
     return POT_DAMAGE[p.type] * 2 + (steps === 1 ? 12 : steps === 2 ? 5 : 2);
   }
-  return valueOf(m, p) + (m.s.hill.includes(p.cell!) ? 2 : 0);
+  return valueOf(m, p) * m.style.greed + (m.s.hill.includes(p.cell!) ? 2 : 0) + (p.owner === m.foe ? m.style.revenge : 0);
 }
 
 /** What we expect to lose by having `p` stand on `cell` until our next move. */
@@ -115,7 +124,7 @@ function risk(m: Mind, p: Piece, cell: CellId, supporters: number): number {
   const value = valueOf(m, p);
   let loss = 0;
   // The rules keep the king out of danger, only the board can still fall away under it.
-  if (threat < Infinity && p.type !== 'K') loss = supporters > 0 ? Math.max(0, value - threat * 0.8) * 0.7 : value * 0.8;
+  if (threat < Infinity && p.type !== 'K') loss = (supporters > 0 ? Math.max(0, value - threat * 0.8) * 0.7 : value * 0.8) * m.style.caution;
   if (m.cracked.has(cell)) loss = Math.max(loss, value * m.urgency);
   return loss;
 }
@@ -178,11 +187,17 @@ function rankMoves(m: Mind): Scored[] {
       const target = t.at[to];
       if (m.reserved.has(to)) continue;
       let loud = target !== undefined;
-      const gain = target ? prize(m, target) * (tempo === 'secret' ? 0.7 : 1) : 0;
+      // Barut: everything around goes too, and so does the captor.
+      const smoke = target && p !== king && s.config.mode === 'barut' ? blownUp(t, to).filter((x) => x !== p) : null;
+      const blast = smoke ? smoke.reduce((sum, x) => sum + (x.owner === -1 ? 0.1 : sameSide(s, x.owner, seat) ? -valueOf(m, x) : prize(m, x)), -valueOf(m, p)) : 0;
+      const gain = target ? prize(m, target) * (tempo === 'secret' ? 0.7 : 1) + blast : 0;
       const bounced = target !== undefined && (target.shield || target.hp > 1);
       let score = bounced ? gain * 0.5 : gain;
-      score += (risk(m, p, from, m.support[from]!) - risk(m, p, to, m.support[to]! - (reach.has(to) ? 1 : 0))) * 0.9;
-      score += comfort(m, p, to) - comfort(m, p, from);
+      if (smoke) score += risk(m, p, from, m.support[from]!) * 0.5;
+      else {
+        score += (risk(m, p, from, m.support[from]!) - risk(m, p, to, m.support[to]! - (reach.has(to) ? 1 : 0))) * 0.9;
+        score += comfort(m, p, to) - comfort(m, p, from);
+      }
       if (p.type === 'P' && !target) score += 0.15 + 0.4 * m.hunt;
       // Going back and forth leads nowhere.
       if (!target) score -= 0.7 * trail.filter((x) => x.piece === p.id && x.from === to).length;
@@ -199,16 +214,17 @@ function rankMoves(m: Mind): Scored[] {
           rook.cell = castling!.rookTo;
         }
         t.at[from] = undefined;
-        t.at[to] = p;
+        t.at[to] = smoke ? undefined : p;
+        for (const x of smoke ?? []) t.at[x.cell!] = undefined;
         p.cell = to;
         if (target) target.cell = null;
         // Only realtime allows this at all; there it means losing in a few seconds.
         if (tempo === 'realtime' && king && attackersOn(t, s, king.cell!, seat).length) score -= MATE;
         if (walledIn && p !== king && hasExit(m, king)) score += 8;
         const press = pressure(m, p);
-        score += press.score;
+        score += press.score > 0 && press.score < MATE / 2 ? press.score * m.style.attack : press.score;
         loud ||= press.check;
-        if (m.threat[to] === Infinity) {
+        if (m.threat[to] === Infinity && !smoke) {
           let best = 0;
           for (const c of strikes(t, p)) {
             const next = t.at[c];
@@ -220,6 +236,7 @@ function rankMoves(m: Mind): Scored[] {
         if (target) target.cell = to;
         p.cell = from;
         t.at[from] = p;
+        for (const x of smoke ?? []) t.at[x.cell!] = x;
         t.at[to] = target;
         if (rook) {
           t.at[castling!.rookTo] = undefined;
@@ -231,6 +248,31 @@ function rankMoves(m: Mind): Scored[] {
     }
   }
   return out.sort((a, b) => b.score - a.score);
+}
+
+/** Esir: the best way to put a prisoner down. It is worth a move: a piece on the rack does nothing. */
+function rankDrops(m: Mind): { type: PieceType; to: CellId; score: number } | null {
+  const { s, t, seat, king } = m;
+  let best: { type: PieceType; to: CellId; score: number } | null = null;
+  if (!king) return best;
+  for (const type of heldTypes(s, seat)) {
+    const man: Piece = { ...king, id: 0, type };
+    for (const to of dropsOn(t, s, seat, type)) {
+      man.cell = to;
+      let score = 0.5 + VALUE[type] * 0.22 - risk(m, man, to, m.support[to]!) * 1.1 + comfort(m, man, to);
+      let hits = 0;
+      let guards = 0;
+      for (const c of strikes(t, man)) {
+        const p = t.at[c];
+        if (!p || p.owner === -1) continue;
+        if (sameSide(s, p.owner, seat)) guards += m.threat[c]! < Infinity && p.type !== 'K' ? VALUE[p.type] * 0.12 : 0;
+        else if (p.type !== 'K') hits = Math.max(hits, VALUE[p.type] - (m.threat[c]! < Infinity ? VALUE[type] * 0.8 : 0));
+      }
+      score += hits * 0.15 + Math.min(1, guards) + random(m.rng) * 0.4;
+      if (!best || score > best.score) best = { type, to, score };
+    }
+  }
+  return best;
 }
 
 function bestTarget(cells: CellId[], score: (c: CellId) => number): { cell: CellId; score: number } | null {
@@ -341,6 +383,8 @@ export function botAction(s: GameState, seat: Seat, now: number): { action: Acti
     const tile = chooseTile(m, moves);
     if (tile) return answer(tile);
   }
+  const put = s.racks?.[seat]?.length && !s.movedThisTurn.length ? rankDrops(m) : null;
+  if (put && (!moves.length || put.score > moves[0]!.score)) return answer({ type: 'drop', piece: put.type, to: put.to });
   const best = moves[0];
   const enough =
     best !== undefined &&

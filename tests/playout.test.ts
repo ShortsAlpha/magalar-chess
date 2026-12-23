@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { attackersOf, sameSide, viewFor, type GameEvent, type GameState } from '@shared';
+import { attackersOf, legalMoves, sameSide, viewFor, type GameEvent, type GameState } from '@shared';
 import { allSetups, newGame, playOut } from './playout';
 
 /** Piece ids an event talks about. */
@@ -38,12 +38,18 @@ function check(s: GameState, events: GameEvent[], known: Set<number>, kings: Kin
     if (x.alive && !['taht', 'caydanlik'].includes(s.config.mode) && !s.pieces.some((p) => p.owner === x.seat && p.type === 'K')) {
       fail(`seat ${x.seat} is alive without a king`);
     }
+    const rack = s.racks![x.seat];
+    if (rack && (rack.length > 8 || (rack.length && !x.alive) || rack.some((r) => r.type === 'K' || r.from < 0))) fail('a rack is wrong');
     if (x.tileCount !== s.hidden.hands[x.seat]!.length || x.tileCount > 4) fail('tile count');
   }
   for (const x of events) {
     for (const id of mentioned(x)) if (!known.has(id)) fail(`${x.e} mentions unknown piece ${id}`);
     if (x.e === 'capture' && x.seat !== null && x.points < 0) fail('negative points');
   }
+  if (s.config.mode === 'zar' && s.phase !== 'over') {
+    if (!s.dice !== s.checks.some((x) => x.seat === s.turn)) fail('dice count in check, or are missing');
+    if (s.dice && !s.pieces.some((p) => p.owner === s.turn && legalMoves(s, p.id, s.startedAt).length)) fail('dice nobody can use');
+  } else if (s.dice) fail('dice');
   // A king goes by mate or with its cell, never by capture.
   const mated = new Set(events.flatMap((x) => (x.e === 'mate' ? [x.king] : [])));
   const fallen = new Set(events.flatMap((x) => (x.e === 'collapse' ? x.pieces : [])));

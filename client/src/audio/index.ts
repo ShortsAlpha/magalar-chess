@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import type { GameEvent } from '@shared';
 
-/** Every sound is made here from oscillators and noise; there are no audio files. */
+/** Every sound is made here from oscillators and noise. The only recordings are the voices of the bots, see voices.ts. */
 
 const KEY = 'ses-kapali';
 export const muted = signal(readMuted());
@@ -59,6 +59,8 @@ function voice(source: AudioScheduledSourceNode, through: AudioNode[], at: numbe
   source.start(start);
   source.stop(start + length + 0.02);
 }
+/** Where a recording goes in, or null while nothing may be heard. */
+export const onAir = () => (out && !muted.value && out.ctx.state === 'running' ? out : null);
 const silent = () => !out || muted.value || out.ctx.state !== 'running' || voices > MAX_VOICES;
 
 function tone(type: OscillatorType, from: number, peak: number, length: number, at = 0, to = from): void {
@@ -272,6 +274,10 @@ export function playBeat(e: GameEvent['e'], strength: number): void {
     case 'wave': tone('sawtooth', 110, 0.1, 0.5, 0, 98); tone('sine', 73.4, 0.4, 0.6); break;
     case 'pot': tone('triangle', 880, 0.3, 0.6, 0, 850); tone('sine', 1420, 0.2, 0.4); clack(1, 0.7); break;
     case 'hill': tone('sine', 880, 0.05, 0.07); break;
+    // Ivory on wood under the felt: a few short knocks, closer and closer.
+    case 'dice': for (const [i, at] of [0, 0.11, 0.19, 0.25, 0.29, 0.37].entries()) { tone('triangle', vary(1250, 0.12), 0.2 - i * 0.02, 0.03, at, 760); hiss('bandpass', vary(2600), 1.6, 0.16 - i * 0.02, 0.014, at); } break;
+    case 'prisoner': sound.tile(); clack(0.3, 0.4, 0.05); break;
+    case 'drop': clack(0.75, 0.95); hiss('bandpass', 900, 1, 0.1, 0.12, 0, 380); break;
     case 'tile': case 'draw': sound.tile(); break;
     case 'reveal': sound.page(); break;
     default: break;

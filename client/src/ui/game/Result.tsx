@@ -4,7 +4,7 @@ import type { GameResult, GameView } from '@shared';
 import { go } from '../../net/route';
 import { amHost, mySeat, room, tell } from '../../net/store';
 import { Symbol } from '../art';
-import { Button, cx, fit, NameTile } from '../bits';
+import { Button, cx, fit, NameTile, SeatFace } from '../bits';
 import { Drink } from '../Drink';
 import { drinkOf } from '../drinks';
 import { andList, teaLine } from '../ek';
@@ -49,6 +49,11 @@ export function Result({ v, result }: { v: GameView; result: GameResult }) {
           <p>{sub}</p>
         </header>
         {!coop && <Podium v={v} result={result} />}
+        {coop && (
+          <div class="sonuc-yuzler">
+            {v.seats.map((s) => <SeatFace key={s.seat} cast={s.cast} player={s.playerId} name={s.name} seat={s.seat} size={52} lost={!coop.won} />)}
+          </div>
+        )}
         <div class="cay-satiri">
           {glasses.length > 0 && (
             <div class="cay-tepsisi" aria-hidden="true">{glasses.map((g) => <Drink key={g} kind="cay" />)}</div>
@@ -71,6 +76,10 @@ export function Result({ v, result }: { v: GameView; result: GameResult }) {
 
 function Podium({ v, result }: { v: GameView; result: GameResult }) {
   const at = (place: number) => result.placements.filter((p) => p.place === place);
+  const face = (seat: number, size: number) => {
+    const s = v.seats[seat]!;
+    return <SeatFace cast={s.cast} player={s.playerId} name={s.name} seat={seat} size={size} lost={!result.winners.includes(seat)} />;
+  };
   const places = [...new Set(result.placements.map((p) => p.place))].sort((a, b) => a - b);
   const rest = result.placements.filter((p) => places.indexOf(p.place) > 2).sort((a, b) => a.place - b.place);
   return (
@@ -82,7 +91,7 @@ function Podium({ v, result }: { v: GameView; result: GameResult }) {
           return (
             <li key={step} class={`basamak b${step}`}>
               <span class="basamaktakiler">
-                {at(place).map((p) => <NameTile key={p.seat} seat={p.seat} name={v.seats[p.seat]!.name} class={cx(p.seat === mySeat.value && 'ben')} />)}
+                {at(place).map((p) => <NameTile key={p.seat} seat={p.seat} name={v.seats[p.seat]!.name} face={face(p.seat, step === 1 ? 84 : 66)} class={cx(p.seat === mySeat.value && 'ben')} />)}
               </span>
               <span class="blok"><b>{place}</b><small>{at(place).map((p) => p.score).join(' / ')} puan</small></span>
             </li>
@@ -92,7 +101,7 @@ function Podium({ v, result }: { v: GameView; result: GameResult }) {
       {rest.length > 0 && (
         <ol class="kalanlar">
           {rest.map((p) => (
-            <li key={p.seat}><b>{p.place}.</b><Symbol seat={p.seat} /><span class={cx('isim', fit(v.seats[p.seat]!.name))}>{v.seats[p.seat]!.name}</span><span>{p.score} puan</span></li>
+            <li key={p.seat}><b>{p.place}.</b>{face(p.seat, 32)}<Symbol seat={p.seat} /><span class={cx('isim', fit(v.seats[p.seat]!.name))}>{v.seats[p.seat]!.name}</span><span>{p.score} puan</span></li>
           ))}
         </ol>
       )}

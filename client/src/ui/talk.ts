@@ -1,5 +1,7 @@
 import { signal } from '@preact/signals';
+import type { CastId } from '@shared';
 import { sound } from '../audio';
+import { hushVoices, speakLine } from '../audio/voices';
 
 /** One thing somebody said. `id`: the person, or for a bot its own fixed name. */
 export interface Line {
@@ -7,6 +9,8 @@ export interface Line {
   /** The colour of the name, as a CSS value. */
   color: string;
   mine?: boolean; bot?: boolean;
+  /** Which bot, and the name of its recording. */
+  cast?: CastId; voice?: string;
   /** Only for the own side, or only among spectators. */
   aside?: string;
 }
@@ -86,7 +90,7 @@ export class Chat {
       this.bubbles.value = rest;
     }, BUBBLE_MS));
     if (!this.watched || document.hidden) this.unread.value++;
-    if (!quiet) sound.said();
+    if (!(line.voice && speakLine(line.voice)) && !quiet) sound.said();
   }
 
   /** What was said before I came, for instance after a reload: to read, without bubbles and sounds. */
@@ -98,6 +102,7 @@ export class Chat {
   clear(): void {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    hushVoices();
     this.all.value = [];
     this.bubbles.value = {};
     this.unread.value = 0;

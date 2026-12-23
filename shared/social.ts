@@ -1,3 +1,4 @@
+import type { CastId } from './cast';
 import type { DrinkKind, Seat } from './types';
 
 /**
@@ -21,6 +22,9 @@ export interface ChatLine {
   bot: boolean;
   scope: ChatScope;
   text: string;                                        // plain text, at most 200 characters
+  // only for bots: who speaks, and `cirak/capture-1`, the name of the recording under `/ses/`, without `.mp3`
+  cast?: CastId;
+  line?: string;
 }
 
 export type SocialClientMsg =

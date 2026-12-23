@@ -2,6 +2,7 @@ import { signal } from '@preact/signals';
 import { MODES, TILES, type GameEvent, type GameView, type Seat } from '@shared';
 import { sound } from '../../audio';
 import { askedFor, mySeat } from '../../net/store';
+import { PIECE_NAMES } from '../art';
 import { accusative, genitive } from '../ek';
 import { attackers } from './check';
 
@@ -81,7 +82,18 @@ export function report(events: GameEvent[], v: GameView): void {
         break;
       }
       case 'pot': offer(5, `Çaydanlık darbe aldı, ${e.hp} canı kaldı`); break;
-      case 'explode': offer(4, 'Bomba patladı'); break;
+      case 'explode': offer(4, v.config.mode === 'barut' ? `Barut patladı, ${e.pieces.length + 1} taş gitti` : 'Bomba patladı'); break;
+      case 'dice':
+        if (e.faces[0] === e.faces[1]) offer(3, e.seat === me ? `Çift ${PIECE_NAMES[e.faces[0]]} attın, iki hamle senin` : `${name(e.seat)} çift ${PIECE_NAMES[e.faces[0]]} attı`);
+        break;
+      // Only what changes hands in a team; that my own capture is mine everybody knows.
+      case 'prisoner': {
+        const by = events.find((x) => x.e === 'capture' && x.seat !== null && x.seat !== e.seat);
+        if (by?.e !== 'capture' || by.seat === null) break;
+        if (e.seat === me) offer(5, `${name(by.seat)} sana esir ${PIECE_NAMES[e.type]} yolladı`);
+        else if (by.seat === me) offer(4, `Esir ${PIECE_NAMES[e.type]} ortağına gitti: ${name(e.seat)}`);
+        break;
+      }
       case 'clash': offer(4, 'Aynı kareye indiler, çarpıştılar'); break;
       case 'tile': if (e.seat !== me) offer(3, `${name(e.seat)} oynadı: ${TILES[e.tile].name}`); break;
       case 'pass':

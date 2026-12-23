@@ -1,6 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import type { IconName } from '../../ui/art';
-import { cx, MuteButton, RoundButton } from '../../ui/bits';
+import { path } from '../../net/route';
+import { cx, MuteButton, RoundButton, VoiceButton } from '../../ui/bits';
+import { placeOf } from './paths';
 import '../review/review.css';
 import './play.css';
 
@@ -13,7 +15,7 @@ export function Frame({ title, back, backLabel, icon = 'geri', tools, children, 
       <header class="k-ust">
         <RoundButton icon={icon} label={backLabel} onClick={back} />
         <h1>{title}</h1>
-        <div class="k-ust-son">{tools}<MuteButton /></div>
+        <div class="k-ust-son">{tools}<MuteButton />{/* Only the regulars have a voice. */ placeOf(path.value)?.at === 'bot' && <VoiceButton />}</div>
       </header>
       {children}
     </main>

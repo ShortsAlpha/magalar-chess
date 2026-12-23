@@ -1,7 +1,7 @@
-import { distance, outerRing, pastMiddle } from './board';
+import { around, distance, outerRing, pastMiddle } from './board';
 import { MODES } from './modes';
-import { attackersOn, kingOf, terrainOf } from './moves';
-import { COLLAPSE, HILL, POINTS, REALTIME, SUDDEN_DEATH } from './tuning';
+import { attackersOn, blownUp, kingOf, sameSide, terrainOf } from './moves';
+import { COLLAPSE, HILL, POINTS, RACK, REALTIME, SUDDEN_DEATH } from './tuning';
 import type { Castling, CellId, GameEvent, GameResult, GameState, GameView, Piece, Seat } from './types';
 
 /** One engine call in progress: what happened so far, and kings lost but not yet dealt with. */
@@ -27,7 +27,7 @@ export function removePiece(s: GameState, id: number): void {
 }
 
 /** Remembers a move to `p.cell`, for the players, for the credit of a mate and for the bots. */
-export function noteMove(s: GameState, p: Piece, from: CellId, taken?: Piece, castle?: 'king' | 'rook'): void {
+export function noteMove(s: GameState, p: Piece, from: CellId, taken?: Piece, castle?: 'king' | 'rook', drop = false): void {
   const { hidden } = s;
   hidden.moveOrder = hidden.moveOrder.filter((id) => id !== p.id);
   hidden.moveOrder.push(p.id);
@@ -36,7 +36,7 @@ export function noteMove(s: GameState, p: Piece, from: CellId, taken?: Piece, ca
   hidden.trail[p.owner] = [...hidden.trail[p.owner]!.slice(-7), { piece: p.id, from }];
   s.recent = [...s.recent.slice(1 - RECENT), {
     n: (s.recent.at(-1)?.n ?? 0) + 1, seat: p.owner, piece: p.id, type: p.type, from, to: p.cell!,
-    took: taken ? { type: taken.type, owner: taken.owner } : null, round: s.round, ...(castle ? { castle: true as const } : {}),
+    took: taken ? { type: taken.type, owner: taken.owner } : null, round: s.round, ...(castle ? { castle: true as const } : {}), ...(drop ? { drop: true as const } : {}),
   }];
 }
 
@@ -67,6 +67,34 @@ export function capture(c: Ctx, target: Piece, by: Piece): void {
   c.ev.push({ e: 'capture', piece: target.id, by: by.id, seat, cell: target.cell!, points });
   if (seat !== null) c.s.seats[seat]!.score += points;
   lose(c, target, seat);
+  if (seat !== null && target.owner >= 0 && c.s.config.mode === 'esir') imprison(c, seat, target);
+}
+
+/** Esir: to the captor's rack, in teams to that of the partner who sits next clockwise. A queen that was a pawn is one again. */
+function imprison(c: Ctx, captor: Seat, p: Piece): void {
+  const { s } = c;
+  const n = s.seats.length;
+  const partner = Array.from({ length: n - 1 }, (_, i) => (captor + 1 + i) % n).find((x) => s.seats[x]!.alive && sameSide(s, x, captor));
+  const seat = partner ?? captor;
+  const rack = s.racks![seat]!;
+  if (rack.length >= RACK) return;
+  const type = s.hidden.promoted.includes(p.id) ? 'P' : p.type;
+  rack.push({ type, from: p.owner });
+  c.ev.push({ e: 'prisoner', seat, type, from: p.owner });
+}
+
+/** Barut: the captor, already on the cell, goes up with what stands around. */
+function blowUp(c: Ctx, p: Piece): void {
+  const { s } = c;
+  const cell = p.cell!;
+  const t = terrainOf(s);
+  const hit = blownUp(t, cell);
+  c.ev.push({ e: 'explode', cell, cells: [cell, ...around(s.board, cell)].filter((x) => !t.shut[x]), pieces: [p.id, ...hit.map((x) => x.id)] });
+  for (const x of hit) {
+    if (x.owner >= 0 && !sameSide(s, x.owner, p.owner)) s.seats[p.owner]!.score += worth(s, x);
+    lose(c, x, x.owner === p.owner ? null : p.owner);
+  }
+  lose(c, p, null);
 }
 
 /** Moves a piece at once (turn and coop), resolving whatever stands on the target cell. */
@@ -88,7 +116,8 @@ export function movePiece(c: Ctx, p: Piece, to: CellId): void {
   p.cell = to;
   p.moved = true;
   noteMove(c.s, p, from, target);
-  promote(c, p);
+  if (target && p.type !== 'K' && c.s.config.mode === 'barut') blowUp(c, p);
+  else promote(c, p);
 }
 
 /** King and rook at once, for the turn modes. */
@@ -212,6 +241,12 @@ export function mate(c: Ctx, seat: Seat): void {
   const by = attackers.reduce((x, y) => (when(y) > when(x) ? y : x)).owner;
   s.seats[by]!.score += worth(s, king);
   c.ev.push({ e: 'mate', seat, king: king.id, by });
+  // Esir: the winner takes over the prisoners, the best first.
+  if (s.racks?.[seat]?.length) {
+    const both = [...s.racks[seat]!].sort((a, b) => POINTS[b.type] - POINTS[a.type]);
+    s.racks[by]!.push(...both.slice(0, RACK - s.racks[by]!.length));
+    s.racks[seat] = [];
+  }
   if (s.config.mode !== 'taht') {
     c.fallen.push({ seat, by });
     return;
@@ -240,6 +275,7 @@ export function settle(c: Ctx): boolean {
       info.eliminatedAt = order;
       info.ready = false;
       s.hidden.hands[seat] = [];
+      if (s.racks?.[seat]) s.racks[seat] = [];
       s.hidden.planned[seat] = [];
       c.ev.push({ e: 'eliminate', seat, by });
     }
@@ -256,7 +292,7 @@ export function settle(c: Ctx): boolean {
     if (teams.size === 0) finishCoop(c, false);
   } else if (teams.size <= 1) finish(c, 'last');
   // Kings alone cannot mate each other.
-  else if (s.config.mode !== 'taht' && !s.pieces.some((p) => p.owner >= 0 && p.type !== 'K')) finish(c, 'points');
+  else if (s.config.mode !== 'taht' && !s.pieces.some((p) => p.owner >= 0 && p.type !== 'K') && !s.racks?.some((x) => x.length)) finish(c, 'points');
   return isOver(s);
 }
 
@@ -274,6 +310,7 @@ function close(c: Ctx, result: GameResult): void {
 /** Ends a versus game: survivors first, then who lasted longer, then points. Ties share the place. */
 export function finish(c: Ctx, reason: 'last' | 'points'): void {
   const { seats } = c.s;
+  c.s.dice = null;
   const teams = [...new Set(seats.map((x) => x.team))].map((team) => {
     const members = seats.filter((x) => x.team === team);
     return {

@@ -23,8 +23,8 @@ export function headline(game: Pick<ClassicGame, 'result' | 'white' | 'black'>):
   return game.result === '1-0' ? `${game.white.name} kazandı` : game.result === '0-1' ? `${game.black.name} kazandı` : game.result === '1/2-1/2' ? 'Berabere' : 'Yarım kalan oyun';
 }
 
-export function Summary({ game, scene, done, curve, total, reader, me, mistakes, onReader, onOpen, onTab }: {
-  game: ClassicGame; scene: Scene | null; done: boolean; curve: (number | null)[]; total: number; reader: Color; me: Color | null; mistakes: number;
+export function Summary({ game, scene, done, sure, curve, total, reader, me, mistakes, onReader, onOpen, onTab }: {
+  game: ClassicGame; scene: Scene | null; done: boolean; /** While the engine works: which half-moves have their final label and text. */ sure: boolean[] | null; curve: (number | null)[]; total: number; reader: Color; me: Color | null; mistakes: number;
   onReader: (c: Color) => void; onOpen: (at: number) => void; onTab: (t: ReviewTab) => void;
 }) {
   const review = scene?.review ?? null;
@@ -34,6 +34,8 @@ export function Summary({ game, scene, done, curve, total, reader, me, mistakes,
     game.timeControl ? timeText(game.timeControl) : '',
     game.date ? new Intl.DateTimeFormat('tr-TR', { dateStyle: 'long' }).format(new Date(game.date)) : '',
   ].filter(Boolean);
+  // The turning points that will not change any more, one by one while the engine is still at it.
+  const shown = review ? review.moments.filter((i) => done || sure?.[i]) : [];
   const white = review?.white, black = review?.black;
 
   return (
@@ -93,11 +95,11 @@ export function Summary({ game, scene, done, curve, total, reader, me, mistakes,
         )}
       </section>
 
-      {done && scene && review!.moments.length > 0 && (
+      {shown.length > 0 && scene && (
         <section class="k-anlar">
           <h2>Dönüm noktaları</h2>
           <ol>
-            {review!.moments.map((i) => {
+            {shown.map((i) => {
               const p = review!.plies[i]!, uci = p.uci;
               const from = uci.slice(0, 2) as Square, to = uci.slice(2, 4) as Square;
               return (

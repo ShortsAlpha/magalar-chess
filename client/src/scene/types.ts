@@ -1,4 +1,4 @@
-import type { CellId, DrinkKind, GameEvent, GameView, Owner, Seat } from '@shared';
+import type { Blast, CellId, DrinkKind, GameEvent, GameView, Owner, Seat } from '@shared';
 
 export interface Selection {
   /** The cell of the picked-up piece. */
@@ -7,6 +7,8 @@ export interface Selection {
   plans: { from: CellId; to: CellId }[];
   /** Castlings of the king in hand: `to` is among `moves` and wants a sign of its own, `rook` is the own rook that means the same. */
   castles?: { to: CellId; rook: CellId }[];
+  /** Barut: what the capture in question would blow up, see `blastOf`. Its cells glow, the pieces that would go are marked. */
+  blast?: Blast | null;
 }
 
 export interface Beat { e: GameEvent['e']; cell?: CellId; strength: number }

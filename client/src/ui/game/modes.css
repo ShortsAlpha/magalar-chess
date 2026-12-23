@@ -1,0 +1,44 @@
+/* What only Zar, Esir and Barut need. */
+
+/* ---- Zar: the dice in the bar, ivory with a brass edge, in the colour of whoever threw them ---- */
+.zarlar { flex: none; display: flex; gap: 7px; margin-left: -5px; }
+.zar { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: linear-gradient(160deg, #fffdf4, #ecdcb6); box-shadow: inset 0 0 0 2px var(--pirinc), inset 0 -3px 3px rgb(120 80 30 / 0.3), 0 2px 4px rgb(0 0 0 / 0.45); transition: opacity 0.2s, transform 0.2s; }
+.zar .tas-resmi { width: 25px; height: 25px; animation: belir 0.2s; }
+.zar.oynandi { opacity: 0.4; transform: scale(0.86); }
+.donen .zar { animation: zar-don 0.32s infinite; }
+.donen .zar + .zar { animation-delay: -0.17s; }
+@keyframes zar-don { 25% { transform: translateY(-4px) rotate(14deg); } 75% { transform: translateY(1px) rotate(-12deg); } }
+
+/* ---- Esir: my prisoners on the rack, those of the others under their names ---- */
+.esirlerim { position: relative; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.esirlerim .tas-resmi { width: 34px; height: 34px; }
+.esirlerim .guc-tasi { padding-top: 9px; }
+.esirlerim .yuva { display: grid; place-items: center; }
+.esirlerim .yuva .tas-resmi { color: #e8cfa6; opacity: 0.2; }
+.esirlerim p { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; font-weight: 700; font-size: 0.86rem; text-shadow: 0 1px 3px #1c0d05, 0 0 8px #1c0d05; pointer-events: none; }
+.kac-tane { position: absolute; z-index: 1; top: -6px; right: -4px; min-width: 22px; height: 22px; padding: 0 5px; display: grid; place-items: center; border-radius: 11px; font: 400 0.86rem/1 var(--tabela); color: #fff; background: var(--dem); box-shadow: 0 1px 3px rgb(0 0 0 / 0.5); }
+.kurtarir::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px #d62839; }
+.mod-esir .oyuncular { --satir: 96px; }
+.mod-esir .oyuncu { grid-template-rows: auto auto 15px; row-gap: 2px; }
+.esir-rafi { grid-area: 3 / 1 / 4 / 4; display: flex; align-items: center; gap: 5px; min-width: 0; height: 15px; padding: 0 5px; border-radius: 4px; background: rgb(18 8 3 / 0.5); box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.6); }
+.esir-rafi i { display: flex; align-items: center; font-style: normal; }
+.esir-rafi .tas-resmi { width: 14px; height: 14px; }
+/* The dark ones would vanish in the hollow. */
+.esir-rafi .tas-resmi path { stroke: #fff3da; stroke-opacity: 0.9; stroke-width: 1.5; }
+.esir-rafi b { font-size: 0.66rem; line-height: 1; margin-left: 1px; }
+@media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .mod-esir .oyuncular, .mod-esir .oyuncular:is(.n1, .n2, .n4) { --satir: 92px; }
+  .mod-esir .oyuncu { row-gap: 4px; }
+  .mod-esir .oyuncu .bardak, .mod-esir .oyuncu > .portre { grid-row: 1 / 3; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .mod-esir .oyuncular, .mod-esir .oyuncular:is(.n1, .n2, .n4) { --satir: 60px; }
+  .mod-esir .oyuncu { row-gap: 1px; grid-template-rows: auto auto 12px; }
+  .esir-rafi { height: 12px; }
+  .esir-rafi .tas-resmi { width: 11px; height: 11px; }
+}
+@media (max-width: 385px) { .esirlerim .tas-resmi { width: 28px; height: 28px; } }
+
+/* ---- Barut: what goes with it ---- */
+.yonerge.patlar { color: #fff6e6; background: linear-gradient(#c9531b, #8f2f0a); box-shadow: inset 0 1.5px 0 #ffc28a; }
+.yonerge.patlar p { font-family: var(--metin); font-weight: 700; font-size: 0.93rem; }

@@ -4,7 +4,8 @@ import {
   type ClassicTable, type GameDetail, type GamePage, type GameSummary, type RatingChange, type ReportResponse, type ReviewResponse, type SaveResponse,
 } from '@shared/classic/net';
 import type { ClassicGame, Color, Review } from '@shared/classic/types';
-import { nameOf, PLAYER_HEADER, roster, type Env } from '../env';
+import { lobbyOf, nameOf, PLAYER_HEADER, roster, type Env } from '../env';
+import type { FaceList } from '../faces';
 import { briefOf, checkGame, checkReview, depthOf, movesOf, startOf } from './checks';
 
 const K = 32;
@@ -110,19 +111,24 @@ export class Archive extends DurableObject<Env> {
     const key = `${request.method} ${what}${id === undefined ? '' : '/ID'}${part === undefined ? '' : `/${part}`}`;
     if (!rest.length && (id === undefined || GAME_ID.test(id))) {
       switch (key) {
-        case 'GET games': return Response.json(this.list(url.searchParams) satisfies GamePage);
+        case 'GET games': return Response.json(this.list(url.searchParams, await this.faces()) satisfies GamePage);
         case 'POST games': return this.add(await readJson(request, MAX_PGN * 2), me);
-        case 'GET games/ID': return Response.json(this.detail(id!, me) satisfies GameDetail);
+        case 'GET games/ID': return Response.json(this.detail(id!, me, await this.faces()) satisfies GameDetail);
         case 'DELETE games/ID': return this.remove(id!, me);
         case 'PUT games/ID/review': return this.review(id!, await readJson(request, MAX_REVIEW));
         case 'GET report': return this.report(url.searchParams.get('limit'), me);
-        case 'GET table': return Response.json(this.table() satisfies ClassicTable);
+        case 'GET table': return Response.json(this.table(await this.faces()) satisfies ClassicTable);
       }
     }
     throw new Refusal(404, 'Böyle bir adres yok.');
   }
 
-  private list(q: URLSearchParams): GamePage {
+  /** As they are now, not as they were when the game was played. The archive works without them too. */
+  private faces(): Promise<FaceList> {
+    return lobbyOf(this.env).faces().catch(() => ({}));
+  }
+
+  private list(q: URLSearchParams, faces: FaceList): GamePage {
     const where: string[] = [];
     const args: (string | number)[] = [];
     const add = (sql: string, ...values: (string | number)[]) => { where.push(sql); args.push(...values); };
@@ -169,12 +175,14 @@ export class Archive extends DurableObject<Env> {
       )
       .toArray();
     const page = rows.slice(0, limit);
-    return { games: page.map((r) => this.summary(r)), next: rows.length > limit ? String(page.at(-1)!.seq) : null };
+    return { games: page.map((r) => this.summary(r, faces)), next: rows.length > limit ? String(page.at(-1)!.seq) : null };
   }
 
-  private summary(r: Row): GameSummary {
-    const owner = r.owner === null ? null : { id: r.owner, name: nameOf(this.env, r.owner) };
-    return { ...(JSON.parse(r.summary) as Listed), savedAt: r.saved, owner, side: r.side };
+  private summary(r: Row, faces: FaceList): GameSummary {
+    const face = (id: string | undefined) => ({ face: (id && faces[id]) || null });
+    const owner = r.owner === null ? null : { id: r.owner, name: nameOf(this.env, r.owner), ...face(r.owner) };
+    const { white, black, ...rest } = JSON.parse(r.summary) as Listed;
+    return { ...rest, white: { ...white, ...face(white.id) }, black: { ...black, ...face(black.id) }, savedAt: r.saved, owner, side: r.side };
   }
 
   private rowOf(id: string): Row & { source: string; moves: string; game: string } {
@@ -187,12 +195,12 @@ export class Archive extends DurableObject<Env> {
     return row;
   }
 
-  private detail(id: string, me: string): GameDetail {
+  private detail(id: string, me: string, faces: FaceList): GameDetail {
     const row = this.rowOf(id);
     const review = this.sql.exec<{ review: string }>('SELECT review FROM reviews WHERE id = ?', id).toArray()[0];
     return {
       game: JSON.parse(row.game) as ClassicGame, review: review ? (JSON.parse(review.review) as Review) : null,
-      summary: this.summary(row), mine: row.source === 'import' && row.owner === me,
+      summary: this.summary(row, faces), mine: row.source === 'import' && row.owner === me,
     };
   }
 
@@ -274,9 +282,9 @@ export class Archive extends DurableObject<Env> {
     return Response.json({ games } satisfies ReportResponse);
   }
 
-  private table(): ClassicTable {
+  private table(faces: FaceList): ClassicTable {
     const elo = new Map(this.sql.exec<{ player: string; elo: number }>('SELECT * FROM ratings').toArray().map((r) => [r.player, r.elo]));
-    const players = roster(this.env).map((x) => ({ ...x, elo: Math.round(elo.get(x.id) ?? START_ELO), games: 0, wins: 0, draws: 0, losses: 0 }));
+    const players = roster(this.env).map((x) => ({ ...x, face: faces[x.id] ?? null, elo: Math.round(elo.get(x.id) ?? START_ELO), games: 0, wins: 0, draws: 0, losses: 0 }));
     const duels = new Map<string, ClassicTable['duels'][number]>();
     const rows = this.sql
       .exec<{ white: string; black: string; result: string; n: number }>(

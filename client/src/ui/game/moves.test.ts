@@ -18,6 +18,8 @@ describe('a move in words', () => {
     [{ seat: 1, type: 'P', took: { type: 'R', owner: 2 } }, "Kalfa piyonuyla Usta'nın kalesini yedi"],
     [{ seat: 3, type: 'K', took: { type: 'P', owner: -1 } }, 'Deniz şahıyla taş kesmiş piyonu yedi'],
     [{ seat: 3, type: 'B', took: { type: 'N', owner: -2 } }, 'Deniz filiyle düşman atını yedi'],
+    [{ seat: 1, type: 'R', drop: true }, 'Kalfa esir kaleyi koydu'],
+    [{ seat: 0, drop: true }, 'Esir atı koydun'],
     [{ seat: 0, type: 'R' }, 'Kaleni oynadın'],
     [{ seat: 0, type: 'K' }, 'Şahını oynadın'],
     [{ seat: 0, took: { type: 'Q', owner: 3 } }, "Atınla Deniz'in vezirini yedin"],

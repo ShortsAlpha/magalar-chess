@@ -8,7 +8,7 @@ import { context, finish, finishCoop, humansOut, isOver, refreshChecks, settle, 
 import { planTimeout, revealIfReady, secretAction } from './secret';
 import { armyPlacements, boardFor, boardOf, seatSides } from './setup';
 import { COLLAPSE, COOP, HAND, HILL, SECRET, TILE_IDS } from './tuning';
-import { nextTurn, turnAction, turnTimeout } from './turn';
+import { nextTurn, rollDice, turnAction, turnTimeout } from './turn';
 import type { Action, BoardKind, GameConfig, GameEvent, GameState, GameView, Seat, SeatInfo } from './types';
 
 // Global in browsers, Node and Workers, but not part of the ES lib this folder compiles against.
@@ -41,7 +41,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
     deadline: {
       turn: now + config.turnMs, secret: now + SECRET.planMs, coop: now + COOP.playerMs, realtime: null,
     }[tempo],
-    movesLeft: 1, tileUsed: false, movedThisTurn: [], hand: [], plans: [],
+    movesLeft: 1, tileUsed: false, movedThisTurn: [], hand: [], plans: [], dice: null, racks: mode === 'esir' ? each(() => []) : [],
     wave: coop ? 1 : 0, waves: coop ? COOP.waves : 0,
     potHp: coop ? COOP.potHp : 0, potMaxHp: coop ? COOP.potHp : 0,
     recent: [], startedAt: now, endsAt: mode === 'taht' ? now + HILL.limitMs : null, result: null,
@@ -71,6 +71,7 @@ export function createGame(setup: Omit<GameConfig, 'board'> & { board?: BoardKin
     }
   }
   if (coop) startWave(s);
+  rollDice(context(s, now), 0);
   refreshSeats(s);
   return s;
 }

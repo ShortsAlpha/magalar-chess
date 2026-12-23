@@ -1,11 +1,11 @@
 import { botAction } from './bot';
-import { castlingAt, hasMove, kingSafe, movesOn, refusal, terrainOf } from './moves';
+import { anyMoves, castlingAt, dropCells, hasMove, kingOf, kingSafe, movesOn, refusal, terrainOf } from './moves';
 import { pick } from './rng';
-import { castle, collapse, isHuman, mate, movePiece, piecesOf, refreshChecks, settle, type Ctx } from './rules';
+import { castle, collapse, isHuman, mate, movePiece, noteMove, piecesOf, refreshChecks, settle, type Ctx } from './rules';
 import { explodeBombs, playTile, tileError, tileRescue } from './tiles';
 import { TILES } from './modes';
 import { HAND, MISSES_TO_AUTO, TILE_IDS } from './tuning';
-import type { Action, GameState, Seat } from './types';
+import type { Action, CellId, GameState, Piece, PieceType, Seat } from './types';
 
 export function canMove(s: GameState, seat: Seat, now: number): boolean {
   return hasMove(terrainOf(s), s, seat, now);
@@ -21,9 +21,52 @@ export function countMiss(c: Ctx, seat: Seat): void {
   c.ev.push({ e: 'auto', seat, on: true });
 }
 
+/**
+ * Zar: two dice for the seat to move, fair among the types it still has. They are rolled again, before anyone sees them,
+ * until one of the types can move. In check they do not count and stay in the cup.
+ */
+export function rollDice(c: Ctx, seat: Seat): void {
+  const { s } = c;
+  s.dice = null;
+  if (s.config.mode !== 'zar' || s.checks.some((x) => x.seat === seat)) return;
+  const t = terrainOf(s);
+  const mine = piecesOf(s, seat).filter((p) => p.cell !== null);
+  const types = [...new Set(mine.map((p) => p.type))];
+  const able = new Set(mine.filter((p) => anyMoves(t, s, p, c.now).length).map((p) => p.type));
+  if (!able.size) return;
+  let faces: [PieceType, PieceType];
+  do faces = [pick(s.hidden, types), pick(s.hidden, types)];
+  while (!faces.some((x) => able.has(x)));
+  s.dice = faces;
+  if (faces[0] === faces[1]) s.movesLeft = 2;
+  c.ev.push({ e: 'dice', seat, faces });
+}
+
+/** Esir: puts a prisoner on the board. */
+function drop(c: Ctx, seat: Seat, type: PieceType, cell: CellId): string | null {
+  const { s } = c;
+  const rack = s.racks![seat]!;
+  const i = rack.findIndex((x) => x.type === type);
+  if (i < 0) return 'Istakanda böyle bir esir yok.';
+  if (!dropCells(s, seat, type).includes(cell)) {
+    return s.checks.some((x) => x.seat === seat) ? 'Bu, şahını kurtarmıyor.'
+      : 'Esir kendi yarındaki boş bir kareye konur ve iner inmez şah çekemez.';
+  }
+  rack.splice(i, 1);
+  const p: Piece = {
+    id: s.hidden.nextId++, type, owner: seat, cell, home: cell, moved: true, forward: kingOf(s, seat)!.forward,
+    hp: 1, shield: false, frozen: 0, readyAt: 0, flight: null, respawnAt: null,
+  };
+  s.pieces.push(p);
+  c.ev.push({ e: 'drop', seat, piece: p.id, type, cell });
+  noteMove(s, p, cell, undefined, undefined, true);
+  return null;
+}
+
 /** Ends the current turn and starts the next one that has a legal move. */
 export function nextTurn(c: Ctx): void {
   const { s, ev } = c;
+  s.dice = null;
   for (;;) {
     for (const p of piecesOf(s, s.turn!)) {
       if (p.frozen > 0 && --p.frozen === 0) ev.push({ e: 'thaw', piece: p.id });
@@ -62,7 +105,7 @@ export function nextTurn(c: Ctx): void {
       ev.push({ e: 'draw', seat });
     }
     refreshChecks(c);
-    if (canMove(s, seat, c.now)) return;
+    if (canMove(s, seat, c.now)) return rollDice(c, seat);
     if (s.checks.some((x) => x.seat === seat)) {
       if (tileRescue(s, seat)) return;
       mate(c, seat);
@@ -97,7 +140,7 @@ export function turnAction(c: Ctx, seat: Seat, action: Action): string | null {
     const p = s.pieces.find((x) => x.id === action.piece);
     if (!p || p.owner !== seat) return 'Bu taş senin değil.';
     if (p.frozen > 0) return 'Bu taş donmuş, biraz bekle.';
-    if (s.movedThisTurn.includes(p.id)) return 'Bu taşı az önce oynadın, başka bir taş seç.';
+    if (s.movedThisTurn.includes(p.id) && s.config.mode !== 'zar') return 'Bu taşı az önce oynadın, başka bir taş seç.';
     if (!movesOn(terrainOf(s), s, p, c.now).includes(action.to)) return refusal(s, p, action.to, c.now);
     const castling = castlingAt(s, p.id, action.to, c.now);
     if (castling) castle(c, castling);
@@ -116,6 +159,10 @@ export function turnAction(c: Ctx, seat: Seat, action: Action): string | null {
     s.tileUsed = true;
     playTile(c, seat, held.tile, action.picks);
     if (TILES[held.tile].endsTurn) s.movesLeft = 0;
+  } else if (action.type === 'drop' && s.config.mode === 'esir') {
+    const error = drop(c, seat, action.piece, action.to);
+    if (error) return error;
+    s.movesLeft = 0;
   } else return 'Bu modda böyle bir hamle yok.';
 
   s.hidden.missed[seat] = 0;

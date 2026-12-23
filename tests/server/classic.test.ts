@@ -130,7 +130,7 @@ it('plays to mate, saves once, rates both and swaps colours for the rematch', as
   // Expected score of the higher rated was a little above a half.
   expect(second.saved!.rating).toEqual({ w: [1216, 1199], b: [1184, 1201] });
   const { body: table } = await api<ClassicTable>('GET', 'table', 'p1');
-  expect(table.players.find((p) => p.id === 'p5')).toEqual({ id: 'p5', name: NAMES[4], elo: 1201, games: 2, wins: 1, draws: 0, losses: 1 });
+  expect(table.players.find((p) => p.id === 'p5')).toEqual({ id: 'p5', name: NAMES[4], face: null, elo: 1201, games: 2, wins: 1, draws: 0, losses: 1 });
   expect(table.duels).toEqual([{ a: 'p5', b: 'p6', aWins: 1, bWins: 1, draws: 0 }]);
   const { body: page } = await api<GamePage>('GET', 'games?player=p5&opponent=p6', 'p1');
   expect(page.games.map((g) => [g.id, g.plies])).toEqual([[second.saved!.id, 4], [saved!.id, 4]]);
@@ -179,7 +179,7 @@ describe('all at once', () => {
     const code = await create('p3', '30+0', 'w', 'p4');
     const sees = (l: typeof mine) => l.until((m) => m.t === 'lobby' && !!m.classic?.some((g) => g.code === code));
     const shown = await sees(friend);
-    expect(shown.t === 'lobby' && shown.classic!.find((g) => g.code === code)!.reserved).toEqual({ id: 'p4', name: NAMES[3] });
+    expect(shown.t === 'lobby' && shown.classic!.find((g) => g.code === code)!.reserved).toEqual({ id: 'p4', name: NAMES[3], face: null });
     await sees(mine);
     // The same wish again finds the same game; without the friend it is another one.
     expect(await create('p3', '30+0', 'w', 'p4')).toBe(code);

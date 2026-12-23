@@ -17,13 +17,16 @@ const MAX_SEATS = 6;
 const HIT_MS = 1300;
 /** Share of the frame's radius that the picture fills. */
 const OPENING = 0.875;
+/** The wooden frame of the board and its inlays end below this. */
+const FRAME_TOP = 0.1;
 
 /** The players' pictures in round brass frames beside their drinks. They face the camera from wherever it looks. */
 export class Faces {
   readonly group = new Group();
   readonly portraits: Portraits;
   count = 0;
-  r = 0.5;
+  r: number[] = [];
+  private raised: boolean[] = [];
   /** The middle of what each picture covers on the felt. */
   at: Pt[] = [];
   /** Middle of each picture. */
@@ -65,6 +68,7 @@ export class Faces {
   place(places: Places): void {
     this.r = places.r;
     this.at = places.at;
+    this.raised = places.raised ?? [];
     this.count = places.at.length;
   }
 
@@ -99,14 +103,15 @@ export class Faces {
     this.frames.begin();
     // Upright towards the viewer; the lower edge touches the felt.
     const rise = UP.set(0, 1, 0).applyQuaternion(camera.quaternion).y;
-    const y = FELT_Y + this.r * Math.max(0, rise) + 0.05;
     for (let i = 0; i < n; i++) {
       const [x, z] = this.at[i]!;
+      const r = this.r[i]!;
+      const y = (this.raised[i] ? FRAME_TOP : FELT_Y) + r * Math.max(0, rise) + 0.05;
       const p = this.middle[i]!.set(x, FELT_Y, z);
       // Along the line of sight, so that it covers the same place from everywhere.
       TO.subVectors(camera.position, p);
       p.addScaledVector(TO, (y - FELT_Y) / TO.y);
-      M.compose(p, Q.copy(camera.quaternion), S.setScalar(this.r));
+      M.compose(p, Q.copy(camera.quaternion), S.setScalar(r));
       const on = glow(i);
       const gone = out(i);
       TINT.setScalar(1 - 0.55 * gone).lerp(SHINE.copy(paintOf(i).light).multiplyScalar(1.5).addScalar(0.5), on * 0.75);

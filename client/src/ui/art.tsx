@@ -85,6 +85,26 @@ const MODE_ART: Record<ModeId, ComponentChildren> = {
     <path d="M8 27 2 21M40 24c6-2 7 9 0 11" fill="none" stroke={BLACK} stroke-width="3" stroke-linecap="round" />
     <path d="M14 25c-2 4-2 8 0 11" fill="none" stroke="#ffe9b5" stroke-width="2.5" stroke-linecap="round" />
   </>,
+  zar: <>
+    {([[4, 17, -12, 'N', RED], [23, 5, 10, 'Q', BLACK]] as const).map(([x, y, turn, type, c]) => (
+      <g key={type} transform={`rotate(${turn} ${x + 10.5} ${y + 10.5})`}>
+        <rect x={x} y={y} width="21" height="21" rx="4.5" fill="#fffaf0" stroke={GOLD} stroke-width="2.6" />
+        <g transform={`translate(${x + 2} ${y + 1.8}) scale(0.71)`}><path d={PIECES[type]} fill={c} /></g>
+      </g>
+    ))}
+  </>,
+  esir: <>
+    <path d="M7 6h34v32H7Z" fill="#f3e4bd" stroke={BLACK} stroke-width="2.4" stroke-linejoin="round" />
+    <g transform="translate(12.500 9) scale(0.96)"><path d={PIECES.P} fill={BLUE} /></g>
+    <path d="M14 6v32M20.700 6v32M27.300 6v32M34 6v32" stroke={BLACK} stroke-width="2.4" />
+    <path d="M2 37h44l-3 8H5Z" fill="#7a4a2b" stroke={BLACK} stroke-width="2" stroke-linejoin="round" />
+  </>,
+  barut: <>
+    <path d="M9 16h28c3 8 3 18 0 28H9c-3-10-3-20 0-28Z" fill="#8a5230" stroke={BLACK} stroke-width="2.4" stroke-linejoin="round" />
+    <path d="M7.500 23h31M7.500 36h31" stroke={BLACK} stroke-width="3.4" /><path d="M16 17c-2 9-2 17 0 26M30 17c2 9 2 17 0 26" fill="none" stroke="#5c3219" stroke-width="1.6" />
+    <path d="M23 16c0-7 4-9 11-8" fill="none" stroke={BLACK} stroke-width="2.6" stroke-linecap="round" />
+    <path d="m39 1 1.600 4.400L45 7l-4.400 1.600L39 13l-1.600-4.400L33 7l4.400-1.600Z" fill={RED} stroke={GOLD} stroke-width="1.400" stroke-linejoin="round" />
+  </>,
 };
 export const ModeArt = ({ mode }: { mode: ModeId }) => <Svg box={48} class="amblem">{MODE_ART[mode]}</Svg>;
 
@@ -148,6 +168,8 @@ const ICONS = {
   egik: 'M4 9l8-4 8 4-8 4ZM4 9v6l8 4 8-4V9M12 13v6',
   ses: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4ZM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
   sessiz: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4ZM16 9.5l5 5m0-5-5 5',
+  sesli: 'M4 5h16v11h-8l-4.5 4v-4H4ZM8.5 9.5v2m3.5-3.5v5m3.5-3.5v2',
+  suskun: 'M4 5h16v11h-8l-4.5 4v-4H4ZM10 8.5l4 4m0-4-4 4',
   cik: 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',
   soz: 'M4 5h16v11h-8l-4.5 4v-4H4ZM8.5 9.3v.4m7-.4v.4M9 12c2 1.6 4 1.6 6 0',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',

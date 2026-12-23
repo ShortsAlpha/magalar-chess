@@ -5,8 +5,9 @@ import { serverNow } from '../net/clock';
 import { me, mySeat, onRoomOpen, onSip, room, roomLink, tell, view } from '../net/store';
 import { DRINKS } from './Drink';
 import { spell } from './fal';
+import { smallPicture } from './Portrait';
 import { setPlates } from './social';
-import { onDrinkTap, setDrinks, showSip } from './table';
+import { onDrinkTap, setDrinks, setFaces, showSip } from './table';
 
 /** Who drinks what at an arcade table, and who just took a sip. Never touches the game. */
 
@@ -63,6 +64,14 @@ export function serveTable(): () => void {
     const seats = room.value?.seats;
     if (seats) setDrinks(Object.fromEntries(seats.map((s) => [s.seat, s.drink])));
   });
+  let shown = '';
+  const offFaces = effect(() => {
+    const all = Object.fromEntries((room.value?.seats ?? []).map((s) => [s.seat, s.cast ? smallPicture({ cast: s.cast }) : s.playerId ? smallPicture({ player: s.playerId, name: '' }) : null]));
+    const now = JSON.stringify(all);
+    if (now === shown) return;
+    shown = now;
+    setFaces(all);
+  });
   onDrinkTap(takeSip);
   const clear = setPlates();
   // Every client works out the same moments from the clock, each bot in a rhythm of its own.
@@ -79,5 +88,5 @@ export function serveTable(): () => void {
       if (was !== undefined && was !== turn && spell(`${own}${turn}`) % 4) drink(seat, 0.2);
     }
   }, 700);
-  return () => { off(); clear(); onDrinkTap(null); clearInterval(timer); };
+  return () => { off(); offFaces(); clear(); onDrinkTap(null); clearInterval(timer); };
 }

@@ -34,7 +34,7 @@ export interface ReviewScreenProps {
   /** The shown position changed; null on the other tabs. */
   onAt?(at: number | null): void;
   /** A review was finished here; store it. */
-  onReviewed?(review: Review): void;
+  onReviewed?(review: Review, stored: boolean): void;
   onBack?(): void;
   /** More buttons for the header, e.g. sharing. */
   tools?: ComponentChildren;
@@ -54,9 +54,10 @@ export function ReviewScreen({ game, review: stored, me = null, at: wanted = nul
 
   const scene = useMemo(() => (review ? sceneOf(review) : null), [review]);
   const curve = useMemo(() => {
+    if (state.curve) return state.curve;
     const known = scene ? chances(scene) : [];
     return Array.from({ length: total + 1 }, (_, i) => known[i] ?? null);
-  }, [scene, total]);
+  }, [scene, total, state.curve]);
   const mistakes = useMemo(() => (review && state.done ? review.plies.flatMap((p, i) => (isError(p.cls) && p.cls !== 'inaccuracy' && colorOf(review, i) === reader ? [i] : [])) : []), [review, state.done, reader]);
 
   // The address follows, and the address leads.
@@ -93,7 +94,7 @@ export function ReviewScreen({ game, review: stored, me = null, at: wanted = nul
         </nav>
       )}
     >
-      {!state.done && <Working part={state.part} pass={state.pass} failed={state.failed} total={total} ready={review?.plies.length ?? 0} onRetry={state.retry} />}
+      {!state.done && <Working part={state.part} pass={state.pass} failed={state.failed} total={total} ready={Math.max(0, curve.filter((c) => c !== null).length - 1)} onRetry={state.retry} />}
       {tab === 'ozet' && (state.deeper !== null || state.thin) && (
         <div class="k-calisma k-derin" role="status">
           {state.deeper !== null
@@ -103,7 +104,7 @@ export function ReviewScreen({ game, review: stored, me = null, at: wanted = nul
       )}
       {tab === 'ozet' && (
         <Summary
-          game={game} scene={scene} done={state.done} curve={curve} total={total} reader={reader} me={me} mistakes={mistakes.length}
+          game={game} scene={scene} done={state.done} curve={curve} sure={state.sure} total={total} reader={reader} me={me} mistakes={mistakes.length}
           onReader={setReader} onOpen={open} onTab={choose}
         />
       )}

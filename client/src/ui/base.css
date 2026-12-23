@@ -182,7 +182,8 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
   transition: transform 0.12s, filter 0.12s;
 }
 .yuvarlak:active { transform: translateY(2px); }
-@media (hover: hover) { .yuvarlak:hover { filter: brightness(1.08); } }
+@media (hover: hover) { .yuvarlak:hover:not(:disabled) { filter: brightness(1.08); } }
+.yuvarlak:disabled { filter: grayscale(0.6) brightness(0.72); cursor: default; }
 
 /* ---- how the table looks ---- */
 .gorunum { position: relative; }
@@ -267,4 +268,5 @@ button.tas:focus-visible { outline-offset: 1px; z-index: 4; box-shadow: 0 0 0 7p
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
   /* These say something: they still stand there for a moment, only without the movement. */
   .sira-tasi, .sah-damga { animation: dursun 1.6s steps(1) both !important; }
+  .soyledi, .balon, .isabet { animation: none !important; }
 }

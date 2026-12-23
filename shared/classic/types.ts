@@ -91,8 +91,8 @@ export interface SideReview {
 }
 export interface OpeningInfo { eco: string; name: string; /** Half-moves that were still in the table. */ plies: number }
 
-/** 2: habits and classes by the stricter coach. Older ones are renewed from their own lines, see `renew`. */
-export const REVIEW_VERSION = 2;
+/** 2: habits and classes by the stricter coach. 3: more reasons, and no blame for the engine's own first choice. Older ones are renewed from their own lines, see `renew`. */
+export const REVIEW_VERSION = 3;
 export interface Review {
   version: number;
   /** Which engine build made it, for the "Hakkında" line. */

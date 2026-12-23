@@ -10,6 +10,7 @@ vi.stubGlobal('removeEventListener', () => undefined);
 /** How long the engine takes; it plays the first legal move. */
 let engineMs = 100;
 vi.mock('../engine', () => ({
+  worksQuietly: () => false,
   Engine: { start: () => Promise.resolve({
     search: ({ moves }: { moves: string[] }) => new Promise((done) => setTimeout(() => {
       let pos = Pos.from(START_FEN);

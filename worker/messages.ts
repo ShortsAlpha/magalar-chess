@@ -1,5 +1,5 @@
 import {
-  BOT_PACE, DRINKS, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type DrinkKind, type EmoteId, type RoomConfig,
+  BOT_PACE, DRINKS, isCast, MODES, TURN_MS_CHOICES, type Action, type BotPace, type ClientMsg, type DrinkKind, type EmoteId, type PieceType, type RoomConfig,
   type TableGesture, type ThrownGesture,
 } from '@shared';
 
@@ -32,7 +32,8 @@ export function parseMessage(text: string): ClientMsg | null {
     case 'sit':
       return isInt(m.seat) ? { t: 'sit', seat: m.seat } : null;
     case 'bot':
-      return isInt(m.seat) && typeof m.on === 'boolean' ? { t: 'bot', seat: m.seat, on: m.on } : null;
+      return isInt(m.seat) && typeof m.on === 'boolean' && (m.cast === undefined || isCast(m.cast))
+        ? { t: 'bot', seat: m.seat, on: m.on, ...(m.cast ? { cast: m.cast } : {}) } : null;
     case 'team':
       return isInt(m.seat) && isInt(m.team) ? { t: 'team', seat: m.seat, team: m.team } : null;
     case 'config': {
@@ -69,6 +70,8 @@ function parseAction(a: Raw): Action | null {
   switch (a.type) {
     case 'move':
       return isInt(a.piece) && isInt(a.to) ? { type: 'move', piece: a.piece, to: a.to } : null;
+    case 'drop':
+      return isInt(a.to) && ['P', 'N', 'B', 'R', 'Q'].includes(a.piece as string) ? { type: 'drop', piece: a.piece as PieceType, to: a.to } : null;
     case 'unplan':
       return isInt(a.piece) ? { type: 'unplan', piece: a.piece } : null;
     case 'tile':

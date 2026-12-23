@@ -13,6 +13,7 @@ export function moveText(v: GameView, m: RecentMove, me: Seat | null): string {
   const mine = m.seat === me;
   const who = v.seats[m.seat]!.name;
   if (m.castle) return `${mine ? '' : `${who} `}${short(v, m.from, m.to) ? (mine ? 'Kısa' : 'kısa') : (mine ? 'Uzun' : 'uzun')} rok ${mine ? 'yaptın' : 'yaptı'}`;
+  if (m.drop) return mine ? `Esir ${STONE[m.type]} koydun` : `${who} esir ${STONE[m.type]} koydu`;
   if (!m.took) return mine ? `${upper(MINE[m.type])} oynadın` : `${who} ${HIS[m.type]} oynadı`;
   const { type, owner } = m.took;
   const what = owner === -1 ? `taş kesmiş ${STONE[type]}`

@@ -16,6 +16,10 @@ export interface Job {
   ms: number;
   /** Look only at these moves. */
   only?: Uci[];
+  /** The position after a sacrifice has been taken; not one of the game. */
+  aside?: true;
+  /** Neighbouring positions share a lane: the engine that has just seen the next one already knows much about this one. */
+  lane?: number;
 }
 /** An AbortSignal; spelled out because the shared code knows no DOM. */
 export interface Cancel { readonly aborted: boolean; throwIfAborted(): void }
@@ -26,8 +30,12 @@ export interface Progress {
   pass: 1 | 2;
   /** 0-1 over both passes. */
   part: number;
-  /** The review so far. `plies` ends where the engine has not been yet. */
+  /** The review so far. `plies` ends where the engine has not been yet; in pass 2 it is complete, but labels may still change. */
   review: Review;
+  /** What is known of every position, from a first glance on; null where nobody has looked. */
+  scores: (Score | null)[];
+  /** For every half-move whether its label and text are final. */
+  sure: boolean[];
   final: boolean;
 }
 export interface ReviewOptions {
@@ -40,14 +48,26 @@ export interface ReviewOptions {
   patient?: boolean;
   /** How many positions may be worked on at once. */
   width?: number;
+  /** Begin with a glance at every position, so that the curve is there at once. Never part of the result. */
+  glance?: boolean;
   signal?: Cancel;
   onProgress?(p: Progress): void;
 }
 
-export const PASS1 = { lines: 2, nodes: 70_000, ms: 1_200 };
-export const PASS2 = { lines: 3, nodes: 600_000, ms: 5_000 };
+/**
+ * One line at a time. Three lines together cost two to three times as much for the same depth, and a label needs only the
+ * best one. The runner-up is asked for by itself where it matters: for only moves, sacrifices and the answer to a mistake.
+ */
+const GLANCE = 3_000;
+export const PASS1 = { nodes: 40_000, ms: 1_200 };
+/** Nobody asks what the engine thinks of book moves; this finds the famous blunders among them. */
+const BOOKISH = 8_000;
+/** The second pass: a closer look at everything in doubt, and the full one where much depends on it or the first two disagree. */
+export const PASS2 = { nodes: 260_000, check: 110_000, second: 60_000, ms: 5_000 };
 /** The second pass looks at no more positions than this, the most telling first. */
 const DEEP_LIMIT = 44;
+/** From this doubt on a move gets the full look at once: mistakes, mates, sacrifices, chances missed. */
+const TELLING = 15;
 
 /** A game replayed for the coach. */
 export function replay(startFen: string, moves: readonly Uci[]): { positions: Pos[]; steps: Played[] } {
@@ -100,7 +120,9 @@ export function judge(step: Played, prev: Played | undefined, prevPly: PlyReview
   // The table also knows famous blunders; those are judged like any other move.
   if (inBook && loss <= 10 && !step.after.mated()) return { ...base, loss: Math.min(loss, 2), accuracy: moveAccuracy(Math.min(loss, 2)), cls: 'book', doubt: 0 };
 
-  const walksIntoMate = mate1 !== null && mate1 < 0 && !(mate0 !== null && mate0 < 0);
+  const matedNow = mate1 !== null && mate1 < 0 && !(mate0 !== null && mate0 < 0);
+  // When the engine would have played the same, it has only seen the mate one move later: the game was lost before.
+  const walksIntoMate = matedNow && !first;
   const letsMateGo = mate0 !== null && mate0 > 0 && !(mate1 !== null && mate1 >= 0);
   let cls: MoveClass = loss < 0.4 ? 'best' : loss <= 2 ? 'excellent' : loss <= 5 ? 'good' : loss <= 10 ? 'inaccuracy' : loss <= 20 ? 'mistake' : 'blunder';
 
@@ -142,9 +164,11 @@ export function judge(step: Played, prev: Played | undefined, prevPly: PlyReview
 
   const doubt = Math.max(
     loss > 2 ? loss + 6 : 0,
+    // Its own first choice, and yet it likes the position less afterwards: one of the two looks was too short.
+    first && !inBook && w0 - raw > 4 ? 6 + w0 - raw : 0,
     first && gap >= 7 && w0 >= 35 && second! < 80 ? 10 + gap / 4 : 0,
     gave ? 60 : 0,
-    walksIntoMate || letsMateGo ? 30 : 0,
+    matedNow || letsMateGo ? 30 : 0,
     cls === 'miss' ? 25 : 0,
   );
   return { ...base, cls, doubt, ...(gave ? { gift: gave } : {}), ...(taken && cls === 'brilliant' ? { taken } : {}) };
@@ -168,14 +192,28 @@ function regains(after: Pos, take: Move, side: Color): boolean {
   return !!back && back.move.captured!.t !== 'p' && back.gain >= VALUE[take.captured!.t] - 1 && back.move.to !== take.to;
 }
 
+/** Close to the border of another label, or it has just crossed one. */
+function shaky(p: Judged, was: MoveClass | undefined): boolean {
+  return (was !== undefined && was !== p.cls) || [5, 10, 20].some((x) => Math.abs(p.loss - x) < 1);
+}
+/** What a position with a single legal move is worth, told by the line that begins after that move. */
+function throughForced({ move, before, after }: Played, next: EngineLine | undefined): EngineLine {
+  const uci = uciName(move), side = before.turn;
+  if (!next) return { score: after.mated() ? { mate: side === 'w' ? 1 : -1 } : { cp: 0 }, depth: 0, pv: [uci] };
+  const { score } = next;
+  // Whoever mates has made one move more by then.
+  const own = score.mate !== undefined && score.mate > 0 === (side === 'w');
+  return { score: own ? { mate: score.mate! + (side === 'w' ? 1 : -1) } : score, depth: next.depth, pv: [uci, ...next.pv].slice(0, 16) };
+}
+
 export async function makeReview(o: ReviewOptions): Promise<Review> {
   const { startFen, moves, analyse, book, signal, onProgress } = o;
-  const patience = o.patient ? 6 : 1;
-  const quick = { ...PASS1, ms: PASS1.ms * patience }, slow = { ...PASS2, ms: PASS2.ms * patience };
+  const patience = o.patient ? 6 : 1, width = clamp(o.width ?? 1, 1, 8);
   const { positions, steps } = replay(startFen, moves);
   const n = steps.length;
   const lines: (EngineLine[] | undefined)[] = positions.map((p) => (choices(p) ? undefined : []));
   const taken: (EngineLine | undefined)[] = [];
+  const glances: (Score | undefined)[] = [];
   const madeAt = new Date().toISOString();
 
   let known = 0;
@@ -212,69 +250,175 @@ export async function makeReview(o: ReviewOptions): Promise<Review> {
     };
   };
 
-  let total = lines.filter((l) => !l).length * PASS1.nodes, done = 0;
-  // Pass 1 ends at 45 % of the bar until we know how much pass 2 has to do.
-  let part = 0;
+  const ask = async (i: number, nodes: number, lane?: number, only?: Uci[]): Promise<EngineLine | undefined> =>
+    trim(await analyse({ startFen, moves: moves.slice(0, i), lines: 1, nodes, ms: (nodes > 100_000 ? PASS2.ms : PASS1.ms) * patience, ...(only ? { only } : {}), ...(lane === undefined ? {} : { lane }) }, signal))[0];
+  /** Nodes behind the best line and behind the runner-up of a position. */
+  const seen = new Map<number, number>(), seen2 = new Map<number, number>();
+  /** The best line; what was best before stays as an alternative. */
+  const look = async (i: number, nodes: number, lane: number) => {
+    const best = await ask(i, nodes, lane);
+    if (!best) return;
+    lines[i] = [best, ...(lines[i] ?? []).filter((l) => l.pv[0] !== best.pv[0])].slice(0, 3);
+    seen.set(i, nodes);
+  };
+  /** The best line without the best move. */
+  const lookPast = async (i: number, nodes: number, lane: number) => {
+    const best = lines[i]?.[0];
+    if (!best) return;
+    const rest = positions[i]!.moves().filter((m) => !m.promo || m.promo === 'q').map(uciName).filter((u) => u !== best.pv[0]);
+    if (!rest.length) return;
+    const next = await ask(i, nodes, lane, rest);
+    if (next && lines[i]![0] === best) lines[i] = [best, next, ...lines[i]!.slice(1).filter((l) => l.pv[0] !== next.pv[0])].slice(0, 3);
+    seen2.set(i, nodes);
+  };
+  /** The side to move has one legal move: what the next position is worth, this one is worth too. */
+  const forced = (i: number) => i < n && choices(positions[i]!) === 1;
+  const pullForced = () => { for (let i = n - 1; i >= 0; i--) if (forced(i) && lines[i + 1]) lines[i] = [throughForced(steps[i]!, lines[i + 1]![0])]; };
+
+  let spent = 0, planned = 1;
   let lastReport = 0;
+  /** Looked at for the last time. */
+  const settled = lines.map((l) => !!l);
   const report = (pass: 1 | 2, force = false) => {
     if (!onProgress) return;
     const now = Date.now();
     if (!force && now - lastReport < 160) return;
     lastReport = now;
-    onProgress({ pass, part, review: build(), final: false });
+    pullForced();
+    const review = build();
+    onProgress({
+      pass, part: Math.min(0.99, spent / planned), review, final: false,
+      scores: positions.map((p, i) => lines[i]?.[0]?.score ?? (choices(p) ? glances[i] ?? null : null)),
+      sure: steps.map((_, i) => pass === 2 && settled[i]! && settled[i + 1]!),
+    });
+  };
+  /** `take` hands out the work, lane by lane, until there is none. */
+  const crew = async (take: (lane: number) => number | undefined, work: (i: number, lane: number) => Promise<void>) => {
+    await Promise.all(Array.from({ length: width }, async (_, lane) => {
+      for (;;) {
+        signal?.throwIfAborted();
+        const i = take(lane);
+        if (i === undefined) return;
+        await work(i, lane);
+      }
+    }));
   };
 
-  const run = async <T>(items: T[], work: (item: T) => Promise<void>) => {
+  // Every lane gets a stretch of the game and walks it backwards, so that the engine meets positions it has just thought about.
+  const open = lines.flatMap((l, i) => (l || forced(i) ? [] : [i]));
+  const size = Math.ceil(open.length / width) || 1;
+  const owner = new Map(open.map((i, k) => [i, Math.floor(k / size)]));
+  const stretches = () => {
+    const mine = Array.from({ length: width }, (_, lane) => open.filter((i) => owner.get(i) === lane));
+    // Whoever is done early helps the one with the most left, from the far end.
+    return (lane: number) => mine[lane]!.pop() ?? mine.reduce((a, b) => (b.length > a.length ? b : a)).shift();
+  };
+  const cost = (i: number) => (i < known ? BOOKISH : PASS1.nodes);
+  planned = open.reduce((sum, i) => sum + cost(i), 0) * 3.5;
+  if (o.glance) {
+    // From left to right, as the curve is read.
     let next = 0;
-    const lane = async () => { while (next < items.length) { signal?.throwIfAborted(); await work(items[next++]!); } };
-    await Promise.all(Array.from({ length: clamp(o.width ?? 1, 1, 8) }, lane));
-  };
-
-  await run(lines.flatMap((l, i) => (l ? [] : [i])), async (i) => {
-    lines[i] = trim(await analyse({ startFen, moves: moves.slice(0, i), ...quick }, signal));
-    done += PASS1.nodes;
-    part = 0.3 * (done / total);
+    await crew(() => open[next++], async (i, lane) => {
+      const line = await ask(i, GLANCE, lane);
+      if (line) glances[i] = line.score;
+      report(1);
+    });
+    report(1, true);
+  }
+  await crew(stretches(), async (i, lane) => {
+    await look(i, cost(i), lane);
+    spent += cost(i);
     report(1);
+  });
+  pullForced();
+  build();
+
+  // Pass 2: a move is judged by the positions before and after it, so both get the same look.
+  // Where the runner-up decides (only moves, sacrifices), it gets as much as the best.
+  interface Wish { i: number; /** The best line, or the runner-up. */ past: boolean; nodes: number; weight: number }
+  let before: (MoveClass | undefined)[] = judged.map((p) => p.cls);
+  const wishes = (): Wish[] => {
+    const want = new Map<string, Wish>();
+    const wish = (i: number, past: boolean, nodes: number, weight: number) => {
+      if (((past ? seen2 : seen).get(i) ?? 0) >= nodes || !lines[i]?.length) return;
+      const id = `${i}${past}`, had = want.get(id);
+      want.set(id, { i, past, nodes: Math.max(nodes, had?.nodes ?? 0), weight: Math.max(weight, had?.weight ?? 0) });
+    };
+    const places = new Set<number>();
+    for (const { i, doubt } of judged.map((p, i) => ({ i, doubt: p.doubt })).filter((d) => d.doubt > 0).sort((a, b) => b.doubt - a.doubt)) {
+      if (places.size >= DEEP_LIMIT) break;
+      const p = judged[i]!, full = doubt >= TELLING || shaky(p, before[i]);
+      let next = i + 1;
+      while (forced(next)) next++;
+      for (const k of [i, next]) { places.add(k); wish(k, false, full ? PASS2.nodes : PASS2.check, doubt); }
+      if (p.gift || (p.uci === lines[i]?.[0]?.pv[0])) wish(i, true, PASS2.check, doubt - 0.5);
+      // A mistake often has two good answers, and the second may explain more.
+      else if (p.loss > 5) wish(next, true, PASS2.second, doubt - 0.2);
+    }
+    return [...want.values()];
+  };
+  /** Before any of that: whose first choice stands so far above the rest that it may have been the only move? */
+  const chosen = judged.flatMap((p, i) => (i >= known && p.uci === lines[i]?.[0]?.pv[0] && p.before >= 35 && p.cls !== 'forced' && !steps[i]!.after.mated() ? [i] : []));
+  const gave = judged.flatMap((p, i) => (p.loss <= 2.5 && p.after >= 45 && offer(steps[i]!) && !chosen.includes(i) ? [i] : []));
+  planned = spent + (chosen.length + gave.length) * PASS1.nodes / 2 + PASS2.nodes * 26;
+  const singles = [...chosen, ...gave].sort((a, b) => b - a);
+  report(2, true);
+  await crew((lane) => { const k = singles.findIndex((i) => owner.get(i) === lane); return singles.splice(Math.max(0, k), 1)[0]; }, async (i, lane) => {
+    await lookPast(i, PASS1.nodes / 2, lane);
+    spent += PASS1.nodes / 2;
+    report(2);
   });
   build();
 
-  // Pass 2: doubtful moves need both their positions; a sacrifice also needs the answer to taking it.
-  const doubts = judged.map((p, i) => ({ i, doubt: p.doubt })).filter((d) => d.doubt > 0).sort((a, b) => b.doubt - a.doubt);
-  const deep = new Set<number>();
-  for (const { i } of doubts) {
-    if (deep.size >= DEEP_LIMIT) break;
-    for (const k of [i, i + 1]) if (lines[k]?.length) deep.add(k);
+  for (let round = 0; round < 3; round++) {
+    // The most telling first. Of two neighbours the later one, so that the earlier can use what the engine has just learnt.
+    const todo = wishes().sort((a, b) => b.weight - a.weight || Number(a.past) - Number(b.past) || b.i - a.i);
+    const gifts = judged.flatMap((p, i) => (p.gift && !taken[i] ? [i] : []));
+    if (!todo.length && !gifts.length) break;
+    planned = spent + todo.reduce((sum, t) => sum + t.nodes, 0) + gifts.length * PASS2.check + (round ? 0 : PASS2.nodes * 3);
+    const mark = () => { const i = new Set(todo.map((t) => t.i)); busy.forEach((k) => i.add(k)); settled.forEach((_, k) => { let at = k; while (forced(at)) at++; settled[k] = !i.has(at); }); };
+    const busy = new Set<number>();
+    before = judged.map((p) => p.cls);
+    mark();
+    report(2, true);
+    const now = new Map<number, Wish>();
+    await crew((lane) => {
+      // Among the next few rather one from the own stretch, but never two lanes at the same position.
+      const near = todo.slice(0, width * 2);
+      const k = [near.findIndex((t) => owner.get(t.i) === lane && !busy.has(t.i)), near.findIndex((t) => !busy.has(t.i)), todo.length ? 0 : -1].find((x) => x >= 0);
+      if (k === undefined) return gifts.length ? -1 - gifts.shift()! : undefined;
+      const t = todo.splice(k, 1)[0]!;
+      busy.add(t.i);
+      now.set(lane, t);
+      return t.i;
+    }, async (i, lane) => {
+      if (i < 0) {
+        const accept = judged[-1 - i]?.gift;
+        if (accept) taken[-1 - i] = await answer(-1 - i, accept);
+        spent += PASS2.check;
+      } else {
+        const t = now.get(lane)!;
+        await (t.past ? lookPast : look)(i, t.nodes, lane);
+        spent += t.nodes;
+        busy.delete(i);
+        mark();
+      }
+      report(2);
+    });
+    pullForced();
+    build();
   }
-  const gifts = doubts.filter(({ i }) => judged[i]!.gift).map(({ i }) => i);
-  const jobs = [...[...deep].sort((a, b) => a - b).map((i) => ({ i, take: false })), ...gifts.map((i) => ({ i, take: true }))];
-  total = jobs.length;
-  done = 0;
-  await run(jobs, async ({ i, take }) => {
-    if (take) {
-      const accept = judged[i]?.gift;
-      if (accept) taken[i] = await answer(i, accept);
-    } else lines[i] = trim(await analyse({ startFen, moves: moves.slice(0, i), ...slow }, signal));
-    done++;
-    part = 0.3 + 0.7 * (done / total);
-    report(2);
-  });
   async function answer(i: number, accept: Uci): Promise<EngineLine | undefined> {
     const after = [...moves.slice(0, i + 1), accept];
-    const [line] = trim(await analyse({ startFen, moves: after, lines: 1, nodes: PASS2.nodes / 2, ms: slow.ms / 2 }, signal));
+    const [line] = trim(await analyse({ startFen, moves: after, lines: 1, nodes: PASS2.check, ms: (PASS2.ms / 2) * patience, aside: true }, signal));
     if (line) return { ...line, pv: [accept, ...line.pv] };
     // Taking ends the game at once.
     const end = replay(startFen, after).positions.at(-1)!;
     const score: Score = end.mated() ? { mate: end.turn === 'w' ? -1 : 1 } : { cp: 0 };
     return { score, depth: 0, pv: [accept] };
   }
-  build();
-  // The deeper look may have found a sacrifice the first one missed.
-  const late = judged.flatMap((p, i) => (p.gift && !taken[i] ? [i] : []));
-  await run(late, async (i) => { taken[i] = await answer(i, judged[i]!.gift!); });
-
   const review = build();
-  part = 1;
-  onProgress?.({ pass: 2, part, review, final: true });
+  onProgress?.({ pass: 2, part: 1, review, scores: lines.map((l) => l?.[0]?.score ?? null), sure: steps.map(() => true), final: true });
   return review;
 }
 
@@ -308,6 +452,8 @@ export function shallow(review: Review): boolean {
   const depths = review.lines.flatMap((l) => (l[0] && l[0].score.mate === undefined ? [l[0].depth] : [])).sort((a, b) => a - b);
   return depths.length >= 6 && depths[depths.length >> 1]! < 11;
 }
+/** What stored lines answer to a question for the best line, or for the best one among certain moves. */
+export const pickLine = (lines: EngineLine[], { only }: Pick<Job, 'only'>): EngineLine[] => lines.filter((l) => !only || only.includes(l.pv[0]!)).slice(0, 1);
 /** A review of an older version, judged again from the engine lines it already has. */
 export function renew(old: Review, book: Book | null): Promise<Review> {
   const moves = old.plies.map((p) => p.uci);
@@ -315,10 +461,11 @@ export function renew(old: Review, book: Book | null): Promise<Review> {
     startFen: old.startFen, moves, engine: old.engine, book,
     analyse: async (job) => {
       const i = job.moves.length;
-      // One line is asked for only to see what follows when a sacrifice is taken.
-      const taken = job.lines === 1 ? old.plies[i - 2]?.taken : undefined;
-      if (job.lines === 1) return taken && taken.pv[0] === job.moves[i - 1] ? [{ ...taken, pv: taken.pv.slice(1) }] : [];
-      return old.lines[i] ?? [];
+      if (job.aside) {
+        const taken = old.plies[i - 2]?.taken;
+        return taken && taken.pv[0] === job.moves[i - 1] ? [{ ...taken, pv: taken.pv.slice(1) }] : [];
+      }
+      return pickLine(old.lines[i] ?? [], job);
     },
   }).then((r) => ({ ...r, madeAt: old.madeAt }));
 }

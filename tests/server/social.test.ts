@@ -152,14 +152,36 @@ describe('an arcade table', () => {
     for (const p of [a, b, watcher]) p.close();
   }, 90_000);
 
-  it('hears a bot say thank you, the same words everywhere', async () => {
+  it('seats whom the host wants, and everybody hears the same words of thanks', async () => {
     const code = await room('meydan');
     const [a, b] = [await enter('p1', code), await enter('p2', code)];
-    a.send({ t: 'bot', seat: 1, on: true });
-    await a.when(() => a.room!.seats[1]!.bot);
+    a.send({ t: 'bot', seat: 1, on: true, cast: 'terzi' });
+    await b.when(() => b.room!.seats[1]!.cast === 'terzi');
+    expect(b.room!.seats[1]).toMatchObject({ bot: true, name: 'Sevim', drink: 'salep' });
+    a.send({ t: 'bot', seat: 2, on: true, cast: 'terzi' });
+    await until(() => errors(a).some((e) => e.includes('zaten masada')));
+    for (const seat of [2, 3]) a.send({ t: 'bot', seat, on: true });
+    await a.when(() => a.room!.seats[3]!.bot);
+    const who = a.room!.seats.slice(1).map((s) => s.cast);
+    expect(new Set(who).size).toBe(3);
+    a.send({ t: 'bot', seat: 3, on: true }); // said twice, nobody has to get up
+    a.send({ t: 'bot', seat: 1, on: true, cast: 'kalfa' });
+    if (who.includes('kalfa')) await until(() => errors(a).length === 2);
+    else await a.when(() => a.room!.seats[1]!.cast === 'kalfa');
+    a.send({ t: 'bot', seat: 1, on: false });
+    await a.when(() => !a.room!.seats[1]!.bot);
+    expect(a.room!.seats[1]!.cast).toBeUndefined();
+    expect(a.room!.seats[3]!.cast).toBe(who[2]);
+    if (who.includes('kalfa')) for (const seat of [2, 3]) a.send({ t: 'bot', seat, on: false });
+    a.send({ t: 'bot', seat: 1, on: true, cast: 'kalfa' });
+    await a.when(() => a.room!.seats[1]!.cast === 'kalfa');
+    a.ws.send('{"t":"bot","seat":2,"on":true,"cast":"kimse"}');
+    await until(() => errors(a).some((e) => e.includes('anlaşılmadı')));
     a.send({ t: 'order', to: 1, kind: 'kahve' });
     await until(() => talk(b).length === 1);
-    expect(talk(b)[0]).toMatchObject({ by: 'bot-1', name: 'Kalfa', seat: 1, bot: true, scope: 'all', text: expect.stringContaining(NAMES[0]!) });
+    expect(talk(b)[0]).toMatchObject({
+      by: 'bot-1', name: 'Selim', seat: 1, bot: true, scope: 'all', cast: 'kalfa', line: 'kalfa/treat-1', text: 'Olmaz, ben ısmarlayacaktım! Neyse, sağ ol.',
+    });
     expect(talk(a)).toEqual(talk(b));
     for (const p of [a, b]) p.close();
   });

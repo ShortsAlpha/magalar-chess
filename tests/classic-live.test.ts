@@ -248,7 +248,8 @@ describe('what the archive takes', () => {
     const sent = JSON.stringify(review);
     expect(checkReview(JSON.parse(sent), parsed.game.startFen, moves)).toEqual(JSON.parse(sent));
     const brief = JSON.stringify(briefOf(review));
-    expect(brief.length).toBeLessThan(sent.length / 2);
+    // The lines are what makes a review big; a game of two moves has hardly any.
+    expect(brief.length).toBeLessThan(sent.length * (moves.length > 10 ? 0.5 : 0.65));
     // Room for games several times as long.
     expect(sent.length / moves.length).toBeLessThan(MAX_REVIEW / 600);
   });

@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  inflateView, legalMoves, pieceAt,
+  dropCells, heldTypes, inflateView, legalMoves, pieceAt,
   type Action, type ClientMsg, type GameEvent, type GameView, type LobbyClientMsg, type LobbyServerMsg, type RoomView, type ServerMsg,
 } from '@shared';
 
@@ -27,11 +27,11 @@ export class Server {
   private child: ChildProcess | null = null;
   log = '';
 
-  /** `waitScale` shortens how long tables wait for people who are away. */
-  constructor(waitScale = 1) {
+  /** `waitScale` shortens how long tables wait for people who are away; `extra` are more lines for the settings. */
+  constructor(waitScale = 1, extra = '') {
     writeFileSync(
       join(this.dir, 'env'),
-      `PLAYERS='${JSON.stringify(NAMES)}'\nGROUP_CODE='${CODE}'\nSESSION_SECRET='only-for-this-test'\nWAIT_SCALE='${waitScale}'\n`,
+      `PLAYERS='${JSON.stringify(NAMES)}'\nGROUP_CODE='${CODE}'\nSESSION_SECRET='only-for-this-test'\nWAIT_SCALE='${waitScale}'\n${extra}`,
     );
   }
 
@@ -183,6 +183,11 @@ export class Player extends Peer<ServerMsg, ClientMsg> {
         const score = value + Math.random() - v.board.cells[to]!.ring * (p.type === 'K' ? 1 : 0.2);
         if (!best || score > best.score) best = { score, action: { type: 'move', piece: p.id, to } };
       }
+    }
+    // Esir: a prisoner in hand is put down at once.
+    for (const type of heldTypes(v, this.seat)) {
+      const to = dropCells(v, this.seat, type);
+      if (to.length) return { type: 'drop', piece: type, to: to[Math.floor(Math.random() * to.length)]! };
     }
     return best?.action ?? null;
   }

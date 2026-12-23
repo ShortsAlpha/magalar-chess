@@ -1,3 +1,4 @@
+import type { FaceId } from '../cast';
 import type { DrinkKind } from '../types';
 import type { Color, ClassicGame, EndReason, GamePlayer, GameResult, Review, ReviewedGame, TimeControl, Uci } from './types';
 
@@ -24,7 +25,9 @@ export const FRIEND_TIMES: readonly TimeId[] = ['5+0', '10+0', '20+0', '30+0', '
 export const BOT_TIMES: readonly TimeId[] = ['5+0', '10+0', 'unlimited'];
 export const DEFAULT_TIME: TimeId = '10+0';
 export type ColorWish = Color | 'random';
-export interface Friend { id: string; name: string }
+/** `face`: the character this person has chosen now, also in the archive; always sent, null without one. */
+export interface Friend { id: string; name: string; face?: FaceId | null }
+type Faced = { face?: FaceId | null };
 
 // ---- live game ----
 
@@ -121,7 +124,7 @@ export interface GameFilter {
   limit?: string;
 }
 export interface GameSummary {
-  id: string; source: ClassicGame['source']; white: GamePlayer; black: GamePlayer; result: GameResult; reason: EndReason;
+  id: string; source: ClassicGame['source']; white: GamePlayer & Faced; black: GamePlayer & Faced; result: GameResult; reason: EndReason;
   date?: string; timeControl: TimeControl | null; plies: number;
   savedAt: number;
   /** Who saved a bot game or an import; null for friend games. */

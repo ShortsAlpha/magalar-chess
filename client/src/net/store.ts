@@ -246,6 +246,7 @@ function settle(events: GameEvent[], v: GameView, full: boolean): void {
           || (v.turn !== null && v.turn !== seat);
       case 'unplan': return !v.plans.some((p) => p.piece === action.piece);
       case 'tile': return !v.hand.some((h) => h.uid === action.uid);
+      case 'drop': return events.some((e) => e.e === 'drop' && e.seat === seat) || (v.turn !== null && v.turn !== seat);
       case 'ready': return seat === null || v.seats[seat]!.ready || events.some((e) => e.e === 'phase');
       case 'resign': return seat === null || !v.seats[seat]!.alive;
     }

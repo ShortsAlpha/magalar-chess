@@ -58,13 +58,19 @@
   /* A board without players at its sides stands where the others do. */
   .k-tahta-yani:not(:has(.k-serit, .k-yer)) { padding-block: var(--k-serit); }
   .k-masa .k-tahta.duz { padding-left: var(--k-pay); }
-  .k-masa > .k-yan { grid-column: 2; grid-row: 3; padding-bottom: 14px; }
+  .k-masa > .k-yan { grid-column: 2; grid-row: 3; padding-bottom: 14px; container-type: inline-size; }
   .k-sayfa:has(> .k-masa) > .k-ust { grid-column: 2 / -1; grid-row: 1; height: auto; width: 100%; margin: 0; padding: 12px 0 12px; flex-wrap: wrap; gap: 10px 12px; container-type: inline-size; }
   .k-sayfa:has(> .k-masa) > .k-ust h1 { flex: 1 1 0; }
   .k-sayfa:has(> .k-masa) .k-sekmeler { order: 5; flex: 1 0 100%; margin: 0; gap: 7px; }
   .k-sayfa:has(> .k-masa) .k-sekmeler + .k-ust-son { margin-left: 0; }
   .k-sayfa:has(> .k-masa) .k-sekme { flex: 1 1 auto; padding-inline: 6px; font-size: 0.92rem; gap: 5px; white-space: nowrap; }
   .k-sayfa:has(> .k-masa) > .k-calisma { grid-column: 2 / -1; grid-row: 2; margin: 0 0 10px; width: 100%; }
+}
+@container (max-width: 480px) {
+  .k-gezinti { gap: 6px; }
+  .k-gezinti .k-tus { width: 42px; }
+  .k-gezinti .uzun-ad, .k-gezinti [aria-label='Başa dön'], .k-gezinti [aria-label='Sona git'] { display: none; }
+  .k-gezinti .kisa-ad { display: inline; }
 }
 @container (max-width: 520px) {
   .k-sekme .uzun-ad { display: none; }

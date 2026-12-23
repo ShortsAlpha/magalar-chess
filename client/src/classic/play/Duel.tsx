@@ -2,8 +2,9 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { checkSquare, legalTargets, tryMove, type PlayedMove } from '@shared/classic/rules';
 import { START_FEN, type BoardMove, type Color, type PieceType, type Square, type Uci } from '@shared/classic/types';
-import type { DrinkKind } from '@shared';
+import { castOf, type DrinkKind } from '@shared';
 import { fit, cx } from '../../ui/bits';
+import { Portrait } from '../../ui/Portrait';
 import { Drink, MyDrink } from '../../ui/Drink';
 import { Says } from '../../ui/Chat';
 import type { Said } from '../../ui/talk';
@@ -11,6 +12,7 @@ import { Board } from '../board/Board';
 import { Figurine } from '../board/pieces';
 import { MoveList } from '../review/MoveList';
 import { sips } from './cups';
+import { botFate, botTalk, whoSits } from './who';
 import { hurry } from '../sounds';
 
 export interface Player {
@@ -86,6 +88,8 @@ export function Duel({ moves, orientation, white, black, movable, premove, onMov
     return () => removeEventListener('keydown', key);
   });
 
+  const foe = [white, black].find((p) => !p.you), them = foe && whoSits(foe.name, false);
+  const fate = foe && them && 'cast' in them ? botFate(them.cast, foe.side) : null;
   const seat = (c: Color) => <Seat player={c === 'w' ? white : black} fen={fen} base={base} />;
   return (
     <div class="k-masa k-oyun">
@@ -101,6 +105,7 @@ export function Duel({ moves, orientation, white, black, movable, premove, onMov
         {seat(side)}
       </div>
       <div class="k-yan">
+        {fate && them && <Portrait {...them} size={76} lost={fate === 'lost'} class="k-son-yuz" />}
         {panel}
         {shared && (
           <div class="k-yan-sekme" role="group" aria-label="Yan sütun">
@@ -141,11 +146,14 @@ export function booty(fen: string, side: Color): { taken: PieceType[]; lead: num
 
 function Seat({ player, fen, base }: { player: Player; fen: string; base: number | null }) {
   const { taken, lead } = useMemo(() => booty(fen, player.side), [fen, player.side]);
+  const who = whoSits(player.name, !!player.you);
+  const cast = 'cast' in who ? who.cast : null;
   return (
     <div class={cx('k-yer', player.side, player.running && 'sirada', player.away && 'uzakta')}>
       <i class="k-renk" role="img" aria-label={player.side === 'w' ? 'Beyaz' : 'Siyah'} />
+      <Portrait {...who} size={42} color={player.side === 'w' ? '#8a5a12' : '#2b1c14'} lost={!!cast && botFate(cast, player.side) === 'lost'} />
       <div class="k-yer-ad">
-        <b class={cx('isim', fit(player.name))} title={player.name}>{player.name}</b>
+        <b class={cx('isim', fit(player.name))} title={player.name}>{cast ? <><span class="k-lakap">{player.name.slice(0, -castOf(cast).short.length)}</span>{castOf(cast).short}</> : player.name}</b>
         <small>{player.note ?? (player.you ? `sen${player.rating ? ` · ${player.rating}` : ''}` : player.rating ?? '')}</small>
       </div>
       <span class={`k-alinan ${player.side === 'w' ? 's' : 'b'}`} aria-label={taken.length ? `Aldığı taş sayısı ${taken.length}` : undefined}>
@@ -160,7 +168,7 @@ function Seat({ player, fen, base }: { player: Player; fen: string; base: number
         </span>
       )}
       {player.left && <Clock left={player.left} running={player.running} base={base ?? 0} mine={!!player.you} />}
-      <Says said={player.said} />
+      <Says said={player.said ?? (cast ? botTalk.bubbles.value[cast] : undefined)} />
     </div>
   );
 }

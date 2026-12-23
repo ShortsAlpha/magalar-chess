@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CAST } from '@shared';
 import { ablative, accusative, dative, genitive, locative, teaLine } from './ek';
 
 describe('ablative', () => {
@@ -41,4 +42,17 @@ it('tea line', () => {
   expect(teaLine(['Ali'])).toBe("Çaylar Ali'den!");
   expect(teaLine(['Ali', 'Umut'])).toBe("Çaylar Ali ve Umut'tan!");
   expect(teaLine(['Ali', 'Umut', 'Ayşe'])).toBe("Çaylar Ali, Umut ve Ayşe'den!");
+});
+
+it('the regulars', () => {
+  const names = CAST.map((c) => c.short);
+  expect(names.map(genitive)).toEqual([
+    "Tekir'in", "Tufan'ın", "Cemal'in", "Rıza'nın", "Naciye'nin", "Nuri'nin", "Dursun'un", "Hikmet'in", "Sevim'in", "Perihan'ın",
+    "Turgut'un", "Nazmi'nin", "Selim'in", "Rasim'in", "Zeynel'in", "Melike'nin", "Kadir'in",
+  ]);
+  expect(names.map(ablative)).toEqual([
+    "Tekir'den", "Tufan'dan", "Cemal'den", "Rıza'dan", "Naciye'den", "Nuri'den", "Dursun'dan", "Hikmet'ten", "Sevim'den", "Perihan'dan",
+    "Turgut'tan", "Nazmi'den", "Selim'den", "Rasim'den", "Zeynel'den", "Melike'den", "Kadir'den",
+  ]);
+  expect(['Cemal', 'Hikmet', 'Turgut', 'Rıza'].map(accusative)).toEqual(["Cemal'i", "Hikmet'i", "Turgut'u", "Rıza'yı"]);
 });

@@ -18,6 +18,7 @@ export class Portraits {
   private readonly g: CanvasRenderingContext2D;
   private readonly wanted: (string | null)[] = new Array<string | null>(COLUMNS * ROWS).fill(null);
   private readonly failed = new Map<string, number>();
+  private readonly cuts: { key: string; canvas: HTMLCanvasElement }[] = [];
   private disposed = false;
 
   constructor(private readonly changed: () => void) {
@@ -105,16 +106,24 @@ export class Portraits {
     this.version[seat]!++;
   }
 
-  /** Paints the picture of a seat as a round one with radius `r` around 0, 0. */
+  /** Paints the picture of a seat as a round one with radius `r` around 0, 0. It is cut out once for each size. */
   draw(g: CanvasRenderingContext2D, seat: number, r: number): void {
-    const [x, y] = this.corner(seat);
-    g.save();
-    g.beginPath();
-    g.arc(0, 0, r, 0, Math.PI * 2);
-    g.clip();
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(this.sheet, x + 1, y + 1, SIDE - 2, SIDE - 2, -r, -r, r * 2, r * 2);
-    g.restore();
+    const side = Math.max(1, Math.round(r * 2 * g.getTransform().a));
+    const key = `${this.version[seat]},${side}`;
+    let cut = this.cuts[seat];
+    if (cut?.key !== key) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = side;
+      const c = canvas.getContext('2d')!;
+      const [x, y] = this.corner(seat);
+      c.beginPath();
+      c.arc(side / 2, side / 2, side / 2, 0, Math.PI * 2);
+      c.clip();
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(this.sheet, x + 1, y + 1, SIDE - 2, SIDE - 2, 0, 0, side, side);
+      cut = this.cuts[seat] = { key, canvas };
+    }
+    g.drawImage(cut.canvas, -r, -r, r * 2, r * 2);
   }
 
   dispose(): void {

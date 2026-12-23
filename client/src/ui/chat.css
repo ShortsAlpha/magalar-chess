@@ -10,6 +10,7 @@
 .sohbet-satirlar > :first-child { margin-top: auto; }
 .sohbet-satirlar li { overflow-wrap: anywhere; }
 .sohbet-satirlar b { font-weight: 800; }
+.sohbet-satirlar .portre { display: inline-block; vertical-align: -6px; margin-right: 6px; }
 .sohbet-satirlar small { font-size: 0.76rem; font-weight: 700; opacity: 0.75; }
 .sohbet-satirlar .bot { font-style: italic; opacity: 0.86; }
 .sohbet-bos { opacity: 0.75; }
@@ -38,5 +39,6 @@
 @keyframes sohbet-say { from { transform: scale(0.3); } }
 
 /* What somebody has just said, at their name. */
-.soyledi { position: absolute; z-index: 9; max-width: 216px; width: max-content; padding: 6px 10px 7px; border-radius: 9px; border-left: 4px solid var(--renk); font-size: 0.86rem; font-weight: 650; line-height: 1.28; text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; animation: soyledi 6s both; }
+.soyledi { position: absolute; z-index: 9; max-width: 256px; width: max-content; padding: 6px 10px 7px; border-radius: 9px; border-left: 4px solid var(--renk); font-size: 0.86rem; font-weight: 650; line-height: 1.28; text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none; display: flex; align-items: center; gap: 8px; animation: soyledi 6s both; }
+.soyledi > span:last-child { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 @keyframes soyledi { 0% { transform: translateY(8px) scale(0.86); opacity: 0; } 4%, 93% { transform: none; opacity: 1; } 100% { opacity: 0; } }

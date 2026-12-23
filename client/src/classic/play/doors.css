@@ -2,7 +2,9 @@
 .kahve { min-height: 100dvh; display: flex; flex-direction: column; background: var(--cuha-koyu); }
 .kahve > .ust-serit { width: 100%; max-width: 1240px; margin: 0 auto; }
 .kahve-ahali { width: min(860px, 100% - 2 * var(--kenar)); margin: 0 auto 20px; min-height: 104px; }
-.kahve .isim-istakasi { --satir: 104px; }
+.kahve .isim-istakasi { --satir: 108px; }
+.kahve .isim-tasi.buyuk { --boy: 42px; gap: 3px; }
+.kahve .isim-tasi.buyuk:has(.masada) { --boy: 32px; }
 .kahve-oda { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 440px; border-top: 10px solid #38200f; box-shadow: inset 0 3px 0 #7d4b2d; }
 .yer { position: relative; display: flex; align-items: flex-end; overflow: hidden; color: var(--fildisi); text-decoration: none; isolation: isolate; }
 .yer + .yer { border-left: 14px solid; border-image: linear-gradient(90deg, #38200f, #7d4b2d 45%, #38200f) 1; }
@@ -19,9 +21,10 @@
 
 @media (max-width: 760px) {
   .kahve-ahali { margin-bottom: 14px; }
-  .kahve .isim-istakasi { --satir: 84px; }
+  .kahve .isim-istakasi { --satir: 95px; }
   .kahve .isim-tasi.buyuk { font-size: 0.9rem; gap: 5px; padding-bottom: 10px; }
-  .kahve .isim-tasi.buyuk .oyuk { width: 11px; height: 11px; }
+  .kahve .isim-tasi.buyuk { --boy: 36px; }
+  .kahve .isim-tasi.buyuk:has(.masada) { --boy: 26px; }
   .kahve-oda { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; min-height: 520px; border-top-width: 7px; }
   .yer + .yer { border-left: 0; border-top: 9px solid #5b3420; border-image: none; }
   /* The table has to stay visible above the caption. */

@@ -1,8 +1,8 @@
 // Development only: loads any table and fires every event with believable data. Not part of the build.
 import '@fontsource/alfa-slab-one/latin.css';
 import '@fontsource/alfa-slab-one/latin-ext.css';
-import { boardFor, cellToWorld, distance, legalMoves, MODES, neighbours, REALTIME, rookLines, TILE_IDS } from '@shared';
-import type { CellId, GameEvent, GameView, ModeId, Owner, Piece, PieceType, TileId } from '@shared';
+import { blastOf, boardFor, cellToWorld, distance, legalMoves, MODES, neighbours, REALTIME, rookLines, TILE_IDS } from '@shared';
+import type { Blast, CellId, GameEvent, GameView, ModeId, Owner, Piece, PieceType, TileId } from '@shared';
 import { sampleView } from '@shared/fixtures';
 import { createScene } from './index';
 import type { Drink, GestureKind, Selection } from './types';
@@ -17,6 +17,7 @@ scene.onBeat((b) => { beats.push(b.e); if (beats.length > 400) beats.shift(); })
 let view: GameView = sampleView('meydan', 6, Date.now());
 let me = 0;
 let nextId = 5000;
+let powder: { rook: Piece; cell: CellId; blast: Blast | null } | null = null;
 
 const at = (id: number) => view.pieces.find((p) => p.id === id)!;
 const on = (cell: CellId) => view.pieces.find((p) => p.cell === cell);
@@ -162,6 +163,53 @@ const demo = {
       }, REALTIME.flightMs + 30);
     } else settle();
     send([{ e: 'castle', seat, king: king.id, from, to, rook: rook.id, rookFrom, rookTo, startAt, arriveAt }]);
+  },
+  /** Load Zar for this one. */
+  dice(seat = 0, faces: [PieceType, PieceType] = [rnd(['K', 'Q', 'R', 'B', 'N', 'P'] as const), rnd(['K', 'Q', 'R', 'B', 'N', 'P'] as const)]) {
+    view.turn = seat;
+    view.dice = faces;
+    send([{ e: 'turn', seat, deadline: Date.now() + view.config.turnMs }, { e: 'dice', seat, faces }]);
+  },
+  double() { demo.dice(0, ['N', 'N']); },
+  /** `seat` takes a piece of its neighbour prisoner. */
+  prisoner(seat = 0) {
+    const by = of(seat, 'Q')[0] ?? of(seat)[0]!;
+    const target = of((seat + 1) % view.seats.length, 'N')[0]!;
+    const [from, cell] = [by.cell!, target.cell!];
+    gone(target.id);
+    by.cell = cell;
+    send([{ e: 'move', piece: by.id, from, to: cell, how: 'slide' }, { e: 'capture', piece: target.id, by: by.id, seat, cell, points: 3 },
+      { e: 'prisoner', seat, type: 'N', from: target.owner }]);
+  },
+  drop(seat = 0) {
+    const p = add('N', seat, rnd(free(1, 4)));
+    send([{ e: 'drop', seat, piece: p.id, type: 'N', cell: p.cell! }]);
+  },
+  /** A rook of `seat` stands before a crowd; `powder` lets it take. Load Barut for this one. */
+  crowd(seat = 0) {
+    const cell = rnd(free(1, 3));
+    const other = (seat + 1) % view.seats.length;
+    add('N', other, cell);
+    const around = neighbours(view.board, cell).filter((c) => !on(c));
+    around.slice(0, 3).forEach((c, i) => add((['B', 'R', 'P'] as const)[i]!, i === 1 ? seat : other, c));
+    const line = rookLines(view.board, cell).map((l) => l.filter((c) => !on(c))).sort((a, b) => b.length - a.length)[0]!;
+    const rook = add('R', seat, line[Math.min(line.length - 1, 3)]!);
+    scene.load(structuredClone(view), me);
+    const blast = blastOf(view, rook.id, cell);
+    scene.select({ piece: rook.cell, moves: [], captures: [cell], picks: [], plans: [], blast });
+    powder = { rook, cell, blast };
+  },
+  powder() {
+    if (!powder?.blast) return;
+    const { rook, cell, blast } = powder;
+    const target = on(cell)!;
+    const pieces = blast.pieces.filter((id) => id !== target.id);
+    const from = rook.cell!;
+    for (const id of blast.pieces) gone(id);
+    scene.select(null);
+    send([{ e: 'move', piece: rook.id, from, to: cell, how: 'slide' }, { e: 'capture', piece: target.id, by: rook.id, seat: rook.owner, cell, points: 3 },
+      { e: 'explode', cell, cells: blast.cells, pieces }]);
+    powder = null;
   },
   castleLong() { demo.castle(0, true); },
   breaking() { send([{ e: 'breaking', at: view.round + 1 }]); },

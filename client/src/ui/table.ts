@@ -31,11 +31,13 @@ let run = 0;
 // What a table has to know that comes later than the others.
 let wanted: { view: GameView; seat: Seat | null } | null = null;
 let drinks: Record<Seat, DrinkKind> = {};
+let faces: Record<Seat, string | null> = {};
 let turned: Seat[] = [];
 let insets: Insets | null = null;
 let chosen: Selection | null = null;
 
 let tapped: ((cell: CellId | null) => void) | null = null;
+let hovered: ((cell: CellId | null) => void) | null = null;
 let drinkTapped: (() => void) | null = null;
 let beatSeen: ((e: GameEvent['e']) => void) | null = null;
 
@@ -113,10 +115,12 @@ async function put(kind: Kind): Promise<void> {
   scene.setReducedMotion(calm.matches);
   scene.setServerOffset(offset.peek());
   scene.onTap((cell) => { if (active()) tapped?.(cell); });
+  scene.onHover((cell) => { if (active()) hovered?.(cell); });
   scene.onBeat((beat) => { if (active()) { playBeat(beat.e, beat.strength); beatSeen?.(beat.e); } });
   scene.onDrinkTap?.(() => { if (active()) drinkTapped?.(); });
   scene.onSlow?.(() => { if (active()) runsHeavy(); });
   scene.setDrinks?.(drinks);
+  scene.setFaces?.(faces);
   if (insets) scene.setInsets(insets);
 
   if (!wanted) {
@@ -157,6 +161,8 @@ async function drawn(scene: TableScene, alive: () => boolean): Promise<void> {
 
 export const onBeatSeen = (cb: typeof beatSeen) => { beatSeen = cb; };
 export const onTableTap = (cb: typeof tapped) => { tapped = cb; };
+/** The cell under the mouse; a finger never hovers. */
+export const onTableHover = (cb: typeof hovered) => { hovered = cb; };
 
 export function showIdle(): void {
   if (!wanted) return;
@@ -181,6 +187,11 @@ export function playEvents(events: GameEvent[], view: GameView): void {
 export function setDrinks(all: Record<Seat, DrinkKind>): void {
   drinks = all;
   both((s) => s.setDrinks?.(all));
+}
+/** The small round pictures beside the drinks: addresses of images. */
+export function setFaces(all: Record<Seat, string | null>): void {
+  faces = all;
+  both((s) => s.setFaces?.(all));
 }
 export const showSip = (seat: Seat) => table?.scene.sip?.(seat);
 export function turnCups(seats: Seat[]): void {

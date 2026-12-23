@@ -1,22 +1,23 @@
 import { signal } from '@preact/signals';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { BOT_TIMES, DEFAULT_TIME, FRIEND_TIMES, TIME_LABELS, type ClassicSummary, type ClassicTable, type ColorWish, type GameSummary, type TimeId } from '@shared/classic/net';
-import type { ClassicReserved } from '@shared';
+import { castOf, type ClassicReserved } from '@shared';
 import { parsePgn } from '@shared/classic/rules';
 import { timeText } from '@shared/classic/tr';
 import type { Color } from '@shared/classic/types';
 import { go } from '../../net/route';
 import { callFriend, lobby, lobbyLink, me, say } from '../../net/store';
 import { Button, cx, fit } from '../../ui/bits';
+import { Portrait } from '../../ui/Portrait';
 import { accusative } from '../../ui/ek';
 import { REPORT_FROM } from '../review/Report';
 import { archive, whyNot } from './archive';
 import { createClassic } from './borrowed';
-import { BotArt } from './BotArt';
 import { begin, deliver, forget, match } from './botgame';
 import { botOf, BOTS, timeTile, type BotId } from './bots';
 import { Frame } from './Frame';
 import { paths } from './paths';
+import { whoPlayed } from './who';
 
 type OpenGame = ClassicSummary & ClassicReserved;
 type Rival = { kind: 'link' } | { kind: 'friend'; id: string } | { kind: 'bot'; id: BotId };
@@ -62,7 +63,7 @@ function Unfinished() {
   if (!m || m.result || !m.moves.length) return null;
   return (
     <section class="kagit k-yarim">
-      <BotArt id={m.bot} />
+      <Portrait cast={m.bot} size={48} />
       <p><b>{botOf(m.bot)!.name} ile oyunun yarım.</b> {Math.ceil(m.moves.length / 2)}. hamledesin.</p>
       <Button onClick={() => go(paths.bot)}>Devam et</Button>
     </section>
@@ -83,6 +84,7 @@ function OpenGames({ games }: { games: OpenGame[] }) {
             <li key={g.code}>
               <button type="button" class="tepsi" onClick={() => go(paths.live(g.code))}>
                 <span class="k-sure-tasi tas"><b>{timeTile(g.time).big}</b><small>{timeTile(g.time).small}</small></span>
+                <span class="k-yuzler">{(g.white && g.black ? [g.white, g.black] : [g.host]).map((p) => <Portrait key={p.id} {...whoPlayed(p)} size={38} />)}</span>
                 <span class="tepsi-yazi">
                   <b>{g.white && g.black ? `${g.white.name} – ${g.black.name}` : inside ? (g.reserved ? `${g.reserved.name} ile oyunun` : 'Senin oyunun') : g.reserved ? `${g.host.name} seni bekliyor` : `${g.host.name} rakip arıyor`}</b>
                   <span>{g.status === 'waiting' ? (inside ? 'Rakip bekleniyor' : g.color === 'random' ? 'Renkler kurayla' : `Sen ${g.color === 'w' ? 'siyah' : 'beyaz'} oynarsın`) : 'Oyun sürüyor'}</span>
@@ -136,7 +138,7 @@ function NewGame() {
       <ul class="istaka isim-istakasi k-isimler">
         {friends.map((p) => (
           <li key={p.id} style={{ '--yazi': p.ink }} class={cx('tas', 'isim-tasi', 'buyuk', !p.online && friend?.id !== p.id && 'yatik', friend?.id === p.id && 'secili')}>
-            <span class={cx('isim', fit(p.name))} title={p.name}>{p.name}</span><i class="oyuk" />
+            <span class={cx('isim', fit(p.name))} title={p.name}>{p.name}</span><Portrait player={p.id} name={p.name} size={42} color="var(--yazi)" />
             <button type="button" class="k-ustu" aria-pressed={friend?.id === p.id} aria-label={`${p.name}, ${p.online ? 'burada' : 'burada değil'}`} onClick={() => choose({ rival: friend?.id === p.id ? { kind: 'link' } : { kind: 'friend', id: p.id } })} />
           </li>
         ))}
@@ -144,8 +146,8 @@ function NewGame() {
       <ul class="k-mudavim">
         {BOTS.map((b) => (
           <li key={b.id}>
-            <button type="button" class={cx('tas', bot?.id === b.id && 'secili')} aria-pressed={bot?.id === b.id} title={b.text} onClick={() => choose({ rival: { kind: 'bot', id: b.id } })}>
-              <BotArt id={b.id} /><b>{b.name}</b><small>{b.sight ? `yaklaşık ${b.rating}` : 'tam güç'}</small>
+            <button type="button" class={cx('tas', bot?.id === b.id && 'secili')} aria-pressed={bot?.id === b.id} aria-label={`${b.name}, ${b.sight ? `yaklaşık ${b.rating}` : 'tam güç'}`} title={b.text} onClick={() => choose({ rival: { kind: 'bot', id: b.id } })}>
+              <Portrait cast={b.id} size={62} /><b>{castOf(b.id).short}</b><small>{b.sight ? `~${b.rating}` : 'tam güç'}</small>
             </button>
           </li>
         ))}
@@ -228,6 +230,7 @@ function Row({ g, me: id }: { g: GameSummary; me: string }) {
     <li>
       <button type="button" onClick={() => go(paths.review(g.id))}>
         <b class={cx('k-not', won === true && 'iyi', won === false && 'kotu')}>{mark}<span class="gizli-yazi"> {word}</span></b>
+        <span class="k-yuzler">{(side ? [rival] : [g.white, g.black]).map((p, i) => <Portrait key={i} {...whoPlayed(p)} color={p.id ? undefined : '#7f705a'} size={34} />)}</span>
         <span class="k-mac-ad">
           <b>{side ? rival.name : `${g.white.name} – ${g.black.name}`}</b>
           <small>{[day(g), g.source === 'import' && !g.timeControl ? null : clock, `${Math.ceil(g.plies / 2)} hamle`].filter(Boolean).join(' · ')}</small>
@@ -264,7 +267,7 @@ function Standings() {
                 const d = duels.get(p.id);
                 return (
                   <tr key={p.id} class={cx(p.id === id && 'ben-satir', !p.games && 'k-hic')}>
-                    <th scope="row"><span>{p.games ? i + 1 : ''}</span>{p.name}</th><td><b>{p.elo}</b></td><td>{p.games}</td>
+                    <th scope="row"><div><span>{p.games ? i + 1 : ''}</span><Portrait {...whoPlayed(p)} size={28} />{p.name}</div></th><td><b>{p.elo}</b></td><td>{p.games}</td>
                     <td>{p.id === id ? '' : d ? <span title={`${d.won} galibiyet, ${d.lost} mağlubiyet, ${d.drawn} beraberlik`}>{d.won}–{d.lost}{d.drawn ? <small> +{d.drawn}½</small> : null}</span> : '–'}</td>
                   </tr>
                 );

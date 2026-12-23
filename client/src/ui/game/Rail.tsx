@@ -2,7 +2,7 @@ import { HAND, MODES, SECRET, TILES, type GameView, type SeatInfo } from '@share
 import { sound } from '../../audio';
 import { act, pending } from '../../net/store';
 import { Icon, PieceIcon, PIECE_NAMES, Symbol, TileArt } from '../art';
-import { Button, cx, fit, secondsLeft } from '../bits';
+import { Button, cx, fit, secondsLeft, SeatFace } from '../bits';
 import { MyDrink, Simit } from '../Drink';
 import { SIMIT_BITES } from '../../scene/types';
 import { answerOffer, askSimit, lively, offer, orderedText, simitOf } from '../social';
@@ -10,6 +10,7 @@ import { aim } from './aim';
 import { myDrink, pickDrink, sips, takeSip } from '../drinks';
 import { reading, stance, tileBlocked, turnTotal, using, useTile } from './control';
 import { Bubble } from './Bubble';
+import { Prisoners } from './Prisoners';
 
 /** The bottom of the screen is your side of the table: your glass, your name, your rack. */
 export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
@@ -20,7 +21,7 @@ export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
   const seconds = running ? secondsLeft(deadline) : null;
   const mode = v.config.mode;
   return (
-    <div class={cx('istaka', 'benim-istakam', mode === 'istaka' && 'gucler')}>
+    <div class={cx('istaka', 'benim-istakam', (mode === 'istaka' || mode === 'esir') && 'gucler')}>
       <div class="bardagim">
         <MyDrink
           kind={myDrink.value} sips={sips.value[me.seat]} onSip={takeSip} onPick={pickDrink}
@@ -33,9 +34,10 @@ export function Rail({ v, me }: { v: GameView; me: SeatInfo | null }) {
         {simitOf(me.seat) !== null && <Simit left={simitOf(me.seat)!} of={SIMIT_BITES} />}
         <Bubble playerId={me.playerId} seat={me.seat} />
       </div>
-      {mode === 'istaka' ? <Hand v={v} me={me} /> : (
+      {mode === 'istaka' ? <Hand v={v} me={me} /> : mode === 'esir' ? <><Prisoners v={v} me={me} /><Points me={me} /></> : (
         <>
           {mode === 'gizli' ? <Points me={me} /> : <span class="tas isim-tasi benim-tasim" style={{ '--yazi': `var(--yazi-${me.seat})` }}>
+            <SeatFace cast={undefined} player={me.playerId} name={me.name} seat={me.seat} size={34} />
             <Symbol seat={me.seat} />
             <span class={cx('isim', fit(me.name))} title={me.name}>{me.name}</span>
             {MODES[mode].tempo !== 'coop' && <span class="puan">{me.score} puan</span>}

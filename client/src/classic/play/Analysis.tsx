@@ -60,9 +60,9 @@ export function AnalysisScreen({ id }: { id: string }) {
     ><ReviewScreen
       game={found.game} review={found.review} me={sideOf(found, me.value?.id)} at={at} onBack={out}
       onAt={(n) => { history.replaceState(history.state, '', location.pathname + location.search + (n === null ? '' : `#${n}`)); setAt(n); }}
-      onReviewed={(review) => {
+      onReviewed={(review, stored) => {
         setFound({ ...found, review });
-        archive.review(id, review).catch((e: unknown) => say(`İnceleme kaydedilemedi. ${whyNot(e)}`));
+        if (!stored) archive.review(id, review).catch((e: unknown) => say(`İnceleme kaydedilemedi. ${whyNot(e)}`));
       }}
       tools={<CopyAddress />}
     /></Guard>

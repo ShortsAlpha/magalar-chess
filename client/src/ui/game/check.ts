@@ -1,6 +1,6 @@
 import { computed } from '@preact/signals';
 import {
-  attackersOf, legalMoves, MODES, pieceAt, type CellId, type Check, type GameView, type Piece, type PieceType,
+  attackersOf, dropCells, heldTypes, legalMoves, MODES, pieceAt, type CellId, type Check, type GameView, type Piece, type PieceType,
 } from '@shared';
 import { serverNow, tick } from '../../net/clock';
 import { mySeat, view } from '../../net/store';
@@ -47,19 +47,27 @@ const waysOut = computed<Way[]>(() => {
 /** Where my pieces stand that can end the check. */
 export const helpers = computed(() => [...new Set(waysOut.value.map((w) => w.piece.cell!))]);
 
+/** Esir: the prisoners that can be put in between. */
+export const rescuers = computed<PieceType[]>(() => {
+  const v = view.value;
+  const seat = mySeat.value;
+  return v?.racks?.length && seat !== null && myCheck.value ? heldTypes(v, seat).filter((type) => dropCells(v, seat, type).length) : [];
+});
+
 /** What would help, naming only what is really possible. */
 export function advice(v: GameView, check: Check, myMove: boolean): string {
   if (!myMove) return 'Sıra sana gelince kurtul.';
   const run = waysOut.value.some((w) => w.piece.type === 'K');
   const take = waysOut.value.some((w) => check.by.includes(pieceAt(v, w.to)?.id ?? -1));
   const block = waysOut.value.some((w) => w.piece.type !== 'K' && !pieceAt(v, w.to));
-  const all = [run && 'kaç', block && 'araya gir', take && 'saldıranı ye'].filter((x) => x !== false);
+  const all = [run && 'kaç', block && 'araya gir', rescuers.value.length > 0 && 'araya esir koy', take && 'saldıranı ye'].filter((x) => x !== false);
   if (all.length > 1) {
     const text = `${all.slice(0, -1).join(', ')} ya da ${all.at(-1)}.`;
     return text[0]!.toLocaleUpperCase('tr') + text.slice(1);
   }
   if (run) return 'Şahını kaçır.';
   if (block) return 'Araya bir taş koy.';
+  if (rescuers.value.length) return 'Araya bir esir koy.';
   if (take) return 'Saldıranı ye.';
   return v.hand.length && !v.tileUsed ? 'Seni ancak bir güç taşı kurtarır.' : 'Şu an çıkış yok, taşların soğusun.';
 }

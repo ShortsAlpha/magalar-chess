@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { sound } from '../audio';
 import { Icon } from './art';
 import { cx, RoundButton } from './bits';
+import { Portrait } from './Portrait';
 import { BOTS, MAX_TEXT, mute, muted, QUICK, type Chat, type Said } from './talk';
 import './chat.css';
 
@@ -172,7 +173,7 @@ function Panel({ chat, onSend, people, bots, aside, note, alert, field }: ChatPr
       ) : (
         <ol ref={list} class="sohbet-satirlar" aria-label="Yazılanlar" tabIndex={0} onScroll={(e) => { const l = e.currentTarget; below.current = l.scrollHeight - l.scrollTop - l.clientHeight < 24; }}>
           {!lines.length && <li class="sohbet-bos">Henüz kimse bir şey demedi.</li>}
-          {lines.map((l) => <li key={l.n} class={cx(l.bot && 'bot')}><b style={{ color: l.color }}>{l.mine ? 'Sen' : l.name}{l.aside && <small> {l.aside}</small>}</b> {l.text}</li>)}
+          {lines.map((l) => <li key={l.n} class={cx(l.bot && 'bot')}><Face of={l} size={22} /><b style={{ color: l.color }}>{l.mine ? 'Sen' : l.name}{l.aside && <small> {l.aside}</small>}</b> {l.text}</li>)}
         </ol>
       )}
       <div class="sohbet-hazir" role="group" aria-label="Hazır sözler">
@@ -195,8 +196,14 @@ function Panel({ chat, onSend, people, bots, aside, note, alert, field }: ChatPr
   );
 }
 
+/** Who said it. A bot that did not say which one it is has none. */
+function Face({ of, size }: { of: Said; size: number }) {
+  if (of.cast) return <Portrait cast={of.cast} size={size} />;
+  return of.bot ? null : <Portrait player={of.id} name={of.name} size={size} color={of.color} />;
+}
+
 /** The last words of somebody, at their name. */
 export function Says({ said, class: cls }: { said: Said | undefined; class?: string }) {
   if (!said) return null;
-  return <span key={said.n} class={cx('kagit', 'soyledi', cls)} role="status" style={{ '--renk': said.color }}>{said.text}</span>;
+  return <span key={said.n} class={cx('kagit', 'soyledi', cls)} role="status" style={{ '--renk': said.color }}><Face of={said} size={36} /><span>{said.text}</span></span>;
 }

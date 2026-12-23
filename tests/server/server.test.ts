@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { LobbyServerMsg, ModeId, RoomConfig } from '@shared';
+import { UNFINISHED, type LobbyServerMsg, type ModeId, type RoomConfig } from '@shared';
 import { BASE, CODE, lobby, login, NAMES, open, Player, post, Server, sleep, type LobbyPeer } from './harness';
 
 const server = new Server();
@@ -37,6 +37,22 @@ async function newRoom(mode: ModeId, host = 'p1'): Promise<string> {
   l.close();
   return code;
 }
+
+it('refuses modes that are not finished', async () => {
+  for (const mode of UNFINISHED) {
+    const l = lobby(cookies.p1!);
+    await l.until(isLobby);
+    l.send({ t: 'create', mode });
+    await l.until((m) => m.t === 'error' && m.error.includes('hazır değil'));
+    l.close();
+    const host = enter('p1', await newRoom('meydan'));
+    await host.when(() => host.room !== null);
+    host.send({ t: 'config', patch: { mode } });
+    await host.until((m) => m.t === 'error' && m.error.includes('hazır değil'));
+    expect(host.room!.config.mode).toBe('meydan');
+    host.close();
+  }
+});
 
 /** p1 hosts, the others sit down, bots fill the rest, and the game starts. */
 async function table(mode: ModeId, ids: string[], patch: Partial<RoomConfig>, bots: number[] = []): Promise<Player[]> {
@@ -83,12 +99,12 @@ describe('login', () => {
 
   it('opens a session with a signed cookie and closes it', async () => {
     const res = await post('/api/login', { code: CODE, playerId: 'p2' });
-    expect(await res.json()).toEqual({ me: { id: 'p2', name: 'Işıl' }, invite: expect.any(String) });
+    expect(await res.json()).toEqual({ me: { id: 'p2', name: 'Işıl', face: null }, invite: expect.any(String) });
     const set = res.headers.get('set-cookie')!;
     expect(set).toMatch(/HttpOnly;.*SameSite=Lax; Max-Age=2592000/);
     const cookie = set.split(';')[0]!;
     const me = (c: string) => fetch(`${BASE}/api/me`, { headers: { Cookie: c } });
-    expect(await (await me(cookie)).json()).toEqual({ me: { id: 'p2', name: 'Işıl' }, invite: expect.any(String) });
+    expect(await (await me(cookie)).json()).toEqual({ me: { id: 'p2', name: 'Işıl', face: null }, invite: expect.any(String) });
     expect((await me(cookie.replace('p2', 'p1'))).status).toBe(401);
     expect((await me(`${cookie}x`)).status).toBe(401);
     expect((await me('masa_oturum=p1.9999999999.')).status).toBe(401);
