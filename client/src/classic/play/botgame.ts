@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import { TIMES, type SaveRequest, type TimeId } from '@shared/classic/net';
 import { chanceFor } from '@shared/classic/maths';
 import { Pos } from '@shared/classic/pos';
-import { gameStatus, tryMove, writePgn, type PlayedMove } from '@shared/classic/rules';
+import { gameStatus, legalTargets, tryMove, writePgn, type PlayedMove } from '@shared/classic/rules';
 import { START_FEN, type BoardMove, type Color, type EndReason, type EngineLine, type GameResult, type Uci } from '@shared/classic/types';
 import { Refused } from '../../net/api';
 import { me, say } from '../../net/store';
@@ -47,6 +47,8 @@ export const mind = signal<'idle' | 'thinking' | 'broken'>('idle');
 export const opinion = signal<{ ply: number; lost: number; used: boolean } | null>(null);
 /** My winning chance as the bot saw it after its own last move. */
 let expected: { key: string; ply: number; mine: number } | null = null;
+/** My answer, chosen while the bot still thinks. */
+export const premove = signal<BoardMove | null>(null);
 export const saving = signal<'idle' | 'busy' | 'failed'>('idle');
 
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
@@ -81,6 +83,7 @@ function awake(): void {
 
 export function begin(bot: BotId, side: Color, time: TimeId): void {
   stopThinking();
+  premove.value = null;
   ahead.halt();
   ahead.forgetAll();
   const base = TIMES[time] ? TIMES[time].base * 1000 : null;
@@ -105,15 +108,30 @@ function finish(m: BotMatch): void {
   ahead.pause();
   if (!m.result) {
     think();
-    if (present && turnOfMatch(m) === m.side) ahead.ponder(m.moves);
+    if (turnOfMatch(m) !== m.side) return;
+    if (premove.value) setTimeout(() => runPremove(m), PREMOVE_MS);
+    else if (present) ahead.ponder(m.moves);
     return;
   }
+  premove.value = null;
   stopThinking();
   if (me.peek() && m.result.result === (m.side === 'w' ? '1-0' : '0-1')) won(me.peek()!.id, m.bot);
   // The review begins behind the result slip.
   if (m.moves.length > 1) ahead.review(START_FEN, m.moves, { quiet: true });
   hear.over(m.result.result, m.side);
   keep(m);
+}
+
+/** The bot's move is seen for a moment before mine follows. */
+const PREMOVE_MS = 160;
+/** The same rules as against a friend: played if it is legal now, otherwise forgotten. */
+function runPremove(m: BotMatch): void {
+  const p = premove.value;
+  if (match.value !== m) return;
+  premove.value = null;
+  // A pawn on the last rank becomes a queen; there is no time to ask.
+  if (p && legalTargets(fenOf(m)).get(p.from)?.includes(p.to)) playMine(tryMove(fenOf(m), p) ? p : { ...p, promotion: 'q' });
+  else if (present) ahead.ponder(m.moves);
 }
 
 export function playMine(move: BoardMove): void {
@@ -135,6 +153,7 @@ export function takeBack(): void {
   if (!m || !canTakeBack(m)) return;
   const to = m.moves.length - (turnOfMatch(m) === m.side ? 2 : 1);
   stopThinking();
+  premove.value = null;
   put({ ...m, moves: m.moves.slice(0, to), lefts: m.lefts.slice(0, to) });
 }
 export function canTakeBack(m: BotMatch): boolean {
@@ -147,7 +166,7 @@ export function giveUp(): void {
   if (m.moves.length < 2) { stopThinking(); put(null); return; }
   finish({ ...m, left: m.left && { ...m.left, [turnOfMatch(m)]: leftOf(m, turnOfMatch(m))! }, result: { result: m.side === 'w' ? '0-1' : '1-0', reason: 'resign' } });
 }
-export function forget(): void { stopThinking(); put(null); }
+export function forget(): void { stopThinking(); premove.value = null; put(null); }
 
 /** The same rule as in friend games: a lone king, king and one light piece, or two knights against a bare king cannot win on time. */
 function canMate(fen: string, side: Color): boolean {
@@ -241,6 +260,7 @@ export function arrive(): () => void {
   void deliver();
   return () => {
     present = false;
+    premove.value = null;
     stopThinking();
     ahead.rest();
     mind.value = 'idle';

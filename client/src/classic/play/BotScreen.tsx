@@ -7,7 +7,7 @@ import { go, path } from '../../net/route';
 import { me } from '../../net/store';
 import { Button } from '../../ui/bits';
 import { engineState } from '../engine';
-import { arrive, begin, canTakeBack, deliver, forget, giveUp, leftOf, match, mind, playMine, saving, takeBack, think, turnOfMatch, watchClocks, type BotMatch } from './botgame';
+import { arrive, begin, canTakeBack, deliver, forget, giveUp, leftOf, match, mind, playMine, premove, saving, takeBack, think, turnOfMatch, watchClocks, type BotMatch } from './botgame';
 import { botOf } from './bots';
 import { choose, drink, myKind } from './cups';
 import { Duel, Sure, useMoves, type Player } from './Duel';
@@ -73,6 +73,7 @@ function Playing({ m }: { m: BotMatch }) {
       <Duel
         key={m.key} moves={moves} orientation={m.side} white={player('w')} black={player('b')} movable={!m.result && turn === m.side}
         base={time?.base ?? null} onMove={playMine} panel={panel}
+        premove={premove.value} {...(m.result ? {} : { onPremove: (p) => { premove.value = p; } })}
         actions={m.result ? <span class="k-eylem" /> : (
           <div class="k-eylem">
             {!m.left && <button type="button" class="dugme ikincil" disabled={!canTakeBack(m)} onClick={takeBack}>Geri al</button>}

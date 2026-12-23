@@ -100,3 +100,38 @@ describe('simple endings', () => {
     expect(work(botOf('taksici')!, pos).lines).toBeGreaterThan(1);
   });
 });
+
+describe('a move made while the bot thinks', () => {
+  const waiting = async () => {
+    await both();
+    engineMs = 1000;
+    game.playMine({ from: 'd2', to: 'd4' });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(game.match.value!.moves.length).toBe(3);
+  };
+  it('is played right after the reply', async () => {
+    await waiting();
+    game.premove.value = { from: 'g1', to: 'f3' };
+    while (game.match.value!.moves.length < 4) await vi.advanceTimersByTimeAsync(50);
+    expect(game.premove.value).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(game.match.value!.moves[4]).toBe('g1f3');
+    expect(game.premove.value).toBeNull();
+  });
+  it('is forgotten when it is not legal any more, or taken back, or the game ends', async () => {
+    await waiting();
+    game.premove.value = { from: 'g1', to: 'g5' };
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(game.match.value!.moves.length).toBe(4);
+    expect(game.premove.value).toBeNull();
+    game.playMine({ from: 'b1', to: 'c3' });
+    game.premove.value = { from: 'g1', to: 'f3' };
+    game.premove.value = null;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(game.match.value!.moves.length).toBe(6);
+    game.playMine({ from: 'g1', to: 'h3' });
+    game.premove.value = { from: 'h3', to: 'g5' };
+    game.giveUp();
+    expect(game.premove.value).toBeNull();
+  });
+});
