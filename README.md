@@ -65,7 +65,7 @@ There is chat at every table, and many ways to be a nuisance: order someone an a
 
 ## Klasik: ordinary chess
 
-Timed games against a friend or one of six coffeehouse regulars, from the apprentice (about 400) to full-strength Stockfish. Every finished game can be reviewed, and so can any PGN you paste.
+Timed games against a friend or one of twelve coffeehouse regulars, a ladder from the house cat (about 200) to full-strength Stockfish. Every finished game can be reviewed, and so can any PGN you paste.
 
 <p align="center">
   <img src="docs/media/review.webp" width="100%" alt="Game review: a blunder explained as a knight fork, with its cost, the better move and what to look for next time" />
@@ -105,7 +105,7 @@ flowchart LR
 - **Secrets stay on the server.** Each player gets their own view. Hidden plans and the tiles in someone else's hand are never sent.
 - **Rooms survive.** A table keeps its state in storage and continues after a restart. If you lose your connection, a bot plays for you until you are back.
 - **Two tables, one interface.** Many people browse with hardware acceleration switched off. They get a flat table drawn without WebGL that shows the same game at a twentieth of the cost.
-- **Everything is made in code.** Pieces, wood grain, tea, steam and every sound are generated at runtime. There are no model, texture or audio files.
+- **The table is made in code.** Pieces, wood grain, tea, steam and the sounds of the game are generated at runtime, without model or texture files. Only the portraits and the voices of the regulars are files.
 
 The full rules and contracts are in [docs/DESIGN.md](docs/DESIGN.md) for the arcade and [docs/CLASSIC.md](docs/CLASSIC.md) for the classic side.
 
@@ -122,7 +122,8 @@ npm run dev                      # http://localhost:5180
 | Command | What it does |
 |---|---|
 | `npm test` | Rules, and bot games through every mode, seat count, board and team setup |
-| `npm run test:server` | Plays full games over real WebSockets against a local worker (a few minutes) |
+| `npm run test:server` | Plays full games over real WebSockets against a local worker (about 20 minutes) |
+| `npm run test:layout` | Measures in Chrome or Edge that no button is covered, from 320 to 1600 px |
 | `npm run typecheck` | Type checks everything |
 | `npm run build` | Builds the client |
 
@@ -155,6 +156,7 @@ docs/     design documents
 - **Stockfish** analyses the classic games and plays the coffeehouse regulars. It is a program of its own under the [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html), used here unmodified: the "lite" build of version 19 from the npm package [`stockfish`](https://github.com/nmrugg/stockfish.js), where its source is. It runs in the browser's Web Workers and is only spoken to in UCI text; its licence is shipped with the site.
 - **Opening names** come from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). `shared/classic/openings/build.mjs` turns them into the compact table.
 - **chess.js** (BSD-2-Clause) knows the rules of the classic side.
+- **Portraits** were drawn with OpenAI's image model, **voices** recorded with ElevenLabs from the lines in `shared/cast.ts`. The characters are invented.
 
 ## License
 
