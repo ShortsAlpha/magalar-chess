@@ -16,7 +16,7 @@ import { botFate, botTalk, whoSits } from './who';
 import { hurry } from '../sounds';
 
 export interface Player {
-  name: string; side: Color; rating?: number | undefined; you?: boolean;
+  name: string; side: Color; /** As it is shown, see `eloText`. */ rating?: string | undefined; you?: boolean;
   /** Short state beside the name: "bağlantısı koptu", "düşünüyor". */
   note?: string; away?: boolean;
   /** Milliseconds left, asked again and again; null without a clock. */
@@ -154,7 +154,7 @@ function Seat({ player, fen, base }: { player: Player; fen: string; base: number
       <Portrait {...who} size={42} color={player.side === 'w' ? '#8a5a12' : '#2b1c14'} lost={!!cast && botFate(cast, player.side) === 'lost'} />
       <div class="k-yer-ad">
         <b class={cx('isim', fit(player.name))} title={player.name}>{cast ? <><span class="k-lakap">{player.name.slice(0, -castOf(cast).short.length)}</span>{castOf(cast).short}</> : player.name}</b>
-        <small>{player.note ?? (player.you ? `sen${player.rating ? ` · ${player.rating}` : ''}` : player.rating ?? '')}</small>
+        <small>{player.note ?? (player.you ? <><span class={cx(!!player.rating && 'k-sen')}>sen</span>{player.rating}</> : player.rating ?? '')}</small>
       </div>
       <span class={`k-alinan ${player.side === 'w' ? 's' : 'b'}`} aria-label={taken.length ? `Aldığı taş sayısı ${taken.length}` : undefined}>
         {taken.map((t, i) => <i key={i} class={i && taken[i - 1] !== t ? 'yeni' : undefined}><Figurine t={t} /></i>)}

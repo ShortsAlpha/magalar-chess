@@ -1,24 +1,30 @@
 import { signal } from '@preact/signals';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { BOT_TIMES, DEFAULT_TIME, FRIEND_TIMES, TIME_LABELS, type ClassicSummary, type ClassicTable, type ColorWish, type GameSummary, type TimeId } from '@shared/classic/net';
+import { BOT_TIMES, DEFAULT_TIME, FRIEND_TIMES, TIME_LABELS, type ClassicSummary, type ColorWish, type GameSummary, type TimeId } from '@shared/classic/net';
 import { castOf, type ClassicReserved } from '@shared';
 import { parsePgn } from '@shared/classic/rules';
 import { timeText } from '@shared/classic/tr';
 import type { Color } from '@shared/classic/types';
+import { tick } from '../../net/clock';
 import { go } from '../../net/route';
 import { callFriend, lobby, lobbyLink, me, say } from '../../net/store';
 import { Icon } from '../../ui/art';
 import { Button, cx, fit } from '../../ui/bits';
+import { DailySlip } from '../../ui/DailySlip';
 import { Portrait } from '../../ui/Portrait';
 import { accusative } from '../../ui/ek';
 import { REPORT_FROM } from '../review/Report';
 import { archive, whyNot } from './archive';
 import { createClassic } from './borrowed';
-import { begin, deliver, forget, match } from './botgame';
+import { atStake, begin, deliver, leftOf, match, turnOfMatch } from './botgame';
 import { botOf, BOTS, timeTile, type BotId } from './bots';
+import { clockText } from './Duel';
+import { Change, EloCard, Stakes } from './Elo';
 import { Frame } from './Frame';
 import { beaten, lookUp, nextUp } from './ladder';
 import { paths } from './paths';
+import { eloText, lossOf, refresh, refreshTable, table, tableError } from './rating';
+import { TeacherDoor } from './TeacherDoor';
 import { whoPlayed } from './who';
 
 type OpenGame = ClassicSummary & ClassicReserved;
@@ -38,20 +44,33 @@ const choose = (w: Partial<Wish>) => {
   try { localStorage.setItem(KEY, JSON.stringify(wish.value)); } catch { /* private mode */ }
 };
 
+/** One column, as in play.css: what is worth a look every day must not lie below the list of games. */
+const slim = matchMedia('(max-width: 1100px)');
+const oneColumn = signal(slim.matches);
+slim.addEventListener('change', () => { oneColumn.value = slim.matches; });
+
 export function ClassicLobby({ games }: { /** Open games between friends, from the lobby. */ games: OpenGame[] }) {
-  useEffect(() => { void deliver(); }, []);
+  useEffect(() => {
+    void deliver().then(refresh);
+    void refreshTable();
+  }, []);
   const link = lobbyLink.state.value;
+  const narrow = oneColumn.value;
   return (
     <Frame title="Klasik" icon="ev" back={() => go('/')} backLabel="Kahvehaneye dön">
       <div class="k-lobi">
         {link !== 'open' && link !== 'idle' && link !== 'connecting' && <p class="kagit k-hat" role="status">{link === 'down' ? 'Sunucu cevap vermiyor, denemeye devam ediyoruz.' : 'Bağlantı koptu, yeniden bağlanıyor…'}</p>}
         <div class="k-lobi-sol">
           <Unfinished />
+          <TeacherDoor />
+          {narrow && <DailySlip />}
           <OpenGames games={games} />
           <NewGame />
+          {narrow && <EloCard />}
           <MyGames />
         </div>
         <div class="k-lobi-sag">
+          {!narrow && <><DailySlip /><EloCard /></>}
           <Standings />
           <Tools />
         </div>
@@ -62,11 +81,13 @@ export function ClassicLobby({ games }: { /** Open games between friends, from t
 
 function Unfinished() {
   const m = match.value;
+  void tick.value;
   if (!m || m.result || !m.moves.length) return null;
+  const left = leftOf(m, m.side), running = atStake(m) && turnOfMatch(m) === m.side;
   return (
     <section class="kagit k-yarim">
       <Portrait cast={m.bot} size={48} />
-      <p><b>{botOf(m.bot)!.name} ile oyunun yarım.</b> {Math.ceil(m.moves.length / 2)}. hamledesin.</p>
+      <p><b>{botOf(m.bot)!.name} ile oyunun yarım.</b> {Math.ceil(m.moves.length / 2)}. hamledesin.{running && <> {left ? <>Saatin işliyor: <b>{clockText(left)}</b></> : 'Süren bitti.'}</>}</p>
       <Button onClick={() => go(paths.bot)}>Devam et</Button>
     </section>
   );
@@ -118,7 +139,6 @@ function NewGame() {
     if (bot) {
       const m = match.value;
       if (m && !m.result && m.moves.length > 1 && !confirmed(m.key)) return;
-      if (m && !m.result) forget();
       begin(bot.id, color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : color, time);
       go(paths.bot);
       return;
@@ -135,8 +155,10 @@ function NewGame() {
   const [asked, setAsked] = useState('');
   const confirmed = (key: string) => { if (asked === key) return true; setAsked(key); return false; };
   const dropping = bot && match.value && asked === match.value.key;
+  // With a clock that is a lost game, so it says so before anything is pressed.
+  const running = bot && atStake(match.value) ? match.value : null;
 
-  const text = bot ? (dropping ? 'Yarım oyunu bırak, yeniden başla' : `${bot.name} ile oyna`) : friend ? (friend.online ? `${accusative(friend.name)} oyuna çağır` : 'Oyunu kur, linki gönder') : 'Oyunu kur, linki gönder';
+  const text = bot ? (dropping ? (running ? 'Yenilgiyi yaz, yeniden başla' : 'Yarım oyunu bırak, yeniden başla') : `${bot.name} ile oyna`) : friend ? (friend.online ? `${accusative(friend.name)} oyuna çağır` : 'Oyunu kur, linki gönder') : 'Oyunu kur, linki gönder';
   return (
     <section class="k-yeni" aria-labelledby="k-yeni">
       <h2 id="k-yeni">Kiminle oynayacaksın?</h2>
@@ -176,6 +198,10 @@ function NewGame() {
               <button key={c} type="button" class={cx('tas', 'secenek', 'k-renk-sec', color === c && 'secili')} aria-pressed={color === c} onClick={() => choose({ color: c })}><i class={`k-top ${c}`} aria-hidden="true" />{name}</button>
             ))}
           </div>
+        </div>
+        <div class="k-ne-olur">
+          <Stakes bot={bot} friend={friend?.id} time={time} />
+          {running && <p class="k-hata">{botOf(running.bot)!.name} ile süreli oyunun sürüyor. Yenisini açarsan terk etmiş, yani yenilmiş sayılırsın{lossOf(running.bot)}.</p>}
         </div>
         <Button class="k-basla" disabled={busy || (!bot && !online)} onClick={start}>{text}</Button>
       </div>
@@ -231,6 +257,7 @@ function Row({ g, me: id }: { g: GameSummary; me: string }) {
   const word = g.result === '*' ? 'yarım' : g.result === '1/2-1/2' ? 'berabere' : side ? (won ? 'kazandın' : 'kaybettin') : g.result === '1-0' ? 'beyaz kazandı' : 'siyah kazandı';
   const rival = side === 'w' ? g.black : g.white;
   const clock = timeText(g.timeControl);
+  const change = side && g.change?.[side];
   const acc = g.accuracy && (side ? [g.accuracy[side]] : [g.accuracy.w, g.accuracy.b]);
   return (
     <li>
@@ -238,7 +265,7 @@ function Row({ g, me: id }: { g: GameSummary; me: string }) {
         <b class={cx('k-not', won === true && 'iyi', won === false && 'kotu')}>{mark}<span class="gizli-yazi"> {word}</span></b>
         <span class="k-yuzler">{(side ? [rival] : [g.white, g.black]).map((p, i) => <Portrait key={i} {...whoPlayed(p)} color={p.id ? undefined : '#7f705a'} size={34} />)}</span>
         <span class="k-mac-ad">
-          <b>{side ? rival.name : `${g.white.name} – ${g.black.name}`}</b>
+          <span class="k-mac-kim"><b>{side ? rival.name : `${g.white.name} – ${g.black.name}`}</b>{change && <span><Change by={change[1] - change[0]} /><span class="gizli-yazi"> puan</span></span>}</span>
           <small>{[day(g), g.source === 'import' && !g.timeControl ? null : clock, `${Math.ceil(g.plies / 2)} hamle`].filter(Boolean).join(' · ')}</small>
         </span>
         <span class="k-mac-isabet">{acc ? <><b>{acc.map((a) => Math.round(a)).join(' / ')}</b><small>isabet</small></> : <small>incelenmedi</small>}</span>
@@ -251,36 +278,34 @@ function Row({ g, me: id }: { g: GameSummary; me: string }) {
 // ---- who stands where ----
 
 function Standings() {
-  const [table, setTable] = useState<ClassicTable | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => { archive.table().then(setTable, (e: unknown) => setError(whyNot(e))); }, []);
-  const id = me.value!.id;
-  const duels = useMemo(() => new Map((table?.duels ?? []).flatMap((d) => {
+  const all = table.value, id = me.value!.id;
+  const duels = useMemo(() => new Map((all?.duels ?? []).flatMap((d) => {
     if (d.a !== id && d.b !== id) return [];
     const mine = d.a === id;
     return [[mine ? d.b : d.a, { won: mine ? d.aWins : d.bWins, lost: mine ? d.bWins : d.aWins, drawn: d.draws }] as const];
-  })), [table, id]);
-  const played = table?.players.some((p) => p.games);
+  })), [all, id]);
+  // Whoever has neither played nor been to the teacher only has the number everybody starts with.
+  const rows = (all?.players ?? []).map((p) => ({ ...p, known: p.results > 0 || p.grade !== null }));
   return (
     <section class="kagit k-siralama" aria-labelledby="k-siralama">
       <h2 id="k-siralama">Sıralama</h2>
-      {error ? <p>{error}</p> : !table ? <p class="k-bekle">Hesaplanıyor…</p> : (
+      {!all ? <p class="k-bekle">{tableError.value || 'Hesaplanıyor…'}</p> : (
         <>
           <table>
-            <thead><tr><td /><th scope="col">Puan</th><th scope="col">Oyun</th><th scope="col">Seninle</th></tr></thead>
+            <thead><tr><td /><th scope="col">Puan</th><th scope="col">Sınıf</th><th scope="col">Seninle</th></tr></thead>
             <tbody>
-              {[...table.players].sort((a, b) => Number(!a.games) - Number(!b.games) || b.elo - a.elo).map((p, i) => {
+              {rows.sort((a, b) => Number(b.known) - Number(a.known) || b.elo - a.elo).map((p, i) => {
                 const d = duels.get(p.id);
                 return (
-                  <tr key={p.id} class={cx(p.id === id && 'ben-satir', !p.games && 'k-hic')}>
-                    <th scope="row"><div><span>{p.games ? i + 1 : ''}</span><Portrait {...whoPlayed(p)} size={28} />{p.name}</div></th><td><b>{p.elo}</b></td><td>{p.games}</td>
+                  <tr key={p.id} class={cx(p.id === id && 'ben-satir', !p.known && 'k-hic')}>
+                    <th scope="row"><div><span>{p.known ? i + 1 : ''}</span><Portrait {...whoPlayed(p)} size={28} /><b class={fit(p.name)}>{p.name}</b></div></th><td><b>{eloText(p)}</b></td><td>{p.grade ?? '–'}</td>
                     <td>{p.id === id ? '' : d ? <span title={`${d.won} galibiyet, ${d.lost} mağlubiyet, ${d.drawn} beraberlik`}>{d.won}–{d.lost}{d.drawn ? <small> +{d.drawn}½</small> : null}</span> : '–'}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          <p class="k-dipnot">{played ? 'Yalnız arkadaşlar arası süreli oyunlar sayılır. “Seninle”: önce senin galibiyetlerin.' : 'Herkes 1200’den başlıyor. İlk süreli oyun sıralamayı açar.'}</p>
+          <p class="k-dipnot">{rows.some((p) => p.known) ? 'Puanı süreli maçlar oynatır, arkadaşa da müdavime de karşı; bir de Perihan’ın sınavları. “Seninle” yalnız aranızdaki süreli maçlar, önce senin galibiyetlerin.' : 'Herkes 1200’den başlıyor. İlk süreli maç ya da seviye sınavı sıralamayı açar.'}</p>
         </>
       )}
     </section>

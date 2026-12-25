@@ -10,5 +10,5 @@ export type Where = 'table' | 'arcade' | 'klasik' | 'doors';
 export function whereIs(path: string, klasik = KLASIK): Where {
   if (/^\/masa\/[\w-]{1,24}\/?$/.test(path)) return 'table';
   if (!klasik || /^\/arcade\/?$/.test(path)) return 'arcade';
-  return /^\/klasik(\/|$)/.test(path) ? 'klasik' : 'doors';
+  return /^\/(klasik|bulmaca)(\/|$)/.test(path) ? 'klasik' : 'doors';
 }

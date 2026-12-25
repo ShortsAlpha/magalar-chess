@@ -1,0 +1,87 @@
+/* Solving puzzles: the desk (board, teacher, buttons). The page itself comes from review.css. */
+.k-sira .k-yan { gap: 18px; }
+.k-hoca { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: start; }
+.k-hoca > .portre { --cerceve: var(--pirinc); margin-top: 4px; }
+.k-balon { position: relative; min-height: 84px; padding: 14px 18px 16px; display: grid; align-content: center; gap: 6px; font-size: 1.06rem; line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
+.k-balon::before { content: ''; position: absolute; left: -13px; top: 30px; border: 8px solid transparent; border-left: 0; border-right: 14px solid #f6eed9; }
+.k-balon h2 { font-size: 1.3rem; }
+.k-hoca.happy .k-balon { box-shadow: inset 0 0 0 2px rgb(59 132 54 / 0.55), 0 9px 20px rgb(0 0 0 / 0.36); }
+.k-hoca.sad .k-balon { box-shadow: inset 0 0 0 2px rgb(196 84 26 / 0.5), 0 9px 20px rgb(0 0 0 / 0.36); }
+.k-sira-ic { min-height: 0; display: grid; gap: 16px; align-content: start; }
+.k-sira-tuslar { display: flex; flex-wrap: wrap; gap: 12px 10px; }
+.k-sira-tuslar .dugme { flex: 1 1 auto; min-width: 116px; }
+@media (min-width: 961px) {
+  .k-sira .k-yan { overflow-y: auto; padding: 0 6px 18px; margin: 0 -6px; scrollbar-width: thin; scrollbar-color: #8a6a45 transparent; }
+}
+@media (max-width: 960px) {
+  .k-sira .k-yan { gap: 14px; padding-bottom: 84px; }
+  .k-sira.k-masa { --tahta: min(100vw, max(100dvh - 320px, 280px)); }
+  .k-hoca { gap: 16px; }
+  .k-hoca > .portre { --boy: 54px; margin-top: 2px; }
+  .k-balon { min-height: 62px; padding: 10px 13px 11px; font-size: 0.98rem; line-height: 1.42; }
+  .k-balon::before { top: 20px; }
+  .k-sira-tuslar { position: fixed; z-index: 8; left: 0; right: 0; bottom: 0; flex-wrap: nowrap; padding: 9px 12px calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(#5a3420, #3f2314); box-shadow: 0 -1px 0 #9a6a43, 0 -8px 18px rgb(0 0 0 / 0.4); }
+  .k-sira-tuslar .dugme { min-width: 0; min-height: 46px; padding-inline: 0.5em; }
+  /* On wood a wooden button needs a lighter one. */
+  .k-sira-tuslar .dugme.ikincil:not(:disabled) { background: linear-gradient(#91603f, #774528); }
+}
+/* A phone on its side: board and panel stand next to each other after all. */
+@media (max-width: 960px) and (max-height: 540px) and (orientation: landscape) {
+  .k-sira.k-masa { --tahta: max(224px, 100dvh - 72px); grid-template-columns: var(--tahta) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .k-sira .k-tahta.duz { margin-inline: 0; padding-top: 2px; }
+  .k-sira > .k-tahta-yani { position: sticky; top: 4px; }
+  .k-sira .k-yan { padding-bottom: 8px; }
+  .k-sira-tuslar { position: static; padding: 0; background: none; box-shadow: none; }
+}
+
+/* ---- the daily puzzle ---- */
+/* The buttons belong to the question, the calendar comes after. */
+.k-gunluk .k-sira-ic { order: 1; }
+.k-ders-bekle { text-align: center; margin-top: 18dvh; }
+.k-gun { display: flex; align-items: center; gap: 2px; margin: -6px -10px -2px 0; font-weight: 650; font-size: 0.94rem; color: #6d5436; }
+.k-gun > span { flex: 1; min-width: 0; line-height: 1.25; }
+.k-gun button { width: 40px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 6px; color: var(--murekkep); }
+.k-gun button:disabled { opacity: 0.25; }
+.k-gun b { display: inline-block; margin-left: 9px; padding: 0 8px 1px; border-radius: 9px; font-size: 0.8rem; color: #fffaf0; background: var(--dem); }
+.k-gonderilmedi { padding: 8px 14px; border-radius: 6px; font-weight: 600; background: rgb(4 20 15 / 0.5); }
+.k-cozenler { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-weight: 600; }
+.k-cozenler .portre { --cerceve: var(--fildisi); }
+.k-ust-uste { display: flex; align-items: center; gap: 5px; color: #ffd88b; }
+.k-ust-uste b { font: 400 1.2rem/1 var(--tabela); }
+.k-ust-uste small { font-size: 0.88rem; color: #d9cba9; }
+.k-takvim { width: 100%; max-width: 400px; padding: 10px 14px 13px; }
+.k-takvim header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.k-takvim label { position: relative; display: flex; align-items: center; }
+.k-takvim select { appearance: none; field-sizing: content; text-align-last: center; padding: 4px 26px 5px 12px; border: 0; border-radius: 6px; font: 400 1.06rem/1.2 var(--tabela); color: inherit; background: none; cursor: pointer; }
+.k-takvim :is(option, optgroup) { font: 500 1rem/1.4 var(--metin); color: var(--murekkep); background: #f8f1e0; }
+.k-takvim label svg { position: absolute; right: 6px; width: 15px; height: 15px; pointer-events: none; }
+.k-takvim > p { margin-top: 7px; font-size: 0.87rem; font-weight: 600; color: #6d5436; }
+.k-takvim header button { width: 38px; height: 36px; display: grid; place-items: center; border-radius: 6px; }
+.k-takvim header button:disabled { opacity: 0.25; }
+@media (hover: hover) { .k-takvim header button:hover:not(:disabled), .k-gun button:hover:not(:disabled), .k-takvim select:hover, .k-gun-kare:hover:not(:disabled) { background: rgb(217 164 65 / 0.28); } }
+.k-takvim ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.k-takvim-bas { display: grid; justify-items: center; align-content: start; gap: 1px; padding-bottom: 2px; font-size: 0.78rem; font-weight: 700; color: #6d5436; }
+/* How hard the day is, from Monday to Sunday. */
+.k-takvim-bas i { width: 14px; height: calc(1px + var(--guc) * 1px); border-radius: 1px 1px 0 0; background: var(--dem); opacity: calc(0.35 + var(--guc) * 0.09); }
+.k-gun-kare { position: relative; width: 100%; height: 36px; display: flex; align-items: center; justify-content: center; gap: 2px; border-radius: 5px; font-weight: 700; font-size: 0.93rem; font-variant-numeric: tabular-nums; background: rgb(120 84 40 / 0.13); }
+.k-gun-kare:disabled { font-weight: 500; color: #927a58; background: none; }
+.k-gun-kare.bugun { box-shadow: inset 0 0 0 2px var(--dem); }
+.k-gun-kare[aria-current] { box-shadow: inset 0 0 0 2.5px var(--murekkep); }
+.k-gun-kare svg { width: 15px; height: 15px; }
+.k-gun-kare > svg:not(.ikon) { fill: currentColor; }
+.k-gun-kare.clean, .k-gun-kare.solved { color: #fffaf0; background: #2f7d3b; }
+.k-gun-kare.late { color: #245f2d; background: rgb(47 125 59 / 0.2); }
+.k-gun-kare.seen { color: #6d5436; }
+@media (min-width: 961px) and (max-height: 800px) {
+  .k-sira .k-yan { gap: 12px; }
+  .k-takvim { padding: 6px 12px 9px; }
+  .k-takvim header { margin-bottom: 0; }
+  .k-takvim header button { height: 32px; }
+  .k-gun-kare { height: 29px; font-size: 0.88rem; }
+}
+@media (min-width: 961px) { .k-ust-uste { margin-left: auto; } }
+@media (max-width: 960px) { .k-takvim { max-width: 520px; } .k-gun-kare { height: 40px; } }
+@media (max-width: 420px) {
+  .k-gun-kare { flex-direction: column; gap: 0; line-height: 1.1; }
+  .k-gun-kare svg { width: 13px; height: 13px; }
+}

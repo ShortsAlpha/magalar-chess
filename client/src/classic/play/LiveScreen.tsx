@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'preact/hooks';
 import { TIMES, type ClassicRoomView } from '@shared/classic/net';
 import type { ClassicReserved } from '@shared';
+import { SETTLED } from '@shared/classic/elo';
 import { timeText } from '@shared/classic/tr';
 import { START_FEN, type Color } from '@shared/classic/types';
 import { serverNow, tick } from '../../net/clock';
@@ -17,6 +18,8 @@ import { Frame } from './Frame';
 import { current, enter, flagged, leave, left, link, mySide, pick, play, premove, sent, sip, table, tell } from './live';
 import { paths } from './paths';
 import { accepted, inGame } from './quiet';
+import { NewElo } from './Elo';
+import { eloText, refresh, refreshTable, standingOf } from './rating';
 import { Fortune, howItEnded, ResultSlip } from './Result';
 import { CallFriends, ShareLink } from './Share';
 
@@ -33,6 +36,7 @@ export function LiveScreen({ code }: { code: string }) {
   useEffect(() => {
     if (over && t!.moves.length > 1) ahead.review(START_FEN, t!.moves.map((m) => m.uci), { quiet: true, ...(saved ? { id: saved } : {}) });
   }, [over, saved, t?.game]);
+  useEffect(() => { void refreshTable(); if (saved) void refresh(); }, [saved]);
   const out = () => go(paths.lobby);
   if (state === 'missing') {
     return <Stop icon="ev" title="Böyle bir oyun yok" text={`${code} kodlu oyun kapanmış ya da kod yanlış. Biten oyunlar arşivde durur.`}><Button onClick={out}>Klasik’e dön</Button></Stop>;
@@ -123,9 +127,9 @@ function Playing({ t, out, online }: { t: ClassicRoomView; out: () => void; onli
   const player = (c: Color): Player => {
     const seat = t[c === 'w' ? 'white' : 'black']!;
     const away = !seat.online && seat.id !== me.value?.id;
-    const rating = t.saved?.rating?.[c][1];
+    const known = standingOf(seat.id), now = t.saved?.rating?.[c][1] ?? known?.elo;
     return {
-      name: seat.name, side: c, you: side === c, away, ...(away && playing ? { note: 'bağlantısı koptu' } : {}), ...(rating ? { rating } : {}),
+      name: seat.name, side: c, you: side === c, away, ...(away && playing ? { note: 'bağlantısı koptu' } : {}), ...(now === undefined ? {} : { rating: eloText({ elo: now, results: known?.results ?? SETTLED }) }),
       drink: side === c ? { kind: myKind.value, sip, pick } : { kind: seat.drink ?? 'cay' },
       ...(talking.value && chat.bubbles.value[seat.id] ? { said: chat.bubbles.value[seat.id] } : {}),
       left: t.clock ? () => left(c) : null, running: playing && running === c && !(shown.ahead && c === side),
@@ -169,7 +173,7 @@ function Panel({ t, side, names, online, out }: { t: ClassicRoomView; side: Colo
       <ResultSlip
         title={title} text={text} onReview={t.saved ? () => go(paths.review(t.saved!.id)) : null} {...(real ? { reviewing: 'Kaydediliyor…' } : {})}
         below={side && real && myKind.value === 'kahve' && <Fortune game={`${t.code}${t.game}`} side={side} result={t.result.result} plies={t.moves.length} />}
-        extra={<>{lost}{change && <p class="k-elo">Puanın <b>{change[1]}</b> <span class={change[1] >= change[0] ? 'arti' : 'eksi'}>{change[1] >= change[0] ? '+' : '−'}{Math.abs(change[1] - change[0])}</span></p>}</>}
+        extra={<>{lost}{change && <NewElo change={change} results={standingOf(me.value!.id)?.results} />}</>}
       >
         {side && (theirs ? (
           <><Button kind={real ? 'ikincil' : 'ana'} onClick={() => tell({ t: 'rematch', game: t.game, do: 'offer' })}>Rövanşı kabul et</Button><button type="button" class="metin-dugme" onClick={() => tell({ t: 'rematch', game: t.game, do: 'decline' })}>Olmaz</button></>

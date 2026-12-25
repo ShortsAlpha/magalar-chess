@@ -104,7 +104,7 @@ it('plays to mate, saves once, rates both and swaps colours for the rematch', as
   await play(white, black, 'g2g4 d8h4');
   expect(white.room.result).toEqual({ result: '0-1', reason: 'mate' });
   const { saved } = await white.when((r) => r.saved !== null);
-  expect(saved!.rating).toEqual({ w: [1200, 1184], b: [1200, 1216] });
+  expect(saved!.rating).toEqual({ w: [1200, 1176], b: [1200, 1224] });
   expect(white.got.some((m) => m.t === 'error' && !/Sıra|kurallara|değişti/.test(m.error))).toBe(false);
 
   const kept = await api<GameDetail>('GET', `games/${saved!.id}`, 'p1');
@@ -128,9 +128,9 @@ it('plays to mate, saves once, rates both and swaps colours for the rematch', as
   await play(black, white, FOOL);
   const second = await black.when((r) => r.saved !== null);
   // Expected score of the higher rated was a little above a half.
-  expect(second.saved!.rating).toEqual({ w: [1216, 1199], b: [1184, 1201] });
+  expect(second.saved!.rating).toEqual({ w: [1224, 1197], b: [1176, 1203] });
   const { body: table } = await api<ClassicTable>('GET', 'table', 'p1');
-  expect(table.players.find((p) => p.id === 'p5')).toEqual({ id: 'p5', name: NAMES[4], face: null, elo: 1201, games: 2, wins: 1, draws: 0, losses: 1 });
+  expect(table.players.find((p) => p.id === 'p5')).toEqual({ id: 'p5', name: NAMES[4], face: null, elo: 1203, games: 2, wins: 1, draws: 0, losses: 1, results: 2, grade: null });
   expect(table.duels).toEqual([{ a: 'p5', b: 'p6', aWins: 1, bWins: 1, draws: 0 }]);
   const { body: page } = await api<GamePage>('GET', 'games?player=p5&opponent=p6', 'p1');
   expect(page.games.map((g) => [g.id, g.plies])).toEqual([[second.saved!.id, 4], [saved!.id, 4]]);

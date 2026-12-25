@@ -17,6 +17,7 @@
  *       &gecesonu (it is over; in the lobby a table where one is) &botbirinci (a regular is first) &esit (places are shared)
  *   &bahis (I am out and may bet; with &bahisler the others have bet already; &bahsim=1 I have bet on seat 1 already, &yandi=1,2 these are out as well)  &eskigece (a server from before nights)
  *   &haber (a friend comes in, opens a table, calls me); #davet=ornek-davet opens the door, any other invite is too old
+ *   &cozdum | &baktim (the daily puzzle; see daily.ts here)
  *   &son=kazandim | borclu | ikili | takim | coop | coopkayip   (with mock=sonuc)
  */
 import {
@@ -29,6 +30,7 @@ import type { GamePlayer } from '@shared/classic/types';
 import { betWin, countsDouble, drawProgram, nightBill, nightRows, NIGHT, whoOf, type NightView } from '@shared/night';
 import { context, refreshChecks } from '@shared/rules';
 import { backend, type Wire } from '../../net/backend';
+import { answerDaily } from './daily';
 
 const q = new URLSearchParams(location.search);
 const state = q.get('mock') ?? 'lobi';
@@ -102,7 +104,7 @@ function shelf(): GamePage {
   ], next: null };
 }
 const standings = (): ClassicTable => ({
-  players: names.map((name, i) => ({ id: ids[i]!, name, ...looks(ids[i]!), elo: 1200 + [40, 95, -30, 12, 0, 0][i]!, games: [5, 9, 4, 2, 0, 0][i]!, wins: 1, draws: 1, losses: 1 })),
+  players: names.map((name, i) => ({ id: ids[i]!, name, ...looks(ids[i]!), elo: 1200 + [40, 95, -30, 12, 0, 0][i]!, games: [5, 9, 4, 2, 0, 0][i]!, wins: 1, draws: 1, losses: 1, results: [12, 31, 4, 2, 0, 0][i]!, grade: [4, 5, null, 2, null, null][i]! })),
   duels: [{ a: 'p1', b: 'p2', aWins: 2, bWins: 3, draws: 1 }],
 });
 
@@ -133,6 +135,8 @@ export function install(): void {
     }
     if (path.startsWith('/api/klasik/games?')) return json(shelf());
     if (path === '/api/klasik/table') return json(standings());
+    const daily = answerDaily(path, init?.body as string | undefined, ids.map((id, i) => ({ id, name: names[i]!, ...looks(id) })));
+    if (daily) return json(daily.body, daily.status);
     return json({ error: 'yok' }, state === 'yok' ? 404 : 426);
   };
 

@@ -13,6 +13,7 @@ The site has two doors after login: **Arcade** (docs/DESIGN.md) and **Klasik**, 
 | `/klasik/bot` | game against the bot |
 | `/klasik/analiz/ID` | game review; `#23` opens move 23 (half-move index), so a moment can be shared |
 | `/klasik/tahta` | free analysis board |
+| `/klasik/ders`, `/bulmaca` | the teacher and the daily puzzle, docs/SCHOOL.md |
 
 ```
 shared/classic/          rules wrapper, types, review maths, openings, motifs: pure, no DOM
@@ -29,7 +30,7 @@ client/src/classic/
 - Full rules through `chess.js`: castling, en passant, promotion choice, check, mate, stalemate, threefold repetition, fifty moves, insufficient material (also when the clock runs out against bare material).
 - **Friend games:** the server is the authority for moves and clocks. Time per player: 5, 10, 20, 30 or 60 minutes, or unlimited (the owner's choice; no increments). Colour: white, black, random. Resign, draw offer, takeback by consent, rematch with colours swapped, premove, reconnect with the right clock, spectators. Leaving a timed game does not stop the clock.
 - **Bot games:** Stockfish in the browser, so the server does no work. Six opponents from the coffeehouse with honest approximate strength (about 400, 800, 1200, 1600, 2000, full strength), playing human-like mistakes at the low end rather than random moves. Time per player: 5 or 10 minutes, or unlimited. With a clock the bot lives under the same rules: it spends its time like a person, speeds up when it runs low, and can lose on time. Takeback only in unlimited games. Finished games are saved like the others.
-- **Archive:** every finished game keeps PGN, players, result and reason, time per move, date and, once made, its review. Visible to the group. Head-to-head table and a simple Elo among friends from timed friend games.
+- **Archive:** every finished game keeps PGN, players, result and reason, time per move, date and, once made, its review. Visible to the group. Head-to-head table from timed friend games. One Elo per player, moved by timed games against friends and bots and by the teacher's exams: docs/SCHOOL.md section 1.
 - **Fine print of live games:** message types and endpoints are in `shared/classic/net.ts`. The second player joins with an explicit `join`, which starts the game; everyone else watches. A game made for one friend (`createClassic` with `friend`) keeps the seat for them: nobody else can join, the lobby shows it only to the two, and the host can let everyone in with `open`. In timed games each side has 60 s for its first move, otherwise the game is called off and not saved; so is one resigned before both have moved. Clocks start after both first moves. A flag against a lone king, king and one minor piece, or two knights alone against a bare king is a draw. Threefold and fifty moves end the game at once. A draw offer stands until the other side moves; a takeback request ends with any move, goes back to the asker's last move and restores both clocks. An unlimited game nobody opens for 30 days ends as `*` / `abandoned`.
 - **Cost:** the live room keeps no timers. Every deadline is an alarm, pings are answered without waking it, and an unlimited game nobody has open has only its 30-day alarm.
 - **PGN import:** paste a PGN, for example exported from chess.com, and get the same review, as often as you like.

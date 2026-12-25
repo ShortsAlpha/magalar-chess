@@ -1,0 +1,62 @@
+/* The daily puzzle on a page torn from a notebook: ruled lines, a red margin, the torn edge on top. */
+.gunluk {
+  --satir-boyu: 21px;
+  position: relative; width: 100%; min-height: 96px; padding: 14px 14px 10px 12px;
+  display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center; text-align: left;
+  color: var(--murekkep); transform: rotate(-0.8deg); transition: transform 0.16s var(--tak);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35)) drop-shadow(0 7px 9px rgb(0 0 0 / 0.35));
+}
+.gunluk::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 0 0 3px 3px;
+  background:
+    linear-gradient(90deg, transparent 93px, rgb(190 60 45 / 0.5) 93px 94.5px, transparent 94.5px),
+    repeating-linear-gradient(transparent 0 calc(var(--satir-boyu) - 1px), rgb(70 110 150 / 0.24) calc(var(--satir-boyu) - 1px) var(--satir-boyu)) 0 11px,
+    linear-gradient(#fbf6e8, #f3ead3);
+  clip-path: polygon(0 5px, 3% 2px, 7% 6px, 11% 3px, 16% 5px, 20% 1px, 26% 5px, 31% 3px, 37% 6px, 42% 2px, 48% 5px, 53% 3px, 59% 6px, 64% 1px, 70% 5px, 75% 3px, 81% 6px, 86% 2px, 91% 5px, 96% 2px, 100% 5px, 100% 100%, 0 100%);
+}
+.gunluk { isolation: isolate; }
+@media (hover: hover) { button.gunluk:hover { transform: rotate(0) translateY(-3px); } }
+button.gunluk:active { transform: rotate(0) translateY(1px); }
+.gunluk:focus-visible { outline-offset: 4px; box-shadow: none; }
+.gunluk.bekler { filter: none; opacity: 0.12; }
+.gunluk-tahta { width: 72px; height: 72px; border-radius: 1px; box-shadow: 0 0 0 1px #6f4a2c; }
+.gunluk-yazi { min-width: 0; display: grid; gap: 4px; padding-left: 6px; line-height: 1.25; }
+.gunluk-yazi b { font: 400 1.02rem/1.2 var(--tabela); text-wrap: balance; }
+.gunluk-yazi small { font-size: 0.88rem; font-weight: 600; color: #5b4329; }
+.gunluk-kim { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.gunluk-kim > span { display: flex; flex: none; padding-left: 2px; }
+.gunluk-kim .portre + .portre { margin-left: -7px; }
+
+/* Done: only a strip is left of it. */
+.gunluk.bitti { min-height: 48px; padding: 9px 14px 6px 12px; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; }
+.gunluk.bitti::before { background: linear-gradient(#fbf6e8, #f3ead3); }
+.gunluk-tik { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; color: #fffaf0; background: #2f7d3b; }
+.gunluk-tik:has([d^='M2.5']) { background: #7f705a; }
+.gunluk-tik .ikon { width: 17px; height: 17px; }
+.bitti .gunluk-yazi { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; padding: 0; }
+.bitti .gunluk-yazi b { font: 700 0.98rem/1.3 var(--metin); }
+
+/* ---- where it lies ---- */
+@media (min-width: 1000px) {
+  .lobi-izgara:has(> .gunluk) { grid-template-rows: auto auto 1fr; row-gap: 24px; }
+  .lobi-izgara > .gunluk { grid-column: 2; grid-row: 2; }
+  .lobi-izgara:has(> .gunluk) > .lobi-sol { grid-column: 1; grid-row: 2 / 4; }
+  .lobi-izgara:has(> .gunluk) > .defter { grid-column: 2; grid-row: 3; }
+}
+.kahve-ust { display: flex; align-items: center; justify-content: center; gap: 30px; width: min(1240px, 100% - 2 * var(--kenar)); margin: 0 auto 20px; }
+.kahve-ust > .kahve-ahali { flex: 0 1 860px; width: auto; margin: 0; }
+.kahve-ust > .gunluk { flex: 0 0 292px; }
+@media (max-width: 1099px) {
+  .kahve-ust { flex-direction: column; gap: 14px; margin-bottom: 14px; }
+  .kahve-ust > .kahve-ahali { flex: none; width: min(860px, 100%); }
+  .kahve-ust > .gunluk { flex: none; max-width: 420px; }
+}
+@media (max-width: 760px) {
+  .gunluk:not(.bitti) { min-height: 78px; grid-template-columns: 56px minmax(0, 1fr); padding-block: 12px 8px; }
+  .gunluk:not(.bitti)::before { background:
+    linear-gradient(90deg, transparent 77px, rgb(190 60 45 / 0.5) 77px 78.5px, transparent 78.5px),
+    repeating-linear-gradient(transparent 0 calc(var(--satir-boyu) - 1px), rgb(70 110 150 / 0.24) calc(var(--satir-boyu) - 1px) var(--satir-boyu)) 0 11px,
+    linear-gradient(#fbf6e8, #f3ead3); }
+  .gunluk-tahta { width: 56px; height: 56px; }
+  .gunluk-yazi b { font-size: 0.96rem; }
+}

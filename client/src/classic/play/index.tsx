@@ -1,4 +1,6 @@
 import type { ClassicSummary } from '@shared/classic/net';
+import { DailyScreen } from '../puzzle/DailyScreen';
+import { SchoolScreen } from '../school/SchoolScreen';
 import { AnalysisScreen, BoardScreen, ReportScreen } from './Analysis';
 import { BotScreen } from './BotScreen';
 import { LiveScreen } from './LiveScreen';
@@ -14,5 +16,7 @@ export function Klasik({ place, games }: { place: Place; games: ClassicSummary[]
     case 'review': return <AnalysisScreen id={place.id} />;
     case 'board': return <BoardScreen />;
     case 'report': return <ReportScreen />;
+    case 'school': return <SchoolScreen what={place.what} />;
+    case 'daily': return <DailyScreen day={place.day} />;
   }
 }

@@ -7,6 +7,7 @@ import { createRoom, leaveSession, lobby, lobbyLink, me } from '../net/store';
 import { ModeArt, Tally } from './art';
 import { andList, genitive } from './ek';
 import { Button, cx, fit, MuteButton, RoundButton } from './bits';
+import { DailySlip } from './DailySlip';
 import { canChoose, choosing } from './faces';
 import { InviteButton } from './Invite';
 import { Portrait } from './Portrait';
@@ -37,6 +38,7 @@ export function Lobby() {
       {data && (
         <div class="lobi-izgara">
           <Friends />
+          <DailySlip />
           <div class="lobi-sol">
             <Tables rooms={data.rooms} />
             {/* Older servers know nothing of nights, and say so by leaving the field out. */}

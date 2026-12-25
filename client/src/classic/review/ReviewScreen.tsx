@@ -36,11 +36,13 @@ export interface ReviewScreenProps {
   /** A review was finished here; store it. */
   onReviewed?(review: Review, stored: boolean): void;
   onBack?(): void;
+  /** Where that leads; "Geri dön" when absent. */
+  backLabel?: string;
   /** More buttons for the header, e.g. sharing. */
   tools?: ComponentChildren;
 }
 
-export function ReviewScreen({ game, review: stored, me = null, at: wanted = null, onAt, onReviewed, onBack, tools }: ReviewScreenProps) {
+export function ReviewScreen({ game, review: stored, me = null, at: wanted = null, onAt, onReviewed, onBack, backLabel, tools }: ReviewScreenProps) {
   const state = useReview(game, stored, onReviewed);
   const { parsed, review } = state;
   const total = parsed?.moves.length ?? 0;
@@ -74,7 +76,7 @@ export function ReviewScreen({ game, review: stored, me = null, at: wanted = nul
 
   if (!parsed) {
     return (
-      <Page title="Analiz" onBack={onBack}>
+      <Page title="Analiz" onBack={onBack} backLabel={backLabel}>
         <section class="kagit k-uyari"><h2>Bu oyun okunamadı</h2><p>Kaydındaki hamleler bozuk görünüyor. PGN’i yeniden yapıştırıp dene.</p></section>
       </Page>
     );
@@ -82,7 +84,7 @@ export function ReviewScreen({ game, review: stored, me = null, at: wanted = nul
   const names = { white: game.white, black: game.black };
   return (
     <Page
-      title={`${game.white.name} – ${game.black.name}`} onBack={onBack} tools={tools}
+      title={`${game.white.name} – ${game.black.name}`} onBack={onBack} backLabel={backLabel} tools={tools}
       nav={(
         <nav class="k-sekmeler" aria-label="Analiz bölümleri">
           {TABS.map((t) => (
@@ -142,11 +144,11 @@ export function FreeScreen({ fen, onBack }: { fen?: string; onBack?(): void }) {
   );
 }
 
-export function Page({ title, onBack, nav, tools, children }: { title: string; onBack?: (() => void) | undefined; nav?: ComponentChildren; tools?: ComponentChildren; children: ComponentChildren }) {
+export function Page({ title, onBack, backLabel = 'Geri dön', nav, tools, children }: { title: string; onBack?: (() => void) | undefined; backLabel?: string | undefined; nav?: ComponentChildren; tools?: ComponentChildren; children: ComponentChildren }) {
   return (
     <main class="k-sayfa">
       <header class="k-ust">
-        {onBack && <button type="button" class="yuvarlak k-geri" aria-label="Geri dön" title="Geri dön" onClick={onBack}><Icon name="geri" /></button>}
+        {onBack && <button type="button" class="yuvarlak k-geri" aria-label={backLabel} title={backLabel} onClick={onBack}><Icon name="geri" /></button>}
         <h1 title={title}>{title}</h1>
         {nav}
         <div class="k-ust-son">

@@ -79,6 +79,12 @@ Timed games against a friend or one of twelve coffeehouse regulars, a ladder fro
 
 The review runs Stockfish in the browser, but its point is the explanation: what you missed, what it costs, what was better, and what to look for next time. Each sentence is built from facts proven on the board, never guessed, and a separate checker replays games and compares every claim with the position. When nothing can be proven, the coach says so little that it cannot be wrong.
 
+**The Elo** is one number per player, starting at 1200. Timed games move it, against friends and against the regulars alike, and so do the exams of the teacher. Before a game you see what a win, a draw or a loss would bring. Getting up from a running timed game is a loss like any other, and the button says so first.
+
+**Perihan's class.** Perihan, the teacher among the regulars, gives you a level test of twelve positions and then teaches from there, through eight classes from how the rook moves to rook endings. One thing per lesson, more doing than reading, and in between she sends you to play a full game against somebody at the next table. An exam opens the next class. A test plays through every step with the engine, so that no lesson says anything untrue.
+
+**The daily puzzle** is the same one for everybody. It begins at midnight in Istanbul and gets harder from Monday to Sunday, and a slip of paper in the lobbies asks whether you have solved it. Who has solved it is shown, how is not.
+
 ## How it works
 
 ```mermaid
@@ -113,7 +119,7 @@ flowchart LR
 - **Two tables, one interface.** Many people browse with hardware acceleration switched off. They get a flat table drawn without WebGL that shows the same game at a twentieth of the cost.
 - **The table is made in code.** Pieces, wood grain, tea, steam and the sounds of the game are generated at runtime, without model or texture files. Only the portraits and the voices of the regulars are files.
 
-The full rules and contracts are in [docs/DESIGN.md](docs/DESIGN.md) for the arcade and [docs/CLASSIC.md](docs/CLASSIC.md) for the classic side.
+The full rules and contracts are in [docs/DESIGN.md](docs/DESIGN.md) for the arcade and [docs/CLASSIC.md](docs/CLASSIC.md) for the classic side, with the teacher, the Elo and the daily puzzle in [docs/SCHOOL.md](docs/SCHOOL.md).
 
 ## Run it
 
@@ -161,6 +167,7 @@ docs/     design documents
 
 - **Stockfish** analyses the classic games and plays the coffeehouse regulars. It is a program of its own under the [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html), used here unmodified: the "lite" build of version 19 from the npm package [`stockfish`](https://github.com/nmrugg/stockfish.js), where its source is. It runs in the browser's Web Workers and is only spoken to in UCI text; its licence is shipped with the site.
 - **Opening names** come from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). `shared/classic/openings/build.mjs` turns them into the compact table.
+- **Puzzles** come from the [Lichess puzzle database](https://database.lichess.org/#puzzles) (CC0). `scripts/puzzles.mjs` chooses them once from a local copy.
 - **chess.js** (BSD-2-Clause) knows the rules of the classic side.
 - **Portraits** were drawn with OpenAI's image model, **voices** recorded with ElevenLabs from the lines in `shared/cast.ts`. The characters are invented.
 

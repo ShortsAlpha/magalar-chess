@@ -4,6 +4,7 @@ import { go } from '../../net/route';
 import { leaveSession, lobby, lobbyLink } from '../../net/store';
 import { andList } from '../../ui/ek';
 import { MuteButton, RoundButton } from '../../ui/bits';
+import { DailySlip } from '../../ui/DailySlip';
 import { HOW_MANY } from '../../ui/modes';
 import { SHAPES } from '../board/pieces';
 import { Friends, InviteButton } from './borrowed';
@@ -30,7 +31,10 @@ export function Doors({ classic }: { classic: ClassicSummary[] }) {
         <RoundButton icon="cik" label="Çıkış yap" onClick={() => void leaveSession()} />
       </header>
       {link !== 'open' && link !== 'idle' && <p class="kagit serit-not" role="status">{link === 'connecting' ? 'Kahveye giriliyor…' : 'Bağlantı koptu, yeniden bağlanıyor…'}</p>}
-      <div class="kahve-ahali">{data && <Friends />}</div>
+      <div class="kahve-ust">
+        <div class="kahve-ahali">{data && <Friends />}</div>
+        <DailySlip />
+      </div>
       <div class="kahve-oda">
         <Place
           to="/arcade" cls="orta" name="Arcade" text={`${HOW_MANY[0]!.toLocaleUpperCase('tr')}${HOW_MANY.slice(1)}, iki ila altı kişi. Tahta her elde başka.`}

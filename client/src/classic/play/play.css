@@ -9,6 +9,12 @@
 .k-lobi-sol, .k-lobi-sag { display: grid; gap: 28px; min-width: 0; }
 .k-yarim { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
 .k-yarim p { flex: 1; }
+/* Perihan's blackboard: green slate in walnut, written on with chalk. */
+.k-ders-kapisi { display: flex; align-items: center; gap: 15px; width: 100%; padding: 11px 18px 12px 13px; text-align: left; color: #f1eee0; border: 7px solid #6a3f26; border-radius: 6px; background: radial-gradient(90% 160% at 30% 0, #2c5344, #1b3b2f 75%); box-shadow: inset 0 2px 7px rgb(0 0 0 / 0.55), 0 1px 0 #8a5a38, 0 4px 0 #2d180c, 0 10px 18px rgb(0 0 0 / 0.4); transition: transform 0.14s; }
+@media (hover: hover) { .k-ders-kapisi:hover { transform: translateY(-2px); } }
+.k-ders-kapisi:active { transform: translateY(2px); }
+.k-ders-yazi { flex: 1; min-width: 0; display: grid; gap: 1px; line-height: 1.35; }
+.k-ders-yazi b { font: 400 1.18rem/1.25 var(--tabela); }
 .k-acik ul { display: grid; gap: 12px; margin-top: 12px; }
 .k-sure-tasi { --kalin: 3px; min-width: 66px; min-height: 50px; padding: 4px 9px 7px; flex-direction: column; line-height: 1.15; }
 .k-sure-tasi b { font: 400 1.1rem/1.1 var(--tabela); }
@@ -45,6 +51,9 @@
 .k-top { display: inline-block; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid #6d5436; background: var(--k-beyaz); }
 .k-top.b { background: var(--k-siyah); }
 .k-top.random { background: linear-gradient(90deg, var(--k-beyaz) 50%, var(--k-siyah) 50%); }
+.k-ne-olur { flex: 1 1 100%; display: grid; gap: 5px; }
+.k-ne-getirir { min-height: 1.45em; }
+.k-ne-olur .k-hata { max-width: 62ch; color: #ffc9a8; }
 .k-basla { min-height: 56px; font-size: 1.08rem; flex: 1 1 260px; align-self: flex-end; }
 
 .k-maclar { padding: 18px 20px 16px; min-height: 180px; }
@@ -58,6 +67,8 @@
 .k-not.iyi { background: #2f7d3b; }
 .k-not.kotu { background: #a8321a; }
 .k-mac-ad { display: grid; line-height: 1.3; }
+.k-mac-kim { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.k-mac-kim .k-fark { font-size: 0.93rem; }
 .k-mac-ad b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-maclar small { color: #6d5436; font-size: 0.86rem; }
 .k-mac-isabet { display: grid; justify-items: end; line-height: 1.15; font-variant-numeric: tabular-nums; }
@@ -66,16 +77,48 @@
 .k-bos-defter { padding: 10px 0; max-width: 46ch; }
 
 .k-siralama { padding: 18px 20px 16px; }
-.k-siralama table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
-.k-siralama :is(td, th) { padding: 6px 4px; text-align: right; font-weight: 600; }
+.k-siralama table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.k-siralama :is(td, th) { padding: 6px 2px; text-align: right; font-weight: 600; }
+.k-siralama thead th:nth-child(2) { width: 56px; }
+.k-siralama thead th:nth-child(3) { width: 42px; }
+.k-siralama thead th:nth-child(4) { width: 58px; }
 .k-siralama thead th { font-size: 0.84rem; color: #6d5436; }
 .k-siralama tbody tr { border-top: 1px solid rgb(120 84 40 / 0.2); }
 .k-siralama tbody th { text-align: left; }
-.k-siralama th > div { display: flex; align-items: center; gap: 8px; }
-.k-siralama tbody th span { display: inline-block; width: 1.5em; color: #6d5436; }
+.k-siralama th > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.k-siralama th b { font-weight: 600; min-width: 0; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; }
+.k-siralama th b:is(.orta, .uzun, .cok-uzun) { font-size: 0.88em; }
+.k-siralama th > div > span:first-child { flex: none; width: 1em; color: #6d5436; }
 .k-siralama .ben-satir { background: rgb(217 164 65 / 0.22); }
 .k-siralama td b { font-family: var(--tabela); font-weight: 400; }
 .k-siralama .k-hic { color: #7d6748; }
+/* The number first, then how it got there. */
+.k-puanim { padding: 18px 20px 16px; container-type: inline-size; }
+.k-puan-ust { display: flex; align-items: flex-end; gap: 14px; margin-top: 6px; }
+.k-puan-sayi { font: 400 2.6rem/1 var(--tabela); font-variant-numeric: tabular-nums; }
+.k-puan-ust p { font-size: 0.93rem; line-height: 1.35; color: #5b4329; }
+.k-puan-egri { width: 100%; height: auto; margin-top: 10px; }
+.k-puan-egri .cizgi { stroke: rgb(120 84 40 / 0.28); }
+.k-puan-egri text { font: 600 11px var(--metin); fill: #6d5436; font-variant-numeric: tabular-nums; }
+.k-puan-egri polyline { fill: none; stroke: #7a3a1c; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.k-puan-egri rect { fill: #f6edd8; stroke: #7a3a1c; stroke-width: 2; }
+.k-puan-egri circle { fill: var(--pirinc); stroke: #3a2406; stroke-width: 2; }
+.k-puan-son { margin-top: 6px; }
+.k-puan-son :is(button, div) { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 4px 2px; border-top: 1px solid rgb(120 84 40 / 0.2); text-align: left; }
+@media (hover: hover) { .k-puan-son button:hover { background: rgb(217 164 65 / 0.16); } }
+.k-puan-neden { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-puan-neden small { margin-left: 8px; font-size: 0.84rem; font-weight: 500; color: #6d5436; }
+@container (min-width: 560px) {
+  .k-puan-egri { float: left; width: 55%; margin-right: 24px; }
+  .k-puan-son { display: flow-root; }
+  .k-puanim > .k-dipnot { clear: both; padding-top: 8px; margin: 0; }
+}
+/* What a result brought or would bring; readable by its sign alone. */
+.k-fark { font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kagit .k-fark.arti { color: #2a6d2c; }
+.kagit .k-fark.eksi { color: #a8321a; }
+.k-ne-getirir .arti { color: #a9e2a0; }
+.k-ne-getirir .eksi { color: #ffc0a8; }
 .k-dipnot { margin-top: 8px; font-size: 0.87rem; line-height: 1.35; color: #6d5436; }
 .k-rapor-kapisi { display: grid; gap: 12px; }
 .k-pgn { padding: 18px 20px 20px; display: grid; gap: 9px; }
@@ -108,6 +151,7 @@
 .k-yer-ad { display: flex; align-items: baseline; gap: 9px; min-width: 0; line-height: 1.2; white-space: nowrap; }
 .k-yer-ad .isim { font-weight: 400; font-size: 1.12rem; }
 .k-yer-ad small { font-size: 0.88rem; color: #d9cba9; font-variant-numeric: tabular-nums; }
+.k-sen::after { content: ' · '; white-space: pre; }
 .uzakta small { color: #ffc9a8; font-weight: 700; }
 .k-alinan { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; margin-left: 4px; font-size: 1.12rem; }
 .k-alinan i { margin-right: -0.4em; }
@@ -153,12 +197,11 @@
 .k-istek { flex-basis: 100%; }
 .k-elo { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .k-elo b { font-family: var(--tabela); font-weight: 400; }
-.k-elo .arti { color: #2a6d2c; font-weight: 750; }
-.k-elo .eksi { color: #a8321a; font-weight: 750; }
 .k-ilk { padding: 6px 4px; color: #d9cba9; }
 .k-oyun .k-liste { font-size: 1.03rem; }
 .k-eylem { flex: 1; display: flex; gap: 8px; min-width: 0; }
 .k-eylem .dugme { flex: 1 1 0; min-width: 0; padding-inline: 0.4em; white-space: nowrap; }
+.k-eylem .k-emin { white-space: normal; line-height: 1.15; }
 .k-emin { --alt: #5e130a; background: linear-gradient(#cf3a20, #9e2612); }
 .k-geride { color: #3a2406; background: linear-gradient(#ffe7ad, #cf9a3c); }
 
@@ -224,8 +267,12 @@
   .k-ayarlar .secenekler { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .k-ayarlar .ayar { flex: 1 1 100%; }
   .k-basla { flex-basis: 100%; }
-  .k-lakap { display: none; }
-  .k-maclar { padding: 15px 14px; }
+  /* The number needs the room, and my side is always the lower one. */
+  .k-lakap, .k-sen { display: none; }
+  :is(.k-maclar, .k-puanim, .k-siralama) { padding: 15px 14px; }
+  .k-siralama th > div { gap: 6px; }
+  .k-ders-kapisi { gap: 11px; padding: 9px 11px 10px 9px; border-width: 6px; }
+  .k-ders-kapisi .portre { --boy: 52px; }
   .k-maclar li button { grid-template-columns: 34px auto minmax(0, 1fr) auto; gap: 9px; }
   .k-maclar .cagri { display: none; }
   .k-bekleyen { margin-top: 14px; padding: 20px 18px 24px; }

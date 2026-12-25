@@ -10,6 +10,7 @@ import { Button, Stop } from '../../ui/bits';
 import { Guard } from '../review/Guard';
 import { PersonalReport } from '../review/Report';
 import { FreeScreen, ReviewScreen } from '../review/ReviewScreen';
+import { isLessonGame, lessonGameSeen } from '../school/game';
 import { archive, whyNot } from './archive';
 import { Frame } from './Frame';
 import { paths } from './paths';
@@ -42,13 +43,16 @@ export function AnalysisScreen({ id }: { id: string }) {
     addEventListener('hashchange', moved);
     return () => removeEventListener('hashchange', moved);
   }, []);
-  const out = () => go(paths.lobby);
+  // Perihan sent me here from her path, so that is where I go back to.
+  const lesson = isLessonGame(id);
+  useEffect(() => { if (lesson) lessonGameSeen(); }, [lesson]);
+  const out = () => go(lesson ? paths.school : paths.lobby);
 
   if (error) {
     return (
       <Stop icon={error.gone ? 'ev' : 'kopuk'} title={error.gone ? 'Bu maç arşivde yok' : 'Maça ulaşamadık'} text={error.text}>
         {!error.gone && <Button onClick={() => setRound(round + 1)}>Yeniden dene</Button>}
-        <Button kind={error.gone ? 'ana' : 'ikincil'} onClick={out}>Klasik’e dön</Button>
+        <Button kind={error.gone ? 'ana' : 'ikincil'} onClick={out}>{lesson ? 'Perihan’a dön' : 'Klasik’e dön'}</Button>
       </Stop>
     );
   }
@@ -58,7 +62,7 @@ export function AnalysisScreen({ id }: { id: string }) {
       title="Bu inceleme açılamadı" text="Saklanan inceleme bozuk görünüyor. Maç duruyor; motor ona yeniden bakabilir."
       again="Yeniden incele" onAgain={() => { setAt(null); setFound({ ...found, review: null }); }}
     ><ReviewScreen
-      game={found.game} review={found.review} me={sideOf(found, me.value?.id)} at={at} onBack={out}
+      game={found.game} review={found.review} me={sideOf(found, me.value?.id)} at={at} onBack={out} backLabel={lesson ? 'Perihan’a dön' : 'Klasik’e dön'}
       onAt={(n) => { history.replaceState(history.state, '', location.pathname + location.search + (n === null ? '' : `#${n}`)); setAt(n); }}
       onReviewed={(review, stored) => {
         setFound({ ...found, review });

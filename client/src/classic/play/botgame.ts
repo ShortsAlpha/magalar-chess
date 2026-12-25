@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { TIMES, type SaveRequest, type TimeId } from '@shared/classic/net';
+import { TIMES, type SaveRequest, type SaveResponse, type TimeId } from '@shared/classic/net';
 import { chanceFor } from '@shared/classic/maths';
 import { Pos } from '@shared/classic/pos';
 import { gameStatus, legalTargets, tryMove, writePgn, type PlayedMove } from '@shared/classic/rules';
@@ -13,9 +13,13 @@ import { decide, pause, work } from './brain';
 import * as ahead from '../review/ahead';
 import { drink } from './cups';
 import { won } from './ladder';
+import { refresh, signed } from './rating';
 import * as hear from '../sounds';
 
-/** A game against one of the regulars. It lives in this browser, survives a reload and goes to the archive when it ends. */
+/**
+ * A game against one of the regulars. It lives in this browser, survives a reload and goes to the archive when it ends. A browser
+ * can change hands, so everybody has a match of their own in it.
+ */
 
 export interface BotMatch {
   v: 2;
@@ -31,13 +35,26 @@ export interface BotMatch {
   result: { result: GameResult; reason: EndReason } | null;
   /** In the archive under this id. */
   saved: string | null;
+  /** Whose game it is. */
+  by?: string;
+  /** My Elo before and after, told by the archive; null when the game did not count. */
+  rating?: [number, number] | null;
 }
-const KEY = 'klasik-bot', UNSENT = 'klasik-bot-bekleyen';
-const read = <T>(key: string): T | null => { try { return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null; } catch { return null; } };
-const write = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: the game simply does not survive a reload */ } };
+/** `ONCE`: the one match of the whole browser, as it was kept before. Then what waits for the archive, and the keys of what has got there. */
+const ONCE = 'klasik-bot', UNSENT = 'klasik-bot-bekleyen', SENT = 'klasik-bot-giden';
+const slotOf = (player: string): string => `klasik-bot-oyun-${player}`;
+const text = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
+const read = <T>(key: string): T | null => { try { return JSON.parse(text(key) ?? 'null') as T | null; } catch { return null; } };
+/** False when the storage is full or closed. */
+const write = (key: string, value: unknown): boolean => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };
 
-const old = read<BotMatch>(KEY);
-export const match = signal<BotMatch | null>(old?.v === 2 && botOf(old.bot) && old.time in TIMES ? old : null);
+const matchIn = (key: string): BotMatch | null => {
+  const m = read<BotMatch>(key);
+  return m?.v === 2 && botOf(m.bot) && m.time in TIMES ? m : null;
+};
+/** Whose match this is: whoever is logged in here, or was until just now. */
+let owner = '';
+export const match = signal<BotMatch | null>(null);
 /** thinking: the bot is at it. broken: the engine does not start here. */
 export const mind = signal<'idle' | 'thinking' | 'broken'>('idle');
 /**
@@ -49,7 +66,8 @@ export const opinion = signal<{ ply: number; lost: number; used: boolean } | nul
 let expected: { key: string; ply: number; mine: number } | null = null;
 /** My answer, chosen while the bot still thinks. */
 export const premove = signal<BoardMove | null>(null);
-export const saving = signal<'idle' | 'busy' | 'failed'>('idle');
+/** shut: the server knows somebody else here now, or nobody. The game waits for its player. */
+export const saving = signal<'idle' | 'busy' | 'failed' | 'shut'>('idle');
 
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
 export const turnOfMatch = (m: BotMatch): Color => (m.moves.length % 2 ? 'b' : 'w');
@@ -58,9 +76,29 @@ let engine: Promise<Engine> | null = null;
 let thinking: AbortController | null = null;
 let present = false;
 
+/** What stands in the storage although the match has gone on, because it takes no more. Then the match lives in this tab only. */
+let stale: string | null = null;
 function put(m: BotMatch | null): void {
   match.value = m;
-  write(KEY, m);
+  stale = write(slotOf(owner), m) ? null : text(slotOf(owner));
+}
+// Always, not only at the board: the lobby must not end a game that has gone on in another tab.
+addEventListener('storage', (e: StorageEvent) => { if (e.key === slotOf(owner)) follow(latest()); });
+function follow(m: BotMatch | null): void {
+  stopThinking();
+  match.value = m;
+}
+/** The game as all tabs of this player know it. */
+function latest(): BotMatch | null {
+  const there = text(slotOf(owner));
+  return there === null || there === stale ? match.value : matchIn(slotOf(owner));
+}
+/** Another tab may have gone on without this one having heard of it. Then this one follows, and does nothing of its own. */
+function behind(m: BotMatch): boolean {
+  const now = latest();
+  if (now && now.key === m.key && now.moves.join() === m.moves.join() && !now.result === !m.result) return false;
+  follow(now);
+  return true;
 }
 /** What this side has left now. The clock runs on while the page is closed, as in every other game. */
 export function leftOf(m: BotMatch, side: Color): number | null {
@@ -78,23 +116,25 @@ function awake(): void {
   const now = Date.now(), gap = now - alive;
   alive = now;
   const m = match.value;
-  if (gap > GAP && m?.left && !m.result && turnOfMatch(m) !== m.side) put({ ...m, at: Math.min(now, m.at + gap - GAP) });
+  if (gap > GAP && m?.left && !m.result && turnOfMatch(m) !== m.side && !behind(m)) put({ ...m, at: Math.min(now, m.at + gap - GAP) });
 }
 
+/** Whoever is still in a game walks away from it, see `forget`. */
 export function begin(bot: BotId, side: Color, time: TimeId): void {
-  stopThinking();
-  premove.value = null;
+  walkAway();
   ahead.halt();
   ahead.forgetAll();
   const base = TIMES[time] ? TIMES[time].base * 1000 : null;
   put({
     v: 2, key: crypto.randomUUID(), bot, side, time, startedAt: Date.now(), moves: [], lefts: [],
     left: base === null ? null : { w: base, b: base }, at: Date.now(), result: null, saved: null,
+    by: owner,
   });
   hear.start();
 }
 
 function advance(m: BotMatch, move: PlayedMove): void {
+  if (behind(m)) return;
   const side = turnOfMatch(m);
   const spent = leftOf(m, side);
   const left = m.left && { ...m.left, [side]: spent! + TIMES[m.time]!.increment * 1000 };
@@ -104,6 +144,8 @@ function advance(m: BotMatch, move: PlayedMove): void {
   finish({ ...m, moves, lefts: [...m.lefts, left && left[side]], left, at: Date.now(), result: reason ? { result, reason } : null });
 }
 function finish(m: BotMatch): void {
+  // First of all, so that nothing that goes wrong on the way can lose it.
+  if (m.result) enqueue(m);
   put(m);
   ahead.pause();
   if (!m.result) {
@@ -115,11 +157,11 @@ function finish(m: BotMatch): void {
   }
   premove.value = null;
   stopThinking();
-  if (me.peek() && m.result.result === (m.side === 'w' ? '1-0' : '0-1')) won(me.peek()!.id, m.bot);
+  if (m.result.result === (m.side === 'w' ? '1-0' : '0-1')) won(owner, m.bot);
   // The review begins behind the result slip.
   if (m.moves.length > 1) ahead.review(START_FEN, m.moves, { quiet: true });
   hear.over(m.result.result, m.side);
-  keep(m);
+  void deliver();
 }
 
 /** The bot's move is seen for a moment before mine follows. */
@@ -150,7 +192,7 @@ export function fenOf(m: BotMatch): string {
 /** Back to my last decision. Only without a clock. */
 export function takeBack(): void {
   const m = match.value;
-  if (!m || !canTakeBack(m)) return;
+  if (!m || !canTakeBack(m) || behind(m)) return;
   const to = m.moves.length - (turnOfMatch(m) === m.side ? 2 : 1);
   stopThinking();
   premove.value = null;
@@ -159,14 +201,29 @@ export function takeBack(): void {
 export function canTakeBack(m: BotMatch): boolean {
   return !m.result && !m.left && m.moves.length - (turnOfMatch(m) === m.side ? 2 : 1) >= (m.side === 'w' ? 0 : 1);
 }
+/** It runs against the clock and both have moved: whoever gets up now has lost, and it counts. */
+export const atStake = (m: BotMatch | null): m is BotMatch => !!m?.left && !m.result && m.moves.length >= 2;
+const resigned = (m: BotMatch): BotMatch => ({
+  ...m, left: m.left && { ...m.left, [turnOfMatch(m)]: leftOf(m, turnOfMatch(m))! }, result: { result: m.side === 'w' ? '0-1' : '1-0', reason: 'resign' },
+});
 export function giveUp(): void {
   const m = match.value;
-  if (!m || m.result) return;
+  if (!m || m.result || behind(m)) return;
   // Nothing to remember before both have moved.
   if (m.moves.length < 2) { stopThinking(); put(null); return; }
-  finish({ ...m, left: m.left && { ...m.left, [turnOfMatch(m)]: leftOf(m, turnOfMatch(m))! }, result: { result: m.side === 'w' ? '0-1' : '1-0', reason: 'resign' } });
+  finish(resigned(m));
 }
-export function forget(): void { stopThinking(); premove.value = null; put(null); }
+/** An unlimited game is simply dropped; with the clock running it is resigned, or already lost on time, and goes to the archive. */
+function walkAway(): void {
+  const m = latest();
+  stopThinking();
+  premove.value = null;
+  if (!atStake(m)) return;
+  enqueue(fallen(m) ?? resigned(m));
+  void deliver();
+}
+/** Clears the board. */
+export function forget(): void { walkAway(); put(null); }
 
 /** The same rule as in friend games: a lone king, king and one light piece, or two knights against a bare king cannot win on time. */
 function canMate(fen: string, side: Color): boolean {
@@ -174,19 +231,23 @@ function canMate(fen: string, side: Color): boolean {
   const own = men(side);
   return !(own === '' || own === 'b' || own === 'n' || (own === 'nn' && men(other(side)) === ''));
 }
+/** The game as it ends when the side to move has no time left; null while it has some. */
+function fallen(m: BotMatch): BotMatch | null {
+  const side = turnOfMatch(m), winner = other(side);
+  if (!m.left || leftOf(m, side)! > 0) return null;
+  return {
+    ...m, left: { ...m.left, [side]: 0 },
+    result: canMate(fenOf(m), winner) ? { result: winner === 'w' ? '1-0' : '0-1', reason: 'time' } : { result: '1/2-1/2', reason: 'timeMaterial' },
+  };
+}
 /** Looks at the flags; called by the screen as the clocks tick. */
 export function watchClocks(): void {
   if (!present) return;
   awake();
   const m = match.value;
   if (!m?.left || m.result) return;
-  const side = turnOfMatch(m);
-  if (leftOf(m, side)! > 0) return;
-  const winner = other(side);
-  finish({
-    ...m, left: { ...m.left, [side]: 0 },
-    result: canMate(fenOf(m), winner) ? { result: winner === 'w' ? '1-0' : '0-1', reason: 'time' } : { result: '1/2-1/2', reason: 'timeMaterial' },
-  });
+  const over = fallen(m);
+  if (over && !behind(m)) finish(over);
 }
 
 // ---- the bot's move ----
@@ -242,19 +303,13 @@ export function think(): void {
 
 /** The screen is open: only then the bot thinks. */
 export function arrive(): () => void {
+  if (match.value) behind(match.value);
   const m = match.value;
   // Nobody wins by closing the page on the bot.
   if (m?.left && !m.result && turnOfMatch(m) !== m.side) put({ ...m, at: Math.max(m.at, Date.now() - AT_MOST) });
   alive = Date.now();
   present = true;
   watchClocks();
-  const elsewhere = (e: StorageEvent) => {
-    if (e.key !== KEY) return;
-    // The game went on in another tab.
-    stopThinking();
-    match.value = read<BotMatch>(KEY);
-  };
-  addEventListener('storage', elsewhere);
   think();
   if (m && !m.result && turnOfMatch(m) === m.side) ahead.ponder(m.moves);
   void deliver();
@@ -264,7 +319,6 @@ export function arrive(): () => void {
     stopThinking();
     ahead.rest();
     mind.value = 'idle';
-    removeEventListener('storage', elsewhere);
     const running = engine;
     engine = null;
     void running?.then((e) => e.close(), () => undefined);
@@ -273,8 +327,19 @@ export function arrive(): () => void {
 
 // ---- to the archive ----
 
-type Unsent = { key: string; game: SaveRequest };
-function keep(m: BotMatch): void {
+type Unsent = { key: string; /** Whose; missing in old ones. */ by?: string | undefined; game: SaveRequest };
+/** What the storage did not take, and what has arrived: remembered here as well, so that a full storage neither loses nor repeats a game. */
+let unkept: Unsent[] = [];
+const arrived = new Set<string>();
+function queue(): Unsent[] {
+  const kept = read<Unsent[]>(UNSENT) ?? [], sent = read<string[]>(SENT) ?? [];
+  return [...kept, ...unkept.filter((x) => !kept.some((k) => k.key === x.key) && !sent.includes(x.key))].filter((x) => !arrived.has(x.key));
+}
+const keepQueue = (all: Unsent[]): void => { unkept = write(UNSENT, all) ? [] : all; };
+/** A match ends once: whatever a second tab still makes of it, the first ending stands. */
+function enqueue(m: BotMatch): void {
+  const waiting = queue();
+  if (waiting.some((x) => x.key === m.key) || arrived.has(m.key) || read<string[]>(SENT)?.includes(m.key)) return;
   const bot = botOf(m.bot)!;
   let fen = START_FEN;
   const sans = m.moves.map((u) => { const p = tryMove(fen, u)!; fen = p.after; return p.san; });
@@ -286,32 +351,79 @@ function keep(m: BotMatch): void {
     ...(m.left ? { clocks: m.lefts.map((x) => (x === null ? null : Math.round(x))) } : {}),
     pgn: writePgn({ headers: { Date: date }, sans, result }),
   };
-  write(UNSENT, [...(read<Unsent[]>(UNSENT) ?? []).filter((x) => x.key !== m.key), { key: m.key, game }]);
-  void deliver();
+  keepQueue([...waiting, { key: m.key, by: m.by ?? owner, game }]);
 }
-let delivering = false;
+/** One tab at a time where the browser can arrange that. Otherwise the archive still stores and counts the same game only once. */
+const alone = async (work: () => Promise<void>): Promise<void> => {
+  if (typeof navigator !== 'undefined' && navigator.locks) await navigator.locks.request(UNSENT, work); else await work();
+};
+let delivering: Promise<void> | null = null;
 /** Sends what is waiting. The archive stores the same game only once, so trying again is safe. */
-export async function deliver(): Promise<void> {
-  if (delivering) return;
-  delivering = true;
+export function deliver(): Promise<void> {
+  return (delivering ??= empty().finally(() => { delivering = null; }));
+}
+async function empty(): Promise<void> {
+  /** The server does not take them for this player at the moment; the others need not wait for that. */
+  const later = new Set<string>();
+  const next = (): Unsent | undefined => queue().find((x) => (!x.by || x.by === me.peek()?.id) && !later.has(x.key));
   try {
-    for (let next = read<Unsent[]>(UNSENT)?.[0]; next; next = read<Unsent[]>(UNSENT)?.[0]) {
-      const { key, game } = next;
+    // One more may come in while the last one is being put away.
+    while (next()) {
       saving.value = 'busy';
-      let id: string | null = null;
-      try { ({ id } = await archive.add(game)); } catch (e) {
-        if (!(e instanceof Refused) || e.status === 401 || e.status >= 500) throw e;
-        // The archive will never take this one.
-        say(e.message);
-      }
-      write(UNSENT, (read<Unsent[]>(UNSENT) ?? []).filter((x) => x.key !== key));
-      if (id && match.value?.key === key) {
-        const m = match.value;
-        put({ ...m, saved: id });
-        if (present) ahead.review(START_FEN, m.moves, { quiet: true, id });
-      }
+      await alone(async () => { for (let x = next(); x; x = next()) if (!(await send(x))) later.add(x.key); });
     }
-    saving.value = 'idle';
-  } catch { saving.value = 'failed'; } finally { delivering = false; }
+    saving.value = later.size ? 'shut' : 'idle';
+  } catch { saving.value = 'failed'; }
+}
+/** False: only when its player is logged in again. */
+async function send({ key, by = me.peek()!.id, game }: Unsent): Promise<boolean> {
+  let answer: SaveResponse | null = null;
+  try { answer = await archive.add({ ...game, by }); } catch (e) {
+    // In another tab somebody else has logged in, or the session is over. The player in this one stays where they are.
+    if (e instanceof Refused && e.status === 401) return false;
+    if (!(e instanceof Refused) || e.status === 429 || e.status >= 500) throw e;
+    // The archive will never take this one.
+    say(e.message);
+  }
+  arrived.add(key);
+  keepQueue(queue());
+  write(SENT, [...(read<string[]>(SENT) ?? []), key].slice(-50));
+  if (!answer) return true;
+  const { id, rating } = answer, news = { saved: id, ...(rating === undefined ? {} : { rating }) };
+  if (by !== owner) {
+    // Somebody else has sat down meanwhile; the one who played finds it on the slip later.
+    const theirs = matchIn(slotOf(by));
+    if (theirs?.key === key) write(slotOf(by), { ...theirs, ...news });
+    return true;
+  }
+  if (rating) void refresh();
+  const m = match.value;
+  if (m?.key === key && !behind(m)) {
+    put({ ...m, ...news });
+    if (present) ahead.review(START_FEN, m.moves, { quiet: true, id });
+  } else if (rating) say(`${game.source === 'bot' ? game.bot.name : 'Son'} maçı deftere geçti. Puanın ${rating[1]} (${signed(rating[1] - rating[0])}).`);
+  return true;
 }
 addEventListener('online', () => void deliver());
+
+// ---- who sits here ----
+
+function sitDown(player: string): void {
+  stopThinking();
+  premove.value = null;
+  opinion.value = expected = null;
+  saving.value = 'idle';
+  owner = player;
+  stale = null;
+  const mine = matchIn(slotOf(player)), old = matchIn(ONCE);
+  match.value = mine;
+  // From the time of one match per browser: it goes to its player, or to the first one who comes.
+  if (!old || (old.by ?? player) !== player || (mine && !mine.result)) return;
+  put({ ...old, by: player });
+  if (matchIn(slotOf(player))?.key === old.key) try { localStorage.removeItem(ONCE); } catch { /* it is taken once more */ }
+}
+me.subscribe((who) => {
+  if (!who) return;
+  if (who.id !== owner) sitDown(who.id);
+  void deliver();
+});

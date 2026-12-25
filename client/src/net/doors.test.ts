@@ -1,18 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LobbyServerMsg } from '@shared';
-import { placeOf } from '../classic/play/paths';
+import { paths, placeOf } from '../classic/play/paths';
 import { whereIs } from './doors';
 
-const PATHS = ['/', '/arcade', '/arcade/', '/klasik', '/klasik/bot', '/klasik/oyun/ABCD', '/masa/ABCD', '/olmayan'];
+const PATHS = ['/', '/arcade', '/arcade/', '/klasik', '/klasik/bot', '/klasik/oyun/ABCD', '/klasik/ders/s1-at', '/bulmaca', '/bulmaca/2026-12-25', '/masa/ABCD', '/olmayan'];
 
 describe('addresses', () => {
   it('lead to two doors as long as Klasik is open', () => {
-    expect(PATHS.map((p) => whereIs(p, true))).toEqual(['doors', 'arcade', 'arcade', 'klasik', 'klasik', 'klasik', 'table', 'doors']);
+    expect(PATHS.map((p) => whereIs(p, true))).toEqual(['doors', 'arcade', 'arcade', 'klasik', 'klasik', 'klasik', 'klasik', 'klasik', 'klasik', 'table', 'doors']);
     // Klasik sorts its own addresses; both must agree on which these are.
-    for (const p of [...PATHS, '/klasikler', '/klasik/a/b/c']) if (placeOf(p)) expect(whereIs(p, true), p).toBe('klasik');
+    for (const p of [...PATHS, '/klasikler', '/klasik/a/b/c', '/bulmacalar', '/bulmaca/a/b']) if (placeOf(p)) expect(whereIs(p, true), p).toBe('klasik');
+  });
+  it('know the teacher and the daily puzzle', () => {
+    expect(['/klasik/ders', '/klasik/ders/', '/klasik/ders/seviye', '/klasik/ders/s2-tek-mat', '/klasik/ders/a/b', '/klasik/ders/%C3%A7'].map(placeOf))
+      .toEqual([{ at: 'school', what: null }, { at: 'school', what: null }, { at: 'school', what: 'seviye' }, { at: 'school', what: 's2-tek-mat' }, null, { at: 'school', what: null }]);
+    expect(['/bulmaca', '/bulmaca/', '/bulmaca/2027-01-02', '/bulmaca/dun', '/bulmaca/2027-01-02/x', '/bulmacalar'].map(placeOf))
+      .toEqual([{ at: 'daily', day: null }, { at: 'daily', day: null }, { at: 'daily', day: '2027-01-02' }, { at: 'daily', day: null }, null, null]);
+    expect([paths.daily(), paths.daily('2027-01-02'), paths.lesson('s1-at')].map((p) => placeOf(p)?.at)).toEqual(['daily', 'daily', 'school']);
   });
   it('all lead to the arcade when it is closed, except a table', () => {
-    expect(PATHS.map((p) => whereIs(p, false))).toEqual(['arcade', 'arcade', 'arcade', 'arcade', 'arcade', 'arcade', 'table', 'arcade']);
+    expect(PATHS.map((p) => whereIs(p, false))).toEqual([...Array<string>(9).fill('arcade'), 'table', 'arcade']);
   });
 });
 

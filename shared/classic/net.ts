@@ -134,24 +134,35 @@ export interface GameSummary {
   /** From the stored review. */
   accuracy: { w: number; b: number } | null;
   opening: string | null;
+  /** null when the game was not rated. Against a bot the other side shows the bot's fixed Elo twice. */
+  change?: RatingChange | null;
 }
 /** Newest first. */
 export interface GamePage { games: GameSummary[]; next: string | null }
 /** GET /api/klasik/games/ID. `mine`: I may delete it. */
 export interface GameDetail { game: ClassicGame; review: Review | null; summary: GameSummary; mine: boolean }
 
+/**
+ * Every POST and PUT under /api/klasik/ may say who the sender takes itself for, as a player id. When the session belongs to
+ * somebody else, because they have logged in in another tab, the server answers 401 and writes nothing.
+ */
+export interface Sender { by?: string }
+
 /** POST /api/klasik/games. The same game sent twice is stored once. */
-export type SaveRequest =
+export type SaveRequest = Sender & (
   | { source: 'import'; pgn: string; /** Which side was me. */ side?: Color }
   | {
       source: 'bot'; pgn: string; side: Color; bot: { name: string; rating?: number };
       /** Needed where the board does not say it. */
       result?: GameResult; reason?: EndReason;
       timeControl?: TimeControl | null; clocks?: (number | null)[];
-    };
-export interface SaveResponse { id: string }
+    }
+);
+/** `rating`: bot games only, my Elo before and after, null when the game does not count. A game sent again gets the first answer. */
+export interface SaveResponse { id: string; rating?: [number, number] | null }
 
-/** PUT /api/klasik/games/ID/review with a Review. `stored: false`: the one already there is as good or better. */
+/** PUT /api/klasik/games/ID/review with a ReviewRequest. `stored: false`: the one already there is as good or better. */
+export type ReviewRequest = Review & Sender;
 export interface ReviewResponse { stored: boolean }
 
 /**
@@ -160,9 +171,12 @@ export interface ReviewResponse { stored: boolean }
  */
 export interface ReportResponse { games: ReviewedGame[] }
 
-/** GET /api/klasik/table: timed friend games only. */
+/**
+ * GET /api/klasik/table: timed friend games only, but `elo` and `results` (rated games so far) count the ones against bots too.
+ * `grade`: the class at the teacher's, null before the level test.
+ */
 export interface ClassicTable {
-  players: (Friend & { elo: number; games: number; wins: number; draws: number; losses: number })[];
+  players: (Friend & { elo: number; games: number; wins: number; draws: number; losses: number; results: number; grade: number | null })[];
   duels: { a: string; b: string; aWins: number; bWins: number; draws: number }[];
 }
 export const START_ELO = 1200;
